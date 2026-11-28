@@ -133,6 +133,7 @@ jobs:
           path: |
             artifacts/phase3/busybox-report*.log
             artifacts/phase3/terminal-devloop*.log
+            artifacts/phase3/u2-guest.json
             artifacts/phase3/u1-jq*.log
             artifacts/phase3/h3-*.log
             artifacts/phase3/h2-*.log
