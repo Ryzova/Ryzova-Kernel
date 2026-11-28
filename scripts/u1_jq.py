@@ -132,21 +132,9 @@ def main(image):
     for target in IMAGES:
         export = out / 'terminal-builds' / target
         sha = (export / 'digest.txt').read_text().strip()
-        if not re.search(rb'(?m)^' + sha.encode() + rb'\s+/tmp/built-' + target.encode() + rb'\r?(json.dumps(report, indent=2))
-    (bundle / 'reference.py').write_bytes(Path('scripts/u1_jq_reference.py').read_bytes())
-
-
-if __name__ == '__main__':
-    main(Path(sys.argv[1]))
-, log):
+        if not re.search(rb'(?m)^' + sha.encode() + rb'\s+/tmp/built-' + target.encode() + rb'\r?$', log):
             raise ValueError(f'{target}: built executable changed before guest run')
-        match = re.search(rf'(?ms)^U2_{target}_BEGIN\n(.*?)^U2_{target}_END(json.dumps(report, indent=2))
-    (bundle / 'reference.py').write_bytes(Path('scripts/u1_jq_reference.py').read_bytes())
-
-
-if __name__ == '__main__':
-    main(Path(sys.argv[1]))
-,
+        match = re.search(rf'(?ms)^U2_{target}_BEGIN\n(.*?)^U2_{target}_END$',
                           log.replace(b'\r', b'').decode(errors='replace'))
         if not match:
             raise ValueError(f'{target}: missing built image probe')
