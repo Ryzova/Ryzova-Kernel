@@ -65,6 +65,14 @@ def main(image):
                         f'mkdir {ROOT}']
             for target in IMAGES:
                 commands.append(f'hget {url}/{target} >/tmp/u1-{target}; sha1sum -2 256 /tmp/u1-{target}')
+            # Reuse the guest with all three launchers installed to probe the
+            # exact binaries returned by the preceding developer build session.
+            for target in IMAGES:
+                export = out / 'terminal-builds' / target
+                name = 'app.exe' if target == 'windows' else 'app'
+                data = (export / name).read_bytes()
+                (files / ('built-' + target)).write_bytes(data)
+                commands.append(f'hget {url}/built-{target} >/tmp/built-{target}; sha1sum -2 256 /tmp/built-{target}')
             for case, data in CASES.items():
                 (files / case).write_bytes(data)
                 script.append(f'hget {url}/{case} >input.json || exit input')
@@ -79,6 +87,15 @@ def main(image):
                     else:
                         script.append('cp /tmp/u1.err /tmp/u1.stderr')
                     script.extend(['sha1sum -2 256 /tmp/u1.stderr', f'echo U1_{label}_END'])
+            for target, args in {
+                'linux': '-r -b 16777216 /tmp/built-linux',
+                'windows': "-stdio " + windows['args'].split(' -c ')[0] + " -c app.exe /tmp/built-windows",
+                'macos': '/tmp/built-macos -- app',
+            }.items():
+                script += [f'ryz env {target}', f'echo U2_{target}_BEGIN',
+                           f'ryz run {args} >/tmp/u2.out >[2]/tmp/u2.err',
+                           'echo U2_STATUS $status', 'cat /tmp/u2.err',
+                           'sha1sum -2 256 /tmp/u2.out', f'echo U2_{target}_END']
             (files / 'exercise.rc').write_text('\n'.join(script) + '\n')
             commands.append(f'hget {url}/exercise.rc >/tmp/u1.rc && rc /tmp/u1.rc')
             try:
@@ -111,6 +128,36 @@ def main(image):
             cases[case] = dict(input_hex=data.hex(), exit_code=code, stdout=hashes['/tmp/u1.out'],
                                stderr=hashes['/tmp/u1.stderr'])
         report[target] = dict(asset=asset, sha256=sha, cases=cases)
+    observations = {}
+    for target in IMAGES:
+        export = out / 'terminal-builds' / target
+        sha = (export / 'digest.txt').read_text().strip()
+        if not re.search(rb'(?m)^' + sha.encode() + rb'\s+/tmp/built-' + target.encode() + rb'\r?(json.dumps(report, indent=2))
+    (bundle / 'reference.py').write_bytes(Path('scripts/u1_jq_reference.py').read_bytes())
+
+
+if __name__ == '__main__':
+    main(Path(sys.argv[1]))
+, log):
+            raise ValueError(f'{target}: built executable changed before guest run')
+        match = re.search(rf'(?ms)^U2_{target}_BEGIN\n(.*?)^U2_{target}_END(json.dumps(report, indent=2))
+    (bundle / 'reference.py').write_bytes(Path('scripts/u1_jq_reference.py').read_bytes())
+
+
+if __name__ == '__main__':
+    main(Path(sys.argv[1]))
+,
+                          log.replace(b'\r', b'').decode(errors='replace'))
+        if not match:
+            raise ValueError(f'{target}: missing built image probe')
+        lines = match[1].splitlines()
+        status = next(line for line in lines if line.startswith('U2_STATUS'))
+        stdout = next(line.split()[0] for line in lines if line.endswith('/tmp/u2.out'))
+        observations[target] = dict(binary_sha256=sha, rc_status=status.strip(),
+                                    expected_output=stdout == digest((export / 'expected.txt').read_bytes()),
+                                    diagnostics=lines)
+    (out / 'u2-guest.json').write_text(json.dumps(observations, indent=2))
+    print('U2 guest observations:', observations)
     (bundle / 'guest.json').write_text(json.dumps(report, indent=2))
     (bundle / 'reference.py').write_bytes(Path('scripts/u1_jq_reference.py').read_bytes())
 
