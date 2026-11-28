@@ -6,7 +6,7 @@
 #include <string.h>
 #endif
 #define CRT_LIMIT 65536U
-int cw_crt_export(unsigned int id) { return (id>=CW_MEMCPY && id<=CW_ERRNO) || (id>=CW_CRT_INVALID_HANDLER && id<=CW_CRT_QUICK_EXIT) || id==CW_CRT_RAND_S || id==CW_CRT_SETLOCALE || (id>=CW_CRT_IOB && id<=CW_CRT_WRITE) || (id>=CW_CRT_ISALPHA && id<=CW_CRT_STRNCPY) || id==CW_CRT_GETENV || id==CW_CRT_LOCALE_CODEPAGE || id==CW_CRT_FULLPATH || (id>=CW_CRT_STRERROR && id<=CW_CRT_UNLOCK_FILE); }
+int cw_crt_export(unsigned int id) { return (id>=CW_MEMCPY && id<=CW_ERRNO) || (id>=CW_CRT_INVALID_HANDLER && id<=CW_CRT_QUICK_EXIT) || id==CW_CRT_RAND_S || id==CW_CRT_SETLOCALE || (id>=CW_CRT_IOB && id<=CW_CRT_WRITE) || (id>=CW_CRT_ISALPHA && id<=CW_CRT_STRNCPY) || id==CW_CRT_GETENV || id==CW_CRT_LOCALE_CODEPAGE || id==CW_CRT_FULLPATH || (id>=CW_CRT_STRERROR && id<=CW_CRT_ENV_INIT); }
 const char *cw_crt_alias(unsigned int id) {
     if(id==CW_CRT_FULLPATH || id==CW_CRT_LOCK_FILE || id==CW_CRT_UNLOCK_FILE)return "api-ms-win-crt-filesystem-l1-1-0.dll";
     if(id>=CW_CRT_STRCHR && id<=CW_CRT_MEMCHR)return "api-ms-win-crt-private-l1-1-0.dll";
@@ -20,7 +20,7 @@ const char *cw_crt_alias(unsigned int id) {
     if(id==CW_MEMSET || (id>=CW_STRLEN && id<=CW_WCSLEN))return "api-ms-win-crt-string-l1-1-0.dll";
     if(id==CW_CRT_WENV || id==CW_CRT_GETENV)return "api-ms-win-crt-environment-l1-1-0.dll";
     if(id==CW_CRT_FMODE || id==CW_CRT_COMMODE)return "api-ms-win-crt-stdio-l1-1-0.dll";
-    if(id==CW_ERRNO || id==CW_CRT_STRERROR || (id>=CW_CRT_INVALID_HANDLER && id<=CW_CRT_APP_TYPE) || id==CW_CRT_INITTERM || (id>=CW_CRT_INITTERM_E && id<=CW_CRT_WARGV) || (id>=CW_CRT_ATEXIT && id<=CW_CRT_QUICK_EXIT))return "api-ms-win-crt-runtime-l1-1-0.dll";
+    if(id==CW_CRT_ENV_INIT || id==CW_ERRNO || id==CW_CRT_STRERROR || (id>=CW_CRT_INVALID_HANDLER && id<=CW_CRT_APP_TYPE) || id==CW_CRT_INITTERM || (id>=CW_CRT_INITTERM_E && id<=CW_CRT_WARGV) || (id>=CW_CRT_ATEXIT && id<=CW_CRT_QUICK_EXIT))return "api-ms-win-crt-runtime-l1-1-0.dll";
     return NULL;
 }
 static void error_number(CwServices *s,uint32_t value) { unsigned int i;for(i=0;i<4;i++)s->errno_bytes[i]=(unsigned char)(value>>(8*i)); }
@@ -589,6 +589,19 @@ int cw_crt_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *result)
         if(a[0]>1){error_number(s,22);*result=UINT32_MAX;return CW_OK;}
         *result=s->crt_new_mode;s->crt_new_mode=(uint32_t)a[0];return CW_OK;
     case CW_CRT_WENV:*result=s->command_base+4136;return CW_OK;
+    case CW_CRT_ENV_INIT:{
+        unsigned int i,j;
+        /* Only the launch environment is visible in the guest C locale. */
+        for(i=0;i<s->launch.environment_count;i++)
+            for(j=0;s->launch.environment[i].value[j];j++)
+                if(s->launch.environment[i].value[j]>=128)return CW_CRT;
+        for(i=0;i<s->launch.environment_count;i++){
+            const uint16_t *value=s->launch.environment[i].value;
+            for(j=0;value[j];j++)s->crt_narrow_env[i][j]=(unsigned char)value[j];
+            s->crt_narrow_env[i][j]=0;
+        }
+        return CW_OK;
+    }
     case CW_CRT_WENV_INIT:return wide_environment(s);
     case CW_CRT_WARGV_CONFIG:return wide_arguments(s,(uint32_t)a[0]);
     case CW_CRT_ARGC:*result=s->command_base+4120;return CW_OK;
