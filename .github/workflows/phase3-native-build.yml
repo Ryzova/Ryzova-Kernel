@@ -97,6 +97,13 @@ jobs:
           name: guest-requested-macos-cli
           path: artifacts/phase3/terminal-macos/
           if-no-files-found: error
+      - name: Run three pinned jq binaries in one terminal session
+        run: python3 scripts/u1_jq.py native-build-overlay.qcow2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: u1-jq-reference
+          path: artifacts/phase3/u1-reference/
+          if-no-files-found: error
       - name: Verify H3 network adapter interchange
         run: python3 scripts/h3_network.py native-build-overlay.qcow2
       - name: Exercise PS/2 and USB keyboards in the terminal editor
@@ -126,6 +133,7 @@ jobs:
           path: |
             artifacts/phase3/busybox-report*.log
             artifacts/phase3/terminal-devloop*.log
+            artifacts/phase3/u1-jq*.log
             artifacts/phase3/h3-*.log
             artifacts/phase3/h2-*.log
             artifacts/phase3/h2-storage.json
@@ -189,3 +197,19 @@ jobs:
           chmod +x app
           ./app > actual.txt
           cmp expected.txt actual.txt
+
+  u1-reference:
+    needs: native-build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, target: linux}
+          - {os: windows-latest, target: windows}
+          - {os: macos-latest, target: macos}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: u1-jq-reference
+      - run: python reference.py ${{ matrix.target }}

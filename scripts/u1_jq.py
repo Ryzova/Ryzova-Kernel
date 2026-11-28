@@ -1,0 +1,119 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Exercise three upstream amd64 jq executables through one guest rc session."""
+import functools
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.request import urlopen
+
+from compact_c1_jq_contract import INPUT, QUERY_ARGS, RELEASE
+from compact_c1_linux_jq import SHA as ELF_SHA
+from compact_macos_m8_jq import TARGETS
+from compact_windows_w7_jq import EXTRA_INPUTS, SHA as PE_SHA
+from compact_windows_w7_native import jq_case, JQ_ARGS
+from compact_windows_w6_native import session
+
+IMAGES = {'linux': ('jq-linux-amd64', ELF_SHA),
+          'windows': ('jq-windows-amd64.exe', PE_SHA),
+          'macos': (TARGETS['x86_64'][0], TARGETS['x86_64'][2])}
+CASES = {'valid': INPUT, 'invalid': EXTRA_INPUTS['invalid']}
+ROOT = '/tmp/u1-share'
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def main(image):
+    out = Path('artifacts/phase3').resolve()
+    bundle = out / 'u1-reference'
+    bundle.mkdir(exist_ok=True)
+    script = ['. /rc/lib/ryz-env', f'cd {ROOT}', f"q='{QUERY_ARGS[1]}'"]
+    windows = jq_case(dict(exit_code=0, stdout_hex='', stderr_hex=''), JQ_ARGS, root=ROOT)
+    script += ['fn u1jq {', 'switch($ryzenv){', 'case linux',
+               f"ryz run -r -b 16777216 -M 'r:/home/share={ROOT}' /tmp/u1-linux -c $q /home/share/input.json",
+               'case windows', f"ryz run -stdio {windows['args']} /tmp/u1-windows",
+               'case macos', f'ryz run --read-only input.json {ROOT}/input.json /tmp/u1-macos -- jq -c $q input.json',
+               '}', '}']
+    with tempfile.TemporaryDirectory() as temp:
+        files = Path(temp)
+        for target, (asset, sha) in IMAGES.items():
+            with urlopen(f'{RELEASE}/{asset}', timeout=60) as response:
+                data = response.read(4 * 1024 * 1024)
+            if digest(data) != sha:
+                raise ValueError(f'{target}: upstream binary digest mismatch')
+            (files / target).write_bytes(data)
+        sources = subprocess.check_output(['git', 'ls-files', 'ryzova/compat/windows',
+                                           'ryzova/compat/macos'], text=True).splitlines()
+        with tarfile.open(files / 'src.tgz', 'w:gz') as archive:
+            for path in sources:
+                archive.add(path, arcname=path.removeprefix('ryzova/compat/'), recursive=False)
+        handler = functools.partial(SimpleHTTPRequestHandler, directory=temp)
+        with ThreadingHTTPServer(('127.0.0.1', 0), handler) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            url = f'http://10.0.2.2:{server.server_port}'
+            commands = ['ip/ipconfig -d ether /net/ether0; webfs',
+                        f'mkdir /tmp/u1-src && cd /tmp/u1-src && hget {url}/src.tgz >/tmp/u1.tgz && tar xzf /tmp/u1.tgz',
+                        '@{cd windows && mk install} && @{cd macos && rc m8_build.rc} && echo U1_LOADERS_READY',
+                        f'mkdir {ROOT}']
+            for target in IMAGES:
+                commands.append(f'hget {url}/{target} >/tmp/u1-{target}; sha1sum -2 256 /tmp/u1-{target}')
+            for case, data in CASES.items():
+                (files / case).write_bytes(data)
+                script.append(f'hget {url}/{case} >input.json || exit input')
+                for target in IMAGES:
+                    label = f'{case}_{target}'
+                    script += [f'ryz env {target} || exit env', f'echo U1_{label}_BEGIN',
+                               'u1jq >/tmp/u1.out >[2]/tmp/u1.err',
+                               'echo U1_STATUS $status', 'sha1sum -2 256 /tmp/u1.out input.json']
+                    if target == 'linux':
+                        script += ["grep '^COMPACT_LINUX_RESULT ' /tmp/u1.err",
+                                   "grep -v '^COMPACT_(LINUX_RESULT|JOBS_STATS|RESOURCE_STATS) ' /tmp/u1.err >/tmp/u1.stderr"]
+                    else:
+                        script.append('cp /tmp/u1.err /tmp/u1.stderr')
+                    script.extend(['sha1sum -2 256 /tmp/u1.stderr', f'echo U1_{label}_END'])
+            (files / 'exercise.rc').write_text('\n'.join(script) + '\n')
+            commands.append(f'hget {url}/exercise.rc >/tmp/u1.rc && rc /tmp/u1.rc')
+            try:
+                log = session(image, commands, out, 'u1-jq', 360, required={2: 'U1_LOADERS_READY'})
+            finally:
+                server.shutdown()
+    report = {}
+    for target, (asset, sha) in IMAGES.items():
+        if not re.search(rb'(?m)^' + sha.encode() + rb'\s+/tmp/u1-' + target.encode() + rb'\r?$', log):
+            raise ValueError(f'{target}: guest executable mismatch')
+        cases = {}
+        for case, data in CASES.items():
+            label = f'U1_{case}_{target}'.encode()
+            section = re.search(rb'(?ms)^' + label + rb'_BEGIN\r?\n(.*?)^' + label + rb'_END\r?$', log)
+            if not section:
+                raise ValueError(f'{label}: missing guest execution')
+            lines = section[1].replace(b'\r', b'').decode().splitlines()
+            hashes = dict((path, sha) for line in lines if (m := re.fullmatch(r'([0-9a-f]{64})\s+(\S+)', line))
+                          for sha, path in [m.groups()])
+            if hashes.get('input.json') != digest(data):
+                raise ValueError(f'{label}: workspace input changed')
+            code = 0 if case == 'valid' else 5
+            status = next(line for line in lines if line.startswith('U1_STATUS')).strip()
+            if target == 'linux':
+                ok = any(re.match(rf'COMPACT_LINUX_RESULT status=0 exited=1 exit={code} ', line) for line in lines)
+            else:
+                ok = status == 'U1_STATUS' if code == 0 else status.endswith(f': guest exit {code}')
+            if not ok:
+                raise ValueError(f'{label}: unexpected completion: {lines}')
+            cases[case] = dict(input_hex=data.hex(), exit_code=code, stdout=hashes['/tmp/u1.out'],
+                               stderr=hashes['/tmp/u1.stderr'])
+        report[target] = dict(asset=asset, sha256=sha, cases=cases)
+    (bundle / 'guest.json').write_text(json.dumps(report, indent=2))
+    (bundle / 'reference.py').write_bytes(Path('scripts/u1_jq_reference.py').read_bytes())
+
+
+if __name__ == '__main__':
+    main(Path(sys.argv[1]))
