@@ -3,11 +3,10 @@
 import hashlib
 from pathlib import Path
 import re
-import time
-import urllib.error
-import urllib.request
+from pinned_source import fetch_pinned
 
 URL = 'https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/busybox'
+MIRROR = 'https://ftp.icm.edu.pl/packages/busybox/binaries/1.35.0-x86_64-linux-musl/busybox'
 DIGEST = '6e123e7f3202a8c1e9b1f94d8941580a25135382b99e8d3e34fb858bba311348'
 SCRIPT = b'''f() { printf 'sum=%s\\n' "$1"; }
 x=0; for n in 1 2 3; do x=$((x+n)); done
@@ -26,23 +25,7 @@ def fetch(directory):
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / 'busybox'
-    if path.exists():
-        data = path.read_bytes()
-    else:
-        for attempt in range(3):
-            try:
-                with urllib.request.urlopen(URL, timeout=45) as response:
-                    data = response.read(4 * 1024 * 1024 + 1)
-                break
-            except (TimeoutError, urllib.error.URLError) as error:
-                if isinstance(error, urllib.error.HTTPError) and error.code < 500:
-                    raise
-                if attempt == 2:
-                    raise
-                time.sleep(2 ** attempt)
-    if len(data) > 4 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != DIGEST:
-        raise ValueError('multicall BusyBox fixture digest mismatch')
-    path.write_bytes(data)
+    fetch_pinned(path, (URL, MIRROR), DIGEST, max_bytes=4 * 1024 * 1024, timeout=25)
     path.chmod(0o700)
     (directory / 'shell-script').write_bytes(SCRIPT)
     (directory / 'shell-data').write_bytes(DATA)
