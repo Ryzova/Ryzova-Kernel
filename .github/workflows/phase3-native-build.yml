@@ -48,6 +48,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Cache pinned BusyBox fixtures
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ryzova-busybox
+          key: busybox-1.35.0-amd64-musl-all-v1
+          restore-keys: busybox-1.35.0-amd64-musl-
       - name: Test Compact C3 evidence and timeout bounds
         run: python3 -m unittest discover -s tests -p test_compact_c3_remote.py -v
       - name: Install isolated QEMU dependencies

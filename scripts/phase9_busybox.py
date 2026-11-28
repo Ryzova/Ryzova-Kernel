@@ -4,6 +4,7 @@ import hashlib
 from pathlib import Path
 import re
 from pinned_source import fetch_pinned
+import shutil
 
 URL = 'https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/'
 MIRROR = 'https://ftp.icm.edu.pl/packages/busybox/binaries/1.35.0-x86_64-linux-musl/'
@@ -25,8 +26,14 @@ def fetch(directory):
     directory.mkdir(parents=True, exist_ok=True)
     for name, (remote, digest) in FIXTURES.items():
         destination = directory / ('busybox-' + name)
-        fetch_pinned(destination, (URL + remote, MIRROR + remote), digest,
-                     max_bytes=4 * 1024 * 1024, timeout=25)
+        if destination.exists():
+            verify(destination.read_bytes(), name)
+        else:
+            cached = Path.home() / '.cache' / 'ryzova-busybox' / digest
+            upstream = URL + remote
+            fetch_pinned(cached, (upstream, MIRROR + remote, upstream.replace('://busybox', '://www.busybox'), upstream),
+                         digest, max_bytes=4 * 1024 * 1024, timeout=40)
+            shutil.copyfile(cached, destination)
         destination.chmod(0o700)
 
 
