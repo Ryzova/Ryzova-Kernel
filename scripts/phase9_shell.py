@@ -3,6 +3,8 @@
 import hashlib
 from pathlib import Path
 import re
+import time
+import urllib.error
 import urllib.request
 
 URL = 'https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/busybox'
@@ -27,8 +29,17 @@ def fetch(directory):
     if path.exists():
         data = path.read_bytes()
     else:
-        with urllib.request.urlopen(URL, timeout=45) as response:
-            data = response.read(4 * 1024 * 1024 + 1)
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(URL, timeout=45) as response:
+                    data = response.read(4 * 1024 * 1024 + 1)
+                break
+            except (TimeoutError, urllib.error.URLError) as error:
+                if isinstance(error, urllib.error.HTTPError) and error.code < 500:
+                    raise
+                if attempt == 2:
+                    raise
+                time.sleep(2 ** attempt)
     if len(data) > 4 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != DIGEST:
         raise ValueError('multicall BusyBox fixture digest mismatch')
     path.write_bytes(data)
