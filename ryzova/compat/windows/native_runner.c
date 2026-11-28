@@ -20,9 +20,10 @@ static void text16(uint16_t *out,const char *in,size_t capacity) {
 void main(int argc,char **argv) {
     CwMachine *m;CwServices *s;CwLaunch *launch;CwFileNamespace *ns=nil;CwFileNative *provider=nil;
     CwDirectoryGrant grant;CwPlan plan;unsigned char *file,*arena,*heap;size_t size,owned;
-    uint32_t budget=CW_MAX_STEPS,rights=31,apis=CW_LEGACY_APIS,api_hi=0,api_words[CW_API_WORDS-1]={0},profile=0,heap_limit,word,committed=0;int status,syncfd=-1,randomfd=-1,i=1;char *root=nil,*syncpath=nil,*end,*command="flex.exe --w3-test two words",capability[512];
+    uint32_t budget=CW_MAX_STEPS,rights=31,apis=CW_LEGACY_APIS,api_hi=0,api_words[CW_API_WORDS-1]={0},profile=0,heap_limit,word,committed=0;int stdio=0,status,syncfd=-1,randomfd=-1,i=1;char *root=nil,*syncpath=nil,*end,*command="flex.exe --w3-test two words",capability[512];
     while(i<argc && argv[i][0]=='-') {
         if(!strcmp(argv[i],"-b") && i+1<argc){budget=strtoul(argv[++i],&end,0);if(*end || !budget || budget>CW_TRACE_MAX_STEPS)sysfatal("instruction limit");}
+        else if(!strcmp(argv[i],"-stdio"))stdio=1;
         else if(!strcmp(argv[i],"-c") && i+1<argc)command=argv[++i];
         else if(!strcmp(argv[i],"-P") && i+1<argc){if(strcmp(argv[++i],"trace"))sysfatal("execution profile");profile=CW_PROFILE_TRACE;}
         else if(!strcmp(argv[i],"-g") && i+1<argc){
@@ -34,7 +35,7 @@ void main(int argc,char **argv) {
         else if(!strcmp(argv[i],"-R") && i+1<argc){rights=strtoul(argv[++i],&end,0);if(*end || !rights || rights>31)sysfatal("rights");}
         else if(!strcmp(argv[i],"-a") && i+1<argc){apis=strtoul(argv[++i],&end,0);if(*end || apis>CW_LOW_API_MASK)sysfatal("API mask");}
         else if(!strcmp(argv[i],"-A") && i+1<argc){api_hi=strtoul(argv[++i],&end,0);if(*end || (api_hi&~cw_api_word_mask(1)))sysfatal("high API mask");}
-        else sysfatal("usage: compact-windows [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c ASCII-command-line] PE");
+        else sysfatal("usage: compact-windows [-stdio] [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c ASCII-command-line] PE");
         i++;
     }
     heap_limit=CW_HEAP_LIMIT_FOR(profile);
@@ -75,6 +76,13 @@ void main(int argc,char **argv) {
     if(!status)status=cw_run(m,budget);
     if(randomfd>=0)close(randomfd);
     for(i=0;i<heap_limit/4096;i++)if(s->protection[i]&128)committed+=4096;
+    if(stdio){
+        if(status || !m->exited)sysfatal("guest stopped: %s",cw_status_name(status));
+        for(i=0;i<2;i++)
+            if(s->output_bytes[i] && write(i+1,s->output[i],s->output_bytes[i])!=s->output_bytes[i])
+                sysfatal("write guest stream: %r");
+        exits(m->exit_code ? smprint("guest exit %ud",m->exit_code) : nil);
+    }
     print("CW_NATIVE status=%d executed=%d exited=%d code=%ud steps=%ud stop=%s ip=%llud owned=%llud guest=%ud open=%ud peak_handles=%ud heap=%ud error=%ud flushes=%ud rights=%ud read_bytes=%llud write_bytes=%llud profile=%ud stop_import=%ud\n",status,m->instructions!=0,m->exited,m->exit_code,m->instructions,cw_status_name(status),m->last_guest_ip,(uvlong)owned,plan.image_bytes+CW_STACK+4096+heap_limit,provider?cw_file_native_open_count(provider):0,provider?cw_file_native_peak_count(provider):0,committed,s->last_error,provider?cw_file_native_sync_count(provider):0,
           s->files?ns->mounts[0].rights:0,
           (uvlong)(provider?cw_file_native_read_bytes(provider):0),
