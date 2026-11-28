@@ -4,13 +4,17 @@
 
 **A New Life for a Forgotten Vision**
 
-Ryzova Kernel is an **experimental 9front/Plan 9-derived kernel and systems-software research project**. It builds on namespaces, 9P, and Plan 9's resource-oriented design, while exploring native kernel interfaces, constrained application-compatibility environments, and authenticated remote resource services.
+Ryzova Kernel is an **experimental, terminal-first kernel and developer environment derived from 9front/Plan 9**. It boots on emulated AMD64 hardware and uses Plan 9 namespaces and 9P to expose local and remote resources. Its Compact runtimes support selected Linux ELF, Windows PE and macOS Mach-O workloads. The long-term goal is to let developers use one workspace across operating systems and hardware families.
 
-**Ryzova Kernel is not a finished RyzovaOS desktop distribution.** Its Linux, Windows, and macOS application environments are separate, bounded **software runtimes** developed alongside the 9front-derived kernel. They are not a claim that arbitrary applications from those operating systems run, nor that those operating systems have been reimplemented.
+## What runs today
 
-> **Current status (6 November 2026):** Native AMD64 kernel source builds and QEMU boots are demonstrated. Selected Linux ELF, Windows PE/Win32, and Intel/ARM64 macOS Mach-O workloads have experimental interpreter/runtime and native-guest evidence. Broader app compatibility, physical-hardware qualification, production security, release authorization, and an official public kernel binary remain **incomplete**.
->
-> This summary was reviewed against `main` at [`e6e17d7`](https://github.com/RyzovaTech/Ryzova-Kernel/commit/e6e17d7feefb7b29df11f9dd07d4fa7f2e1aa596). Historical documents and CI receipts can refer to earlier commits or superseded stages; they are not blanket certification of current or future revisions.
+As of 28 November 2026, the following workflows have passed end-to-end tests:
+
+- **Edit, build and run C inside Ryzova.** In a freshly booted guest, a developer can edit `main.c` with `ed`, compile it with the guest's APE `pcc` through `ryz build`, and execute it with `ryz run`. The test changes the source, rebuilds it and checks the new output. [Terminal commands and qualification](docs/TERMINAL-V1-QUALIFICATION.md)
+- **Build a macOS CLI from the same project.** In the same session, `ryz env trans windows macos` selects a Windows workflow and macOS target. For the tested single-source C project, a host-side Zig compiler adapter returns an x86-64 Mach-O executable to the guest. CI checks its digest and runs those exact bytes on a macOS runner. [Guest build and macOS execution log](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/46135537815)
+- **Use the same terminal operations across emulated devices.** QEMU tests verify a file checksum after reboot on both VirtIO SCSI and VirtIO Block, fetch the same data through VirtIO Ethernet and Intel e1000, and save keyboard-entered text with both PS/2 and USB keyboards. [Hardware test run](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/46107589011/job/140943161042)
+
+The project remains experimental. General application compatibility, physical-PC qualification, a desktop distribution and a public kernel binary remain open milestones.
 
 ## More than an upstream 9front rebuild
 
