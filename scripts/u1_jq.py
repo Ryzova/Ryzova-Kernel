@@ -89,7 +89,7 @@ def main(image):
                     script.extend(['sha1sum -2 256 /tmp/u1.stderr', f'echo U1_{label}_END'])
             for target, args in {
                 'linux': '-r -b 16777216 /tmp/built-linux',
-                'windows': "-stdio " + windows['args'].split(' -c ')[0] + " -c app.exe /tmp/built-windows",
+                'windows': '-stdio -P trace -a 0x09880008 -A 0x23f03c00 -g 2:0x1400041f -g 3:0x01e00000 -c app.exe /tmp/built-windows',
                 'macos': '/tmp/built-macos -- app',
             }.items():
                 script += [f'ryz env {target}', f'echo U2_{target}_BEGIN',
@@ -141,8 +141,15 @@ def main(image):
         lines = match[1].splitlines()
         status = next(line for line in lines if line.startswith('U2_STATUS'))
         stdout = next(line.split()[0] for line in lines if line.endswith('/tmp/u2.out'))
+        expected = (export / 'expected.txt').read_bytes()
+        if target == 'windows':
+            expected = expected.replace(b'\n', b'\r\n')
+        if status.strip() != 'U2_STATUS' or stdout != digest(expected):
+            raise ValueError(f'{target}: guest status or stdout mismatch: {lines}')
+        if target == 'linux' and not any(re.match(r'COMPACT_LINUX_RESULT status=0 exited=1 exit=0 ', line) for line in lines):
+            raise ValueError(f'{target}: missing clean Linux exit: {lines}')
         observations[target] = dict(binary_sha256=sha, rc_status=status.strip(),
-                                    expected_output=stdout == digest((export / 'expected.txt').read_bytes()),
+                                    stdout_sha256=stdout, expected_output=True,
                                     diagnostics=lines)
     (out / 'u2-guest.json').write_text(json.dumps(observations, indent=2))
     print('U2 guest observations:', observations)

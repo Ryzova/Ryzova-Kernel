@@ -212,8 +212,11 @@ jobs:
           binary = directory / ("app.exe" if directory.name == "windows" else "app")
           assert hashlib.sha256(binary.read_bytes()).hexdigest() == (directory / "digest.txt").read_text().strip()
           binary.chmod(0o755)
-          result = subprocess.run([binary.resolve()], capture_output=True, text=True, timeout=30, check=True)
-          assert result.stdout == (directory / "expected.txt").read_text() and result.stderr == ""
+          result = subprocess.run([binary.resolve()], capture_output=True, timeout=30, check=True)
+          expected = (directory / "expected.txt").read_bytes()
+          if directory.name == "windows":
+              expected = expected.replace(b"\n", b"\r\n")
+          assert result.stdout == expected and not result.stderr
 
   u1-reference:
     needs: native-build
