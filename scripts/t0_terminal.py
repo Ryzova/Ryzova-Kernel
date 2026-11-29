@@ -90,6 +90,14 @@ def main(image):
         commands.append(f"""grep 'My Project' nav.list && ryz cmd 'cd "My Project"' && ryz cmd '{read} notes.txt' >observed""")
         required[len(commands)] = marker
         commands.append(f"""! ryz cmd 'cd missing' && cmp notes.txt observed && ~ $ryzenv {target} && ryz cmd 'cd ..' && test -f 'My Project/notes.txt' && echo {marker}""")
+    commands.append("ryz env windows && ryz cmd 'set NAME=translated'") 
+    required[len(commands)] = 'T4_STREAM'
+    commands.append("ryz cmd 'echo %NAME% >result' && ryz cmd 'echo second >>result' && grep translated result && grep second result && echo T4_STREAM")
+    commands.append("echo 'echo scripted >script-result' >commands.txt")
+    required[len(commands)] = 'T4_SCRIPT'
+    commands.append("ryz script commands.txt && grep scripted script-result && echo T4_SCRIPT")
+    required[len(commands)] = 'T4_PIPE'
+    commands.append("ryz env linux && ryz cmd 'cat <result | cat >pipe-result' && cmp result pipe-result && echo T4_PIPE")
     log = session(image, commands, out, 't0-terminal', 240, required=required)
     if not standalone(log, 'unknown Ryzova environment: unknown'):
         raise ValueError('missing unsupported-environment diagnostic')
