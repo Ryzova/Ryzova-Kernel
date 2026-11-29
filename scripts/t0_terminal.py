@@ -31,6 +31,19 @@ def main(image):
     commands += ['ryz env unknown', 'ryz status']
     required[len(commands)] = 'T0_STATE_OK'
     commands.append('~ $ryzworkflow macos && ~ $ryzenv windows && test -f session.txt && echo T0_STATE_OK')
+    commands.append("mkdir 'session start' && cd 'session start' && echo restored >origin")
+    lifecycle = [
+        ('ryz start && ~ $ryzsession active && ~ $ryzenv native', 'T1_STARTED'),
+        ('! ryz start', 'T1_DUPLICATE_REJECTED'),
+        ('cd .. && ryz env windows && ryz status', 'T1_WINDOWS'),
+        ('! ryz env unknown && ~ $ryzworkflow windows && ~ $ryzenv windows', 'T1_INVALID_REJECTED'),
+        ('ryz stop && ~ $#ryzsession 0 && ~ $ryzworkflow macos && ~ $ryzenv windows', 'T1_RESTORED'),
+        ("cat origin | grep '^restored$'", 'T1_PIPELINE'),
+        ('! ryz stop', 'T1_INACTIVE_REJECTED'),
+    ]
+    for command, marker in lifecycle:
+        required[len(commands)] = marker
+        commands.append(f'{command} && echo {marker}')
     log = session(image, commands, out, 't0-terminal', 240, required=required)
     if not standalone(log, 'unknown Ryzova environment: unknown'):
         raise ValueError('missing unsupported-environment diagnostic')
