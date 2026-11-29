@@ -3,11 +3,62 @@
 # ryz run <arguments to the selected Compact launcher>
 fn ryz {
 	switch($"1){
+	case start
+		if(! ~ $#* 1){
+			echo 'usage: ryz start' >[1=2]
+			status=usage
+		}
+		if not if(~ $"ryzsession active){
+			echo 'ryz session already active' >[1=2]
+			status=active
+		}
+		if not {
+			ifs='
+' {ryzstartdir=`{pwd}}
+			if(~ $#ryzstartdir 1){
+				ryzstartprompt=$prompt
+				ryzstartworkflow=$ryzworkflow
+				ryzstarttarget=$ryzenv
+				ryzsession=active
+				ryz env native
+			}
+			if not {
+				echo 'cannot record working directory' >[1=2]
+				status=directory
+			}
+		}
+	case stop
+		if(! ~ $#* 1){
+			echo 'usage: ryz stop' >[1=2]
+			status=usage
+		}
+		if not if(! ~ $"ryzsession active){
+			echo 'no active ryz session' >[1=2]
+			status=inactive
+		}
+		if not if(cd $ryzstartdir){
+			prompt=$ryzstartprompt
+			ryzworkflow=$ryzstartworkflow
+			ryzenv=$ryzstarttarget
+			ryzstartprompt=()
+			ryzstartworkflow=()
+			ryzstarttarget=()
+			ryzstartdir=()
+			ryzsession=()
+			status=''
+		}
+		if not {
+			echo 'cannot return to session directory:' $ryzstartdir >[1=2]
+			status=directory
+		}
 	case help
+		echo 'ryz start | ryz stop | ryz status'
 		echo 'ryz env TARGET | ryz env trans WORKFLOW TARGET'
 		echo 'ryz status | ryz hw list | ryz hw info /dev/sdUNIT'
 		echo 'ryz build (main.c) | ryz run | ryz run LAUNCHER_ARGS'
 	case status
+		if(~ $"ryzsession active) echo session active
+		if not echo session inactive
 		echo workflow $"ryzworkflow
 		echo target $"ryzenv
 		switch($"ryzenv){
