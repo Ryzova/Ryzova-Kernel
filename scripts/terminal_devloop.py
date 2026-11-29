@@ -79,7 +79,7 @@ def main(image):
             ]
             required = {4: 'RYZ_FIRST_OK', 6: 'RYZ_EDIT_OK'}
             commands += [
-                f'mkdir /tmp/t6-windows && @{cd /tmp/t6-windows && hget {url}/windows.tgz >/tmp/t6.tgz && tar xzf /tmp/t6.tgz && mk install}',
+                f'mkdir /tmp/t6-windows && @{{cd /tmp/t6-windows && hget {url}/windows.tgz >/tmp/t6.tgz && tar xzf /tmp/t6.tgz && mk install}}',
                 'ryz env trans macintosh windows',
             ]
             for revision, token in enumerate((first, second), 1):
