@@ -115,6 +115,19 @@ def main(image):
                 "cat /tmp/t5-import",
                 "grep 'expected Windows PE' /tmp/t5-error && echo T5_FORMAT_OK",
             ]
+            script += [
+                'ryz env trans macintosh windows || exit profile',
+                'ryz app drive auto /tmp/built-linux >/tmp/t5-background >[2]/tmp/t5-bgerr &',
+                'wait $apid',
+                'cmp /tmp/t5-background /tmp/u2.out && ~ $ryzworkflow macos && ~ $ryzenv windows && echo T5_WAIT_OK',
+                "if(ryz app drive auto input.json) exit accepted; if not echo T5_UNKNOWN_OK",
+                "if(ryz app drive linux /tmp/built-windows >[2]/tmp/t5-elf) exit accepted",
+                "grep 'expected Linux ELF executable' /tmp/t5-elf && echo T5_ELF_OK",
+                "if(ryz app drive macintosh /tmp/built-linux >[2]/tmp/t5-macho) exit accepted",
+                "grep 'expected 64-bit little-endian Mach-O' /tmp/t5-macho && echo T5_MACHO_OK",
+                "if(ryz app drive windows --read-file input.json input.json /tmp/built-windows) exit accepted; if not echo T5_GRANT_OK",
+                f'ryz app drive windows --read-dir {ROOT} /tmp/built-windows >/tmp/t5-win-grant && echo T5_WINDOWS_GRANT_OK',
+            ]
             (files / 'exercise.rc').write_text('\n'.join(script) + '\n')
             commands.append(f'hget {url}/exercise.rc >/tmp/u1.rc && rc /tmp/u1.rc')
             try:
@@ -133,6 +146,9 @@ def main(image):
     entry = imports[int(stop[2])-1]
     if (entry['module'], entry['symbol']) != ('T5ABSENT.dll', stop[1].decode()):
         raise ValueError('reported import differs from PE import table')
+    for marker in ('WAIT', 'UNKNOWN', 'ELF', 'MACHO', 'GRANT', 'WINDOWS_GRANT'):
+        if not re.search(rf'(?m)^T5_{marker}_OK\r?$'.encode(), log):
+            raise ValueError(f'missing app drive evidence for {marker}')
     report = {}
     for target, (asset, sha) in IMAGES.items():
         if not re.search(rb'(?m)^' + sha.encode() + rb'\s+/tmp/u1-' + target.encode() + rb'\r?$', log):

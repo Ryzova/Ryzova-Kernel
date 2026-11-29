@@ -86,8 +86,8 @@ main(int argc, char **argv)
     image = read_file(image_path, &image_bytes, Mac8Limit, 0);
     if(image_bytes<8 || memcmp(image,"\xcf\xfa\xed\xfe",4))
         sysfatal("expected 64-bit little-endian Mach-O");
-    if(memcmp(image+4,"\x07\x00\x00\x01",4))
-        sysfatal("expected AMD64 Mach-O");
+    if(memcmp(image+4,"\x07\x00\x00\x01",4) && memcmp(image+4,"\x0c\x00\x00\x01",4))
+        sysfatal("unsupported Mach-O CPU (expected x86-64 or arm64)");
     if(input_path)
         input = read_file(input_path, &input_bytes, Mac8InputLimit, 1);
     arena = malloc(Mac8ArenaBytes);
@@ -134,6 +134,16 @@ main(int argc, char **argv)
         mac_grant_close(database.fd);
     if(barrier>=0)
         close(barrier);
+    if(status==1 && result.name && result.name<image_bytes){
+        char symbol[128];
+        unsigned int n;
+        for(n=0;n+1<sizeof symbol && n<image_bytes-result.name && image[result.name+n];n++){
+            unsigned char c=image[result.name+n];
+            symbol[n]=(c>=32 && c<127)?c:'?';
+        }
+        symbol[n]=0;
+        sysfatal("unimplemented Mach-O import %s",symbol);
+    }
     if(status!=2){
         fprint(2, "M8 fault pc=%llux token=%llux link=%llux args=%llux,%llux,%llux,%llux output=%ud,%ud\n",
                result.last_pc, result.pc, result.link, result.arg0, result.arg1,
