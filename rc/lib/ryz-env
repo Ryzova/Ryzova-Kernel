@@ -12,6 +12,8 @@ fn ryz-help {
 		echo 'ryz env trans WORKFLOW TARGET'
 	case hw
 		echo 'ryz hw list | ryz hw info /dev/sdUNIT'
+	case cmd
+		echo 'ryz cmd CMD_LINE (windows workflow)'
 	case run
 		echo 'ryz run [LAUNCHER_ARGS...]'
 	case *
@@ -32,6 +34,40 @@ fn ryz-select-env {
 	if(~ $1 trans) prompt=('ryz['^$ryzworkflow^'->'^$ryzenv^']> ' '    ')
 	if not prompt=('ryz['^$ryzenv^']> ' '    ')
 	status=''
+}
+# Accept one literal CMD line. Pass the parsed filename as data to cat.
+fn ryz-cmd {
+	if(! ~ $"ryzworkflow windows){
+		echo 'ryz cmd requires the windows workflow' >[1=2]
+		status=profile
+	}
+	if not if(! ~ $#* 1){
+		ryz-usage cmd
+	}
+	if not @{
+		ifs='
+' {file=`{echo $1 | awk '
+			NR != 1 { bad=1 }
+			NR == 1 {
+				line=$0
+				sub(/^[ \t]+/, "", line)
+				if (tolower(substr(line,1,4)) != "type" || substr(line,5,1) !~ /[ \t]/) { bad=1; next }
+				sub(/^[^ \t]+[ \t]+/, "", line)
+				sub(/[ \t]+$/, "", line)
+				if (line ~ /^"[^"]+"$/) line=substr(line,2,length(line)-2)
+				else if (line ~ /[ \t"]/) { bad=1; next }
+				gsub(/\\/, "/", line)
+				if (!length(line) || line ~ /^\// || line ~ /[:*?%|<>&^]/) bad=1
+			}
+			END { if (!bad && NR==1) print "./" line }
+		'}}
+		if(! ~ $#file 1){
+			echo 'supported CMD syntax: type RELATIVE_FILE' >[1=2]
+			exit usage
+		}
+		/bin/cat $file
+		exit $status
+	}
 }
 fn ryz {
 	if(~ $#* 0){
@@ -83,7 +119,7 @@ fn ryz {
 	case help
 		switch($#*){
 		case 1
-			for(ryztopic in help start stop status env hw build run) ryz-help $ryztopic
+			for(ryztopic in help start stop status env hw build run cmd) ryz-help $ryztopic
 		case 2
 			ryz-help $2
 		case *
@@ -176,6 +212,9 @@ fn ryz {
 			rm -rf $work
 			exit $"result
 		}
+	case cmd
+		shift
+		ryz-cmd $*
 	case run
 		shift
 		if(~ $#* 0){
