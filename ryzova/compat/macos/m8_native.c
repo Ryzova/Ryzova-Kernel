@@ -84,6 +84,10 @@ main(int argc, char **argv)
     }else
         sysfatal("usage: compact-macos-m8 --run [--read-only NAME FILE | --database NAME DIR | --database-journal NAME DIR BARRIER] MACH-O -- ARGV0 [ARG ...]");
     image = read_file(image_path, &image_bytes, Mac8Limit, 0);
+    if(image_bytes<8 || memcmp(image,"\xcf\xfa\xed\xfe",4))
+        sysfatal("expected 64-bit little-endian Mach-O");
+    if(memcmp(image+4,"\x07\x00\x00\x01",4))
+        sysfatal("expected AMD64 Mach-O");
     if(input_path)
         input = read_file(input_path, &input_bytes, Mac8InputLimit, 1);
     arena = malloc(Mac8ArenaBytes);

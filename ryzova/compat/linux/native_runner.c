@@ -37,6 +37,7 @@ main(int argc, char **argv)
     const char *env[RYZ_PROCESS_ARGS];
     char *grant_text[RYZ_PROCESS_ARGS],*eq;
     RyzLinuxExec grants[RYZ_PROCESS_ARGS];
+    int drive=0;
     size_t gi;
     ResourceCLI *resources;
     RyzJobConfig config;RyzFilesystemResources filesystem;char *stateinpath=nil,*stateoutpath=nil;unsigned char *statein=nil,*stateout=nil;
@@ -56,7 +57,8 @@ main(int argc, char **argv)
     memset(&config,0,sizeof(config));config.random=entropy;config.execs=grants;memset(grants,0,sizeof(grants)); inputpath=nil; argi=1;
     memset(&args,0,sizeof args);
     while(argi<argc){
-        if(strcmp(argv[argi],"-M")==0 && argi+1<argc && resources->resources.count<RYZ_FS_MOUNTS){resources->mounts_text[resources->resources.count++]=argv[argi+1];argi+=2;}
+        if(strcmp(argv[argi],"--drive")==0){drive=1;argi++;}
+        else if(strcmp(argv[argi],"-M")==0 && argi+1<argc && resources->resources.count<RYZ_FS_MOUNTS){resources->mounts_text[resources->resources.count++]=argv[argi+1];argi+=2;}
         else if(strcmp(argv[argi],"-A")==0 && argi+1<argc && resources->resources.view_count<16){resources->views_text[resources->resources.view_count++]=argv[argi+1];argi+=2;}
         else if(strcmp(argv[argi],"-K")==0 && argi+1<argc && !resources->control){resources->control=argv[argi+1];argi+=2;}
         else if(strcmp(argv[argi],"-r")==0){config.root_tree=1;jobsmode=processmode=1;argi++;}
@@ -98,7 +100,12 @@ main(int argc, char **argv)
     memset(&files, 0, sizeof files);
     image_limit=processmode?RYZ_PROCESS_IMAGE_MAX:IMAGE_LIMIT;
     arena_limit=processmode?RYZ_PROCESS_MAX_SPAN:RYZ_VM_MAX_SPAN;
-    image=readimage(imagepath,image_limit,&used);arena=malloc(arena_limit);
+    image=readimage(imagepath,image_limit,&used);if(drive){
+        if(used<20 || memcmp(image,"\177ELF",4))sysfatal("expected Linux ELF executable");
+        if(image[4]!=2 || image[5]!=1 || image[18]!=62 || image[19]!=0)
+            sysfatal("expected little-endian AMD64 ELF64");
+    }
+    arena=malloc(arena_limit);
     if(arena==nil)sysfatal("allocate bounded runtime: %r");
     for(gi=0;gi<config.exec_count;gi++){
         grants[gi].path=grant_text[gi];eq=strchr(grant_text[gi],'=');
@@ -181,6 +188,8 @@ main(int argc, char **argv)
     free(fileout);
     free(arena);
     free(image);
+    if(drive && status==RYZ_VM_OK && result.exited && result.exit_status)
+        exits(smprint("guest exit %ud",(uint)result.exit_status));
     exits(status == RYZ_VM_OK && result.exited && result.exit_status == 0
           ? nil : "guest execution failed");
 }

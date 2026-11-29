@@ -39,9 +39,9 @@ def main(image):
     script = ['. /rc/lib/ryz-env', f'cd {ROOT}', f"q='{QUERY_ARGS[1]}'"]
     windows = jq_case(dict(exit_code=0, stdout_hex='', stderr_hex=''), JQ_ARGS, root=ROOT)
     script += ['fn u1jq {', 'switch($ryzenv){', 'case linux',
-               f"ryz run -r -b 16777216 -M 'r:/home/share={ROOT}' /tmp/u1-linux -c $q /home/share/input.json",
+               f"ryz app drive linux --read-dir {ROOT} /tmp/u1-linux -c $q /home/share/input.json",
                'case windows', f"ryz run -stdio {windows['args']} /tmp/u1-windows",
-               'case macos', f'ryz run --read-only input.json {ROOT}/input.json /tmp/u1-macos -- jq -c $q input.json',
+               'case macos', f'ryz app drive macintosh --read-file input.json {ROOT}/input.json /tmp/u1-macos -c $q input.json',
                '}', '}']
     with tempfile.TemporaryDirectory() as temp:
         files = Path(temp)
@@ -99,7 +99,7 @@ def main(image):
                         script.append('cp /tmp/u1.err /tmp/u1.stderr')
                     script.extend(['sha1sum -2 256 /tmp/u1.stderr', f'echo U1_{label}_END'])
             for target in IMAGES:
-                launch = f'ryz app drive {target} /tmp/built-{target}'
+                launch = f'ryz app drive auto /tmp/built-{target}'
                 script += [f'ryz env {target}', f'echo U2_{target}_BEGIN',
                            f'{launch} >/tmp/u2.out >[2]/tmp/u2.err',
                            'echo U2_STATUS $status', 'cat /tmp/u2.err',
@@ -151,7 +151,7 @@ def main(image):
             code = 0 if case == 'valid' else 5
             status = next(line for line in lines if line.startswith('U1_STATUS')).strip()
             if target == 'linux':
-                ok = any(re.match(rf'COMPACT_LINUX_RESULT status=0 exited=1 exit={code} ', line) for line in lines)
+                ok = (status == 'U1_STATUS' if code == 0 else status.endswith(f'guest exit {code}')) and any(re.match(rf'COMPACT_LINUX_RESULT status=0 exited=1 exit={code} ', line) for line in lines)
             else:
                 ok = status == 'U1_STATUS' if code == 0 else status.endswith(f': guest exit {code}')
             if not ok:

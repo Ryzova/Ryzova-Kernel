@@ -6,7 +6,7 @@ fn ryz-help {
 	case start stop status build
 		echo ryz $1
 	case app
-		echo 'ryz app drive linux|windows|macintosh FILE [ARGS...]'
+		echo 'ryz app drive linux|windows|macintosh|auto [GRANT] FILE [ARGS...]'
 	case help
 		echo 'ryz help [COMMAND]'
 	case env
@@ -235,21 +235,58 @@ fn ryz {
 			shift
 			shift
 			target=$1
-			image=$2
 			shift
+			grant=()
+			switch($1){
+			case --read-dir
+				if(~ $#* 1 2 || ! test -d $2) exit 'invalid read directory grant'
+				grant=(dir $2)
+				shift
+				shift
+			case --read-file
+				if(~ $#* 1 2 3 || ! test -f $3) exit 'invalid read file grant'
+				grant=(file $2 $3)
+				shift
+				shift
+				shift
+			}
+			image=$1
 			shift
 			if(! ~ $image /*) image=./^$image
 			if(! test -f $image){
 				echo 'application file missing:' $image >[1=2]
 				exit file
 			}
+			if(~ $target auto){
+				target=`{read -c 4 <$image | xd -1x | awk 'NR==1 {
+					s=$2 $3 $4 $5
+					if(s=="7f454c46") print "linux"
+					else if(substr(s,1,4)=="4d5a") print "windows"
+					else if(s=="cffaedfe") print "macos"
+				}'}
+				if(! ~ $#target 1){echo 'unknown executable format' >[1=2]; exit format}
+			}
+			opts=()
+			if(! ~ $#grant 0){
+				switch($target^'-'^$grant(1)){
+				case linux-dir
+					opts=(-M 'r:/home/share='^$grant(2))
+				case windows-dir
+					opts=(-r $grant(2) -R 9)
+				case macos-file macintosh-file
+					opts=(--read-only $grant(2) $grant(3))
+				case *
+					echo 'unsupported grant for' $target >[1=2]
+					exit grant
+				}
+			}
 			switch($target){
 			case linux
-				/amd64/bin/compact-linux -r -b 16777216 $image $*
+				/amd64/bin/compact-linux --drive -r -b 16777216 $opts $image $*
 			case macintosh macos
-				/amd64/bin/compact-macos-m8 --run $image -- $image $*
+				/amd64/bin/compact-macos-m8 --run $opts $image -- $image $*
 			case windows
-				/amd64/bin/compact-windows -stdio -P trace -a 0x09880008 -A 0x23f03c00 -g 2:0x1400041f -g 3:0x01e00000 -argv $image $*
+				/amd64/bin/compact-windows -stdio $opts -P trace -a 0x09880008 -A 0x23f03c00 -g 2:0x1400041f -g 3:0x01e00000 -argv $image $*
 			case *
 				ryz-usage app
 			}
