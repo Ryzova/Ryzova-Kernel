@@ -1,0 +1,38 @@
+name: U3 native filesystem reference
+on:
+  pull_request:
+    paths:
+      - 'scripts/u3_filesystem_reference.py'
+      - '.github/workflows/u3-filesystem.yml'
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+jobs:
+  workload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: u3-workload
+          path: scripts/u3_filesystem_reference.py
+          if-no-files-found: error
+  filesystem:
+    needs: workload
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: u3-workload
+          path: scripts
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python scripts/u3_filesystem_reference.py

@@ -8,6 +8,7 @@ on:
       - 'tests/test_compact_c3_remote.py'
       - 'tests/fixtures/compact_c2_linux_mutation.c'
       - 'scripts/**'
+      - 'examples/u3/**'
       - 'sys/src/cmd/nusb/**'
       - 'sys/src/9/**'
       - 'sys/include/**'
@@ -22,6 +23,7 @@ on:
       - 'tests/test_compact_c3_remote.py'
       - 'tests/fixtures/compact_c2_linux_mutation.c'
       - 'scripts/**'
+      - 'examples/u3/**'
       - 'sys/src/cmd/nusb/**'
       - 'sys/src/9/**'
       - 'sys/include/**'
@@ -110,6 +112,13 @@ jobs:
           name: u1-jq-reference
           path: artifacts/phase3/u1-reference/
           if-no-files-found: error
+      - name: Build and exercise the Unicode directory CLI inside Ryzova
+        run: python3 scripts/u3_guest.py native-build-overlay.qcow2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: u3-guest-reference
+          path: artifacts/phase3/u3-reference/
+          if-no-files-found: error
       - name: Verify H3 network adapter interchange
         run: python3 scripts/h3_network.py native-build-overlay.qcow2
       - name: Exercise PS/2 and USB keyboards in the terminal editor
@@ -139,6 +148,7 @@ jobs:
           path: |
             artifacts/phase3/busybox-report*.log
             artifacts/phase3/terminal-devloop*.log
+            artifacts/phase3/u3-filesystem*.log
             artifacts/phase3/u2-guest.json
             artifacts/phase3/u1-jq*.log
             artifacts/phase3/h3-*.log
@@ -189,6 +199,30 @@ jobs:
             artifacts/phase3/screen.ppm
           if-no-files-found: warn
           retention-days: 14
+
+  u3-reference:
+    needs: native-build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: u3-guest-reference
+      - name: Compare compiled native CLI with observed guest results
+        shell: python
+        run: |
+          import os, pathlib, subprocess
+          binary = pathlib.Path("u3.exe" if os.name == "nt" else "u3").resolve()
+          flags = [] if os.name == "nt" else ["-Icompat"]
+          subprocess.run(["clang", *flags, "main.c", "-o", str(binary)], check=True)
+          result = subprocess.run([str(binary)], capture_output=True, check=True, timeout=30)
+          expected = pathlib.Path("guest.txt").read_bytes()
+          if os.name == "nt":
+              expected = expected.replace(b"\n", b"\r\n")
+          assert result.stdout == expected and not result.stderr, (result, expected)
 
   u2-reference:
     needs: native-build
