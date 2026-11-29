@@ -46,7 +46,7 @@ fn ryz-cmd {
 	}
 	if not @{
 		ifs='
-' {file=`{echo $1 | awk -v dialect=$ryzworkflow '
+' {file=`{echo $1 | awk -v 'dialect='^$ryzworkflow '
 			NR != 1 { bad=1 }
 			NR == 1 {
 				line=$0
