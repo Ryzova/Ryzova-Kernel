@@ -4,6 +4,7 @@ import hashlib
 import secrets
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,12 +19,20 @@ def main(image):
     first, second = [secrets.token_hex(8) for _ in range(2)]
     body = lambda token: f'int main(int argc,char **argv){{int i;if(argc==1)puts("{token}");for(i=1;i<argc;i++)puts(argv[i]);return 0;}}'
     source = ('#include <stdio.h>\n' + body(second) + '\n').encode()
+    first_source = ('#include <stdio.h>\n' + body(first) + '\n').encode()
     triples = {'macos': 'x86_64-macos', 'linux': 'x86_64-linux-musl', 'windows': 'x86_64-windows-gnu'}
     endpoint = '/' + secrets.token_hex(20)
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         # The CI adapter only compiles the exact generated fixture. Its result is
         # sent back to the guest and later executed on the macOS reference runner.
+        windows_sources = subprocess.check_output(
+            ['git', 'ls-files', 'ryzova/compat/windows'], text=True).splitlines()
+        archive_path = directory / 'windows.tgz'
+        with tarfile.open(archive_path, 'w:gz') as archive:
+            for path in windows_sources:
+                archive.add(path, arcname=Path(path).relative_to('ryzova/compat/windows'), recursive=False)
+
         class Adapter(BaseHTTPRequestHandler):
             def reply(self, data):
                 self.send_response(200)
@@ -31,13 +40,19 @@ def main(image):
                 self.end_headers()
                 self.wfile.write(data)
 
+            def do_GET(self):
+                if self.path != endpoint + '/windows.tgz':
+                    self.send_error(404)
+                    return
+                self.reply(archive_path.read_bytes())
+
             def do_POST(self):
                 target = self.path.rsplit('/', 1)[-1]
                 if target not in triples or self.path != endpoint + '/' + target or self.headers.get('Content-Length') != str(len(source)):
                     self.send_error(400)
                     return
                 received = self.rfile.read(len(source))
-                if received != source:
+                if received != source and (target != 'windows' or received != first_source):
                     self.send_error(422)
                     return
                 unit = directory / 'main.c'
@@ -63,6 +78,18 @@ def main(image):
                 'ryzcrosscc=crosscc',
             ]
             required = {4: 'RYZ_FIRST_OK', 6: 'RYZ_EDIT_OK'}
+            commands += [
+                f'mkdir /tmp/t6-windows && @{cd /tmp/t6-windows && hget {url}/windows.tgz >/tmp/t6.tgz && tar xzf /tmp/t6.tgz && mk install}',
+                'ryz env trans macintosh windows',
+            ]
+            for revision, token in enumerate((first, second), 1):
+                marker = f'T6_WINDOWS_REV_{revision}'
+                expected = hashlib.sha256((token + '\r\n').encode()).hexdigest()
+                commands.append(f"echo '#include <stdio.h>' >main.c && echo '{body(token)}' >>main.c")
+                required[len(commands)] = marker
+                commands.append(
+                    f'ryz build && ryz run >t6.out && sha1sum -2 256 t6.out | grep {expected} '
+                    f'&& ~ $ryzworkflow macos && ~ $ryzenv windows && echo {marker}')
             for target in triples:
                 commands.append(f'ryz env trans windows {target} && ryz status')
                 required[len(commands)] = f'RYZ_BUILD_OK_{target}'
