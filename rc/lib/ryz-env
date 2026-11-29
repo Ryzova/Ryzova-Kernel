@@ -5,6 +5,8 @@ fn ryz-help {
 	switch($"1){
 	case start stop status build
 		echo ryz $1
+	case app
+		echo 'ryz app drive linux|windows|macintosh FILE [ARGS...]'
 	case help
 		echo 'ryz help [COMMAND]'
 	case env
@@ -122,7 +124,7 @@ fn ryz {
 	case help
 		switch($#*){
 		case 1
-			for(ryztopic in help start stop status env hw build run cmd shell script) ryz-help $ryztopic
+			for(ryztopic in help start stop status env hw build run app cmd shell script) ryz-help $ryztopic
 		case 2
 			ryz-help $2
 		case *
@@ -224,6 +226,39 @@ fn ryz {
 	case cmd
 		shift
 		ryz-cmd $*
+	case app
+		@{
+			if(~ $#* 1 2 3 || ! ~ $2 drive){
+				ryz-usage app
+				exit usage
+			}
+			shift
+			shift
+			target=$1
+			image=$2
+			shift
+			shift
+			if(! ~ $image /*) image=./^$image
+			if(! test -f $image){
+				echo 'application file missing:' $image >[1=2]
+				exit file
+			}
+			switch($target){
+			case linux
+				/amd64/bin/compact-linux -r -b 16777216 $image $*
+			case macintosh macos
+				/amd64/bin/compact-macos-m8 --run $image -- $image $*
+			case windows
+				if(! ~ $#* 0){
+					echo 'Windows argument encoding is not supported by app drive yet' >[1=2]
+					exit unsupported
+				}
+				/amd64/bin/compact-windows -stdio $image
+			case *
+				ryz-usage app
+			}
+			exit $status
+		}
 	case run
 		shift
 		if(~ $#* 0){
