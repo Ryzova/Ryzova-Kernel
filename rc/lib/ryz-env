@@ -138,10 +138,23 @@ fn ryz {
 		switch($"ryzenv){
 		case '' native
 			echo compiler guest pcc
+			echo architecture $"cputype
+			echo sdk guest APE
 		case *
 			if(~ $#ryzcrosscc 1) echo compiler adapter $ryzcrosscc
 			if not if(~ $"ryzenv macos && ~ $#ryzmaccc 1) echo compiler adapter $ryzmaccc
 			if not echo compiler unconfigured
+			if(~ $#ryzcrosscc 1 && ~ $#ryzcrossinfo 1){
+				if(! $ryzcrossinfo $ryzenv){
+					echo 'toolchain description failed for' $ryzenv >[1=2]
+					echo architecture unknown
+					echo sdk unknown
+				}
+			}
+			if not {
+				echo architecture unknown
+				echo sdk unknown
+			}
 		}
 		pwd
 	case env
