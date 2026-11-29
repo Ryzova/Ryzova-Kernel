@@ -65,6 +65,13 @@ def main(image):
         commands.append(f"grep '^workflow {workflow}$' profile.out && grep '^target {target}$' profile.out && echo {marker}")
     required[len(commands)] = 'T3_INVALID_PAIR'
     commands.append('! ryz env trans macintosh unknown && ! ryz env trans unknown windows && ~ $ryzworkflow linux && ~ $ryzenv macos && echo T3_INVALID_PAIR')
+    commands += ['ryz env trans windows linux', "mkdir cmdtest && echo translated >'cmdtest/two words'"]
+    required[len(commands)] = 'T4_TYPE_OK'
+    commands.append("""ryz cmd 'TyPe "cmdtest\\two words"' >type.out && cmp type.out 'cmdtest/two words' && echo T4_TYPE_OK""")
+    required[len(commands)] = 'T4_TYPE_ERRORS'
+    commands.append("""! ryz cmd 'type missing-file' && ! ryz cmd 'type "bad' && ! ryz cmd 'type a|b' && echo T4_TYPE_ERRORS""")
+    required[len(commands)] = 'T4_PROFILE'
+    commands.append("ryz env trans linux windows && ! ryz cmd 'type origin' && echo T4_PROFILE")
     log = session(image, commands, out, 't0-terminal', 240, required=required)
     if not standalone(log, 'unknown Ryzova environment: unknown'):
         raise ValueError('missing unsupported-environment diagnostic')
