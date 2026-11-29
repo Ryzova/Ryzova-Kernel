@@ -44,6 +44,14 @@ def main(image):
     for command, marker in lifecycle:
         required[len(commands)] = marker
         commands.append(f'{command} && echo {marker}')
+    for profile in ('native', 'windows', 'linux', 'macos'):
+        marker = 'T2_DISPATCH_' + profile
+        commands.append(f'ryz env {profile} && ryz help build >help.out')
+        commands.append('ryz status extra >bad.out >[2]bad.err; badstatus=$status')
+        required[len(commands)] = marker
+        commands.append(f"~ $badstatus usage && ! test -s bad.out && grep '^ryz status$' bad.err && grep '^ryz build$' help.out && ~ $ryzenv {profile} && echo {marker}")
+    required[len(commands)] = 'T2_UNKNOWN'
+    commands.append("ryz help missing >[2]unknown.err; ~ $status usage && grep '^unknown ryz command: missing$' unknown.err && echo T2_UNKNOWN")
     log = session(image, commands, out, 't0-terminal', 240, required=required)
     if not standalone(log, 'unknown Ryzova environment: unknown'):
         raise ValueError('missing unsupported-environment diagnostic')
