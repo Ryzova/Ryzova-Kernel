@@ -117,7 +117,12 @@ void main(int argc,char **argv) {
     if(randomfd>=0)close(randomfd);
     for(i=0;i<heap_limit/4096;i++)if(s->protection[i]&128)committed+=4096;
     if(stdio){
-        if(useargv && status==CW_UNIMPLEMENTED)sysfatal("unimplemented Windows import at slot %ud",m->stop_import);
+        if(useargv && status==CW_UNIMPLEMENTED){
+            char module[64],symbol[128];
+            if(cw_import_label(file,&plan,m->stop_import,module,symbol))
+                sysfatal("unimplemented Windows import %s!%s (slot %ud)",module,symbol,m->stop_import);
+            sysfatal("unimplemented Windows import at slot %ud",m->stop_import);
+        }
         if(status || !m->exited)sysfatal("guest stopped: %s",cw_status_name(status));
         for(i=0;i<2;i++)
             if(s->output_bytes[i] && write(i+1,s->output[i],s->output_bytes[i])!=s->output_bytes[i])
