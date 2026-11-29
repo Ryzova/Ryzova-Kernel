@@ -71,7 +71,8 @@ fn ryz-cmd {
 			}
 			END { if (!bad && NR==1) { print op; if (length(line)) print "./" line } }
 		'}}
-		switch($"ryzparsed(1)){
+		if(~ $#ryzparsed 0) ryz-usage cmd
+		if not switch($ryzparsed(1)){
 		case read
 			/bin/cat $ryzparsed(2)
 		case list
