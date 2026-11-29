@@ -56,8 +56,8 @@ fn ryz-cmd {
 				sub(/[ \t]+$/, "", line)
 				if (line ~ /^"[^"]+"$/) line=substr(line,2,length(line)-2)
 				else if (line ~ /[ \t"]/) { bad=1; next }
-				gsub(/\\\\/, "/", line)
-				if (!length(line) || line ~ /^\// || line ~ /[:*?%|<>\&^]/) bad=1
+				gsub(/\\/, "/", line)
+				if (!length(line) || line ~ /^\// || line ~ /[:*?%|<>&^]/) bad=1
 			}
 			END { if (!bad && NR==1) print "./" line }
 		'}}
