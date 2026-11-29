@@ -14,7 +14,7 @@ def main(image):
              'ip/ipconfig', 'hget', 'compact-linux', 'compact-windows', 'compact-macos-m8')
     interfaces = ('/proc', '/dev', '/net', '/srv', '/mnt/factotum/rpc')
     commands = [
-        '. /rc/lib/ryz-env && ryz help && echo T0_RC_OK',
+        '. /rc/lib/ryz-env; ryz help && echo T0_RC_OK',
         'mkdir /tmp/t0-work && cd /tmp/t0-work && echo same-boot >session.txt',
     ]
     required = {0: 'T0_RC_OK'}
