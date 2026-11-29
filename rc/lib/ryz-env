@@ -10,6 +10,14 @@ fn ryz {
 	case status
 		echo workflow $"ryzworkflow
 		echo target $"ryzenv
+		switch($"ryzenv){
+		case '' native
+			echo compiler guest pcc
+		case *
+			if(~ $#ryzcrosscc 1) echo compiler adapter $ryzcrosscc
+			if not if(~ $"ryzenv macos && ~ $#ryzmaccc 1) echo compiler adapter $ryzmaccc
+			if not echo compiler unconfigured
+		}
 		pwd
 	case env
 		if(~ $#* 4 && ~ $2 trans && ~ $3 windows linux macos && ~ $4 windows linux macos){
@@ -64,10 +72,10 @@ fn ryz {
 			switch($"ryzenv){
 			case '' native
 				target=native
-			case macos
-				target=macos
-				if(~ $#ryzmaccc 0){
-					echo 'set ryzmaccc to a macOS compiler adapter accepting SOURCE OUTPUT' >[1=2]
+			case linux windows macos
+				target=$ryzenv
+				if(! ~ $#ryzcrosscc 1 && ! {~ $target macos && ~ $#ryzmaccc 1}){
+					echo 'configure ryzcrosscc TARGET SOURCE OUTPUT for' $target >[1=2]
 					exit toolchain
 				}
 			case *
@@ -80,8 +88,9 @@ fn ryz {
 			switch($target){
 			case native
 				@{cd $work && pcc -o app ../../../main.c}
-			case macos
-				$ryzmaccc main.c $work/app
+			case linux windows macos
+				if(~ $#ryzcrosscc 1) $ryzcrosscc $target main.c $work/app
+				if not $ryzmaccc main.c $work/app
 			}
 			result=$status
 			if(~ $"result ''){

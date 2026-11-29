@@ -3,9 +3,11 @@
 import hashlib
 from pathlib import Path
 import re
-import urllib.request
+from pinned_source import fetch_pinned
+import shutil
 
 URL = 'https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/'
+MIRROR = 'https://ftp.icm.edu.pl/packages/busybox/binaries/1.35.0-x86_64-linux-musl/'
 FIXTURES = {
     'true': ('busybox_TRUE', '1f0ff7453cc0bc2533b3426226b91e05b6ed995388b55f7ce20a0e13ac8ae0bb'),
     'echo': ('busybox_ECHO', 'b9d380e2088909c717331eaddf075a7f34d15ee18b1afa1be1a019c1b9b79ff5'),
@@ -22,15 +24,16 @@ def verify(data, name):
 def fetch(directory):
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    for name, (remote, _) in FIXTURES.items():
+    for name, (remote, digest) in FIXTURES.items():
         destination = directory / ('busybox-' + name)
         if destination.exists():
-            data = destination.read_bytes()
+            verify(destination.read_bytes(), name)
         else:
-            with urllib.request.urlopen(URL + remote, timeout=45) as response:
-                data = response.read(4 * 1024 * 1024 + 1)
-        verify(data, name)
-        destination.write_bytes(data)
+            cached = Path.home() / '.cache' / 'ryzova-busybox' / digest
+            upstream = URL + remote
+            fetch_pinned(cached, (upstream, MIRROR + remote, upstream.replace('://busybox', '://www.busybox'), upstream),
+                         digest, max_bytes=4 * 1024 * 1024, timeout=40)
+            shutil.copyfile(cached, destination)
         destination.chmod(0o700)
 
 
