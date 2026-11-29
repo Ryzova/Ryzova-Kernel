@@ -93,12 +93,23 @@ def main(image):
                            f'{launch} >/tmp/u2.out >[2]/tmp/u2.err',
                            'echo U2_STATUS $status', 'cat /tmp/u2.err',
                            'sha1sum -2 256 /tmp/u2.out', f'echo U2_{target}_END']
+            arg_output = b'two words\r\na"b\r\n\r\nend\\\r\n'
+            script += [
+                """ryz app drive windows /tmp/built-windows 'two words' 'a"b' '' 'end\\' >/tmp/t5-args || exit argv""",
+                'sha1sum -2 256 /tmp/t5-args',
+                "if(ryz app drive windows /tmp/built-linux >[2]/tmp/t5-error) exit accepted",
+                "grep 'expected Windows PE' /tmp/t5-error && echo T5_FORMAT_OK",
+            ]
             (files / 'exercise.rc').write_text('\n'.join(script) + '\n')
             commands.append(f'hget {url}/exercise.rc >/tmp/u1.rc && rc /tmp/u1.rc')
             try:
                 log = session(image, commands, out, 'u1-jq', 360, required={2: 'U1_LOADERS_READY'})
             finally:
                 server.shutdown()
+    if not re.search(rb'(?m)^' + digest(arg_output).encode() + rb'\s+/tmp/t5-args\r?$', log):
+        raise ValueError('Windows guest argv output mismatch')
+    if not re.search(rb'(?m)^T5_FORMAT_OK\r?$', log):
+        raise ValueError('missing Windows format rejection')
     report = {}
     for target, (asset, sha) in IMAGES.items():
         if not re.search(rb'(?m)^' + sha.encode() + rb'\s+/tmp/u1-' + target.encode() + rb'\r?$', log):

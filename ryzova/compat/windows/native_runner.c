@@ -14,6 +14,16 @@ static unsigned char *readimage(char *path,size_t *size) {
     while(got<*size){n=read(fd,bytes+got,*size-got);if(n<=0)sysfatal("executable read: %r");got+=n;}
     close(fd);return bytes;
 }
+static void reportadmission(const unsigned char *file,size_t size,int status) {
+    uint32_t pe;
+    unsigned machine;
+    if(size<64 || file[0]!='M' || file[1]!='Z')sysfatal("expected Windows PE executable");
+    pe=(uint32_t)file[60] | (uint32_t)file[61]<<8 | (uint32_t)file[62]<<16 | (uint32_t)file[63]<<24;
+    if(pe>size-6 || memcmp(file+pe,"PE\0\0",4))sysfatal("invalid Windows PE signature");
+    machine=file[pe+4] | (unsigned)file[pe+5]<<8;
+    if(machine!=0x8664)sysfatal("unsupported PE machine 0x%ux: expected AMD64",machine);
+    sysfatal("Windows PE admission: %s",cw_status_name(status));
+}
 static void text16(uint16_t *out,const char *in,size_t capacity) {
     size_t i;for(i=0;in[i];i++){if(i+1>=capacity || (unsigned char)in[i]>=128)sysfatal("ASCII launch argument exceeds contract");out[i]=(unsigned char)in[i];}out[i]=0;
 }
@@ -76,6 +86,7 @@ void main(int argc,char **argv) {
         for(i=0;i<CW_API_WORDS-1;i++)if(plan.api_mask_high[i]&~api_words[i])status=CW_API;
     }
     if(status) {
+        if(useargv)reportadmission(file,size,status);
         print("CW_NATIVE status=%d executed=0 admission=1\n",status);free(file);exits("admission");
     }
     if((size_t)plan.image_bytes+CW_STACK+4096+heap_limit>CW_MAX_MEMORY)sysfatal("guest memory admission");
@@ -106,6 +117,7 @@ void main(int argc,char **argv) {
     if(randomfd>=0)close(randomfd);
     for(i=0;i<heap_limit/4096;i++)if(s->protection[i]&128)committed+=4096;
     if(stdio){
+        if(useargv && status==CW_UNIMPLEMENTED)sysfatal("unimplemented Windows import at slot %ud",m->stop_import);
         if(status || !m->exited)sysfatal("guest stopped: %s",cw_status_name(status));
         for(i=0;i<2;i++)
             if(s->output_bytes[i] && write(i+1,s->output[i],s->output_bytes[i])!=s->output_bytes[i])
