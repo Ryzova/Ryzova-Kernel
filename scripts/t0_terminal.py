@@ -100,7 +100,7 @@ def main(image):
     commands.append("ryz env linux && ryz cmd 'cat <result | cat >pipe-result' && cmp result pipe-result && echo T4_PIPE")
     commands.append("echo 'ryz env trans macintosh windows' >shell.txt && echo 'cat result >interactive' >>shell.txt && echo exit >>shell.txt")
     required[len(commands)] = 'T4_INTERACTIVE'
-    commands.append("ryz shell <shell.txt && cmp result interactive && ~ $ryzworkflow macos && ~ $ryzenv windows && echo T4_INTERACTIVE")
+    commands.append("ryz shell <shell.txt >[2]prompts.txt && grep -s 'macos->windows' prompts.txt && cmp result interactive && ~ $ryzworkflow macos && ~ $ryzenv windows && echo T4_INTERACTIVE")
     commands.append("echo 'cat missing-t4-file' >bad-script && echo 'echo wrong >unwanted' >>bad-script")
     required[len(commands)] = 'T4_ERRORS'
     commands.append("! ryz script bad-script && ! test -e unwanted && ! ryz cmd 'echo bad >unwanted | unsupported' && ! test -e unwanted && echo T4_ERRORS")
