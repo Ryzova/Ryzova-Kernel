@@ -8,17 +8,27 @@ on:
 permissions:
   contents: read
 jobs:
+  workload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: u3-workload
+          path: scripts/u3_filesystem_reference.py
+          if-no-files-found: error
   filesystem:
+    needs: workload
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          sparse-checkout: scripts/u3_filesystem_reference.py
-          sparse-checkout-cone-mode: false
+          name: u3-workload
+          path: scripts
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
