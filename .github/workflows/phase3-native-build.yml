@@ -8,6 +8,7 @@ on:
       - 'tests/test_compact_c3_remote.py'
       - 'tests/fixtures/compact_c2_linux_mutation.c'
       - 'scripts/**'
+      - 'examples/u3/**'
       - 'sys/src/cmd/nusb/**'
       - 'sys/src/9/**'
       - 'sys/include/**'
@@ -22,6 +23,7 @@ on:
       - 'tests/test_compact_c3_remote.py'
       - 'tests/fixtures/compact_c2_linux_mutation.c'
       - 'scripts/**'
+      - 'examples/u3/**'
       - 'sys/src/cmd/nusb/**'
       - 'sys/src/9/**'
       - 'sys/include/**'
@@ -48,6 +50,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Cache pinned BusyBox fixtures
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ryzova-busybox
+          key: busybox-1.35.0-amd64-musl-all-v1
+          restore-keys: busybox-1.35.0-amd64-musl-
       - name: Test Compact C3 evidence and timeout bounds
         run: python3 -m unittest discover -s tests -p test_compact_c3_remote.py -v
       - name: Install isolated QEMU dependencies
@@ -94,8 +102,8 @@ jobs:
           /tmp/ryz-zig/bin/python scripts/terminal_devloop.py native-build-overlay.qcow2
       - uses: actions/upload-artifact@v4
         with:
-          name: guest-requested-macos-cli
-          path: artifacts/phase3/terminal-macos/
+          name: guest-requested-cli
+          path: artifacts/phase3/terminal-builds/
           if-no-files-found: error
       - name: Run three pinned jq binaries in one terminal session
         run: python3 scripts/u1_jq.py native-build-overlay.qcow2
@@ -103,6 +111,13 @@ jobs:
         with:
           name: u1-jq-reference
           path: artifacts/phase3/u1-reference/
+          if-no-files-found: error
+      - name: Build and exercise the Unicode directory CLI inside Ryzova
+        run: python3 scripts/u3_guest.py native-build-overlay.qcow2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: u3-guest-reference
+          path: artifacts/phase3/u3-reference/
           if-no-files-found: error
       - name: Verify H3 network adapter interchange
         run: python3 scripts/h3_network.py native-build-overlay.qcow2
@@ -133,6 +148,8 @@ jobs:
           path: |
             artifacts/phase3/busybox-report*.log
             artifacts/phase3/terminal-devloop*.log
+            artifacts/phase3/u3-filesystem*.log
+            artifacts/phase3/u2-guest.json
             artifacts/phase3/u1-jq*.log
             artifacts/phase3/h3-*.log
             artifacts/phase3/h2-*.log
@@ -183,20 +200,57 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  macos-reference:
+  u3-reference:
     needs: native-build
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: guest-requested-macos-cli
-      - name: Execute the exact guest-verified Mach-O
+          name: u3-guest-reference
+      - name: Compare compiled native CLI with observed guest results
+        shell: python
         run: |
-          test "$(shasum -a 256 app | cut -d' ' -f1)" = "$(cat digest.txt)"
-          lipo app -verify_arch x86_64
-          chmod +x app
-          ./app > actual.txt
-          cmp expected.txt actual.txt
+          import os, pathlib, subprocess
+          binary = pathlib.Path("u3.exe" if os.name == "nt" else "u3").resolve()
+          flags = [] if os.name == "nt" else ["-Icompat"]
+          subprocess.run(["clang", *flags, "main.c", "-o", str(binary)], check=True)
+          result = subprocess.run([str(binary)], capture_output=True, check=True, timeout=30)
+          expected = pathlib.Path("guest.txt").read_bytes()
+          if os.name == "nt":
+              expected = expected.replace(b"\n", b"\r\n")
+          assert result.stdout == expected and not result.stderr, (result, expected)
+
+  u2-reference:
+    needs: native-build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, target: linux}
+          - {os: windows-latest, target: windows}
+          - {os: macos-latest, target: macos}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: guest-requested-cli
+      - name: Run the exact guest-verified binary
+        shell: python
+        run: |
+          import hashlib, pathlib, subprocess
+          directory = pathlib.Path("${{ matrix.target }}")
+          binary = directory / ("app.exe" if directory.name == "windows" else "app")
+          assert hashlib.sha256(binary.read_bytes()).hexdigest() == (directory / "digest.txt").read_text().strip()
+          binary.chmod(0o755)
+          result = subprocess.run([binary.resolve()], capture_output=True, timeout=30, check=True)
+          expected = (directory / "expected.txt").read_bytes()
+          if directory.name == "windows":
+              expected = expected.replace(b"\n", b"\r\n")
+          assert result.stdout == expected and not result.stderr
 
   u1-reference:
     needs: native-build

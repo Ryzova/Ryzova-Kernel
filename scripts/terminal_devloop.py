@@ -18,6 +18,7 @@ def main(image):
     first, second = [secrets.token_hex(8) for _ in range(2)]
     body = lambda token: f'int main(void){{puts("{token}");return 0;}}'
     source = ('#include <stdio.h>\n' + body(second) + '\n').encode()
+    triples = {'macos': 'x86_64-macos', 'linux': 'x86_64-linux-musl', 'windows': 'x86_64-windows-gnu'}
     endpoint = '/' + secrets.token_hex(20)
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
@@ -31,7 +32,8 @@ def main(image):
                 self.wfile.write(data)
 
             def do_POST(self):
-                if self.path != endpoint or self.headers.get('Content-Length') != str(len(source)):
+                target = self.path.rsplit('/', 1)[-1]
+                if target not in triples or self.path != endpoint + '/' + target or self.headers.get('Content-Length') != str(len(source)):
                     self.send_error(400)
                     return
                 received = self.rfile.read(len(source))
@@ -40,9 +42,9 @@ def main(image):
                     return
                 unit = directory / 'main.c'
                 unit.write_bytes(received)
-                binary = directory / 'app'
+                binary = directory / (target + ('.exe' if target == 'windows' else '.app'))
                 subprocess.run([sys.executable, '-m', 'ziglang', 'cc', '-target',
-                                'x86_64-macos', '-Os', str(unit), '-o', str(binary)],
+                                triples[target], '-Os', str(unit), '-o', str(binary)],
                                check=True, timeout=180)
                 self.reply(binary.read_bytes())
 
@@ -57,26 +59,32 @@ def main(image):
                 'ryz build && ryz run && echo RYZ_FIRST_OK',
                 f"echo '{body(second)}' >/tmp/updated-line; {{ echo 2d; echo '$r /tmp/updated-line'; echo w; echo q }} | ed main.c",
                 'ryz build && ryz run && echo RYZ_EDIT_OK',
-                f"fn crosscc {{ hget -r 'Content-Length: '^\x60{{wc -c <$1}} -P {url} <$1 >$2 }}",
-                'ryzmaccc=crosscc; ryz env trans windows macos && ryz status',
-                'ryz build && echo RYZ_MAC_BUILD_OK',
-                'sha1sum -2 256 build/macos/app',
+                f"fn crosscc {{ hget -r 'Content-Length: '^\x60{{wc -c <$2}} -P {url}/$1 <$2 >$3 }}",
+                'ryzcrosscc=crosscc',
             ]
+            required = {4: 'RYZ_FIRST_OK', 6: 'RYZ_EDIT_OK'}
+            for target in triples:
+                commands.append(f'ryz env trans windows {target} && ryz status')
+                required[len(commands)] = f'RYZ_BUILD_OK_{target}'
+                commands.append(f'ryz build && echo RYZ_BUILD_OK_{target}')
+                commands.append(f'sha1sum -2 256 build/{target}/app')
             try:
-                log = session(image, commands, out, 'terminal-devloop', 420,
-                              required={4: 'RYZ_FIRST_OK', 6: 'RYZ_EDIT_OK', 9: 'RYZ_MAC_BUILD_OK'})
+                log = session(image, commands, out, 'terminal-devloop', 540, required=required)
             finally:
                 server.shutdown()
         for token in (first, second, 'workflow windows', 'target macos'):
             if not standalone(log, token):
                 raise ValueError(f'missing guest output: {token}')
-        binary = (directory / 'app').read_bytes()
-        check_hash(log, 'build/macos/app', hashlib.sha256(binary).hexdigest())
-        export = out / 'terminal-macos'
-        export.mkdir(exist_ok=True)
-        (export / 'app').write_bytes(binary)
-        (export / 'expected.txt').write_text(second + '\n')
-        (export / 'digest.txt').write_text(hashlib.sha256(binary).hexdigest() + '\n')
+        for target in triples:
+            name = 'app.exe' if target == 'windows' else 'app'
+            binary = (directory / (target + ('.exe' if target == 'windows' else '.app'))).read_bytes()
+            checksum = hashlib.sha256(binary).hexdigest()
+            check_hash(log, f'build/{target}/app', checksum)
+            export = out / 'terminal-builds' / target
+            export.mkdir(parents=True, exist_ok=True)
+            (export / name).write_bytes(binary)
+            (export / 'expected.txt').write_text(second + '\n')
+            (export / 'digest.txt').write_text(checksum + '\n')
 
 
 if __name__ == '__main__':

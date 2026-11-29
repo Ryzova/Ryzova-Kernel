@@ -20,6 +20,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Cache pinned BusyBox fixtures
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ryzova-busybox
+          key: busybox-1.35.0-amd64-musl-applets-v1
+          restore-keys: busybox-1.35.0-amd64-musl-
       - name: Fetch SHA256 pinned historical compatibility fixtures
         run: python scripts/phase9_busybox.py --fetch artifacts/busybox-fixtures
       - name: Compare exact third party ELF output with Linux and check CPU bounds

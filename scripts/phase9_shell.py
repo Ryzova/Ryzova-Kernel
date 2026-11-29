@@ -3,9 +3,11 @@
 import hashlib
 from pathlib import Path
 import re
-import urllib.request
+from pinned_source import fetch_pinned
+import shutil
 
 URL = 'https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/busybox'
+MIRROR = 'https://ftp.icm.edu.pl/packages/busybox/binaries/1.35.0-x86_64-linux-musl/busybox'
 DIGEST = '6e123e7f3202a8c1e9b1f94d8941580a25135382b99e8d3e34fb858bba311348'
 SCRIPT = b'''f() { printf 'sum=%s\\n' "$1"; }
 x=0; for n in 1 2 3; do x=$((x+n)); done
@@ -25,13 +27,12 @@ def fetch(directory):
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / 'busybox'
     if path.exists():
-        data = path.read_bytes()
+        fetch_pinned(path, (), DIGEST, max_bytes=4 * 1024 * 1024)
     else:
-        with urllib.request.urlopen(URL, timeout=45) as response:
-            data = response.read(4 * 1024 * 1024 + 1)
-    if len(data) > 4 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != DIGEST:
-        raise ValueError('multicall BusyBox fixture digest mismatch')
-    path.write_bytes(data)
+        cached = Path.home() / '.cache' / 'ryzova-busybox' / DIGEST
+        fetch_pinned(cached, (URL, MIRROR, URL.replace('://busybox', '://www.busybox'), URL),
+                     DIGEST, max_bytes=4 * 1024 * 1024, timeout=40)
+        shutil.copyfile(cached, path)
     path.chmod(0o700)
     (directory / 'shell-script').write_bytes(SCRIPT)
     (directory / 'shell-data').write_bytes(DATA)

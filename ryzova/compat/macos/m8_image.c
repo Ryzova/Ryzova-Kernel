@@ -97,7 +97,7 @@ mac8_access(const Mac8Image *plan, U64 at, U32 bytes, U32 rights)
  * __PAGEZERO is a guard region and never consumes backing storage. */
 static int
 segment(const Byte *cmd, U32 size, U32 length, U32 i, U64 *preferred,
-        Mac8Image *plan, U32 *text_start, U32 *text_bytes)
+        Mac8Image *plan, U32 *text_start, U32 *text_bytes, int sparse)
 {
     static const char *names[] = {"__PAGEZERO", "__TEXT", "__DATA_CONST", "__DATA", "__LINKEDIT"};
     static const U32 rights[] = {0, 5, 3, 3, 1};
@@ -122,8 +122,9 @@ segment(const Byte *cmd, U32 size, U32 length, U32 i, U64 *preferred,
     }
     s=&plan->segments[i];
     rva=plan->mapped_bytes;
+    if(sparse)rva=(rva+plan->page-1)&~((U64)plan->page-1);
     if(va!=*preferred+rva || off!=rva || !vm ||
-       (vm%plan->page && (i!=4 || vm!=file)) ||
+       (!sparse && vm%plan->page && (i!=4 || vm!=file)) ||
        !span(Mac8Limit,rva,vm) || !file || file>vm || !span(length,off,file) ||
        (i<4 && file!=vm) || (i==4 && (off+file!=length || sections)))
         return 0;
@@ -150,6 +151,7 @@ segment(const Byte *cmd, U32 size, U32 length, U32 i, U64 *preferred,
         }else{
             if((i==3 && plan->bss_bytes) ||
                (flags!=0 && flags!=2 && flags!=6 && flags!=8 &&
+                !(sparse && i==3 && flags==7 && fixed(sec,"__la_symbol_ptr")) &&
                 !(flags==11 && i==1 && fixed(sec,"__eh_frame"))) ||
                !within(va,file,start,bytes) || u32(sec+48)!=off+(start-va))
                 return 0;
@@ -281,11 +283,94 @@ walk_chains(const Byte *image, U32 offset, U32 length, Mac8Image *plan, Byte *ar
     return 1;
 }
 
+/* Bounded classic dyld pointer streams. Lazy imports are bound eagerly.
+ * Other opcode forms require separate validation before admission. */
+static int
+classic_stream(const Byte *image, U32 off, U32 bytes, int rebase,
+               Mac8Image *plan, Byte *arena, Mac8Bind bind, U32 system, U64 preferred)
+{
+    U32 i=0, op, value, seg=0, ordinal=0, name=0, type=0, count, shift, b;
+    U64 at=0, target, slot;
+    int done=0;
+    while(i<bytes){
+        op=image[off+i++];
+        value=op&15;
+        if(!op){
+            done=1;
+            seg=ordinal=name=type=0;
+            continue;
+        }
+        done=0;
+        if((rebase && op==0x11) || (!rebase && op==0x51)){type=1;continue;}
+        if(!rebase && (op&0xf0)==0x10){ordinal=value;continue;}
+        if(!rebase && op==0x40){
+            name=off+i;
+            while(i<bytes && i+off-name<128 && image[off+i]>=33 && image[off+i]<=126)i++;
+            if(i==bytes || off+i==name || image[off+i++])return 0;
+            continue;
+        }
+        if((op&0xf0)==(rebase?0x20:0x70)){
+            seg=value;
+            if(seg!=2 && seg!=3)return 0;
+            at=0;
+            for(shift=0;;shift+=7){
+                if(i>=bytes || shift>28)return 0;
+                b=image[off+i++];
+                at|=(U64)(b&127)<<shift;
+                if(!(b&128))break;
+            }
+            continue;
+        }
+        if(rebase && (op&0xf0)==0x50)count=value;
+        else if(!rebase && op==0x90)count=1;
+        else return 0;
+        while(count--){
+            if(!seg || !span(plan->segments[seg].file_bytes,at,8) || at%8)return 0;
+            slot=plan->segments[seg].offset+at;
+            if(rebase){
+                target=u64(image+slot);
+                if(!type || target<preferred || target-preferred>=plan->mapped_bytes ||
+                   !mac8_access(plan,MAC8_BASE+(target-preferred),1,Mac8Read))return 0;
+                target=MAC8_BASE+(target-preferred);
+                plan->rebases++;
+            }else{
+                U32 n=plan->imports;
+                if(!name || !system || ordinal!=system || n>=Mac8Imports)return 0;
+                plan->names[n]=name;
+                plan->system_import[n]=1;
+                plan->imports++;
+                plan->binds++;
+                target=bind?bind((const char *)image+name):0;
+                if(!target)target=MAC8_UNRESOLVED+16*n;
+            }
+            if(arena)put64(arena+slot,target);
+            at+=8;
+        }
+    }
+    return done || !bytes;
+}
+
+static int
+classic_fixups(const Byte *image, const Byte *cmd, Mac8Image *plan, Byte *arena,
+               Mac8Bind bind, U32 system, U64 preferred)
+{
+    U32 i,off,size;
+    plan->imports=plan->binds=plan->rebases=0;
+    for(i=0;i<5;i++){
+        off=u32(cmd+8+8*i);
+        size=u32(cmd+12+8*i);
+        if(!size)continue;
+        if(!linkedit(plan,off,size) || i==2)return 0;
+        if(i!=4 && !classic_stream(image,off,size,i==0,plan,arena,bind,system,preferred))return 0;
+    }
+    return 1;
+}
+
 int
 mac8_load_bound(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8Image *out, Mac8Bind bind)
 {
     Mac8Image plan;
-    const Byte *cmd;
+    const Byte *cmd, *classic=0;
     U32 offset, end, count, kind, size, i, nsegments=0, text_start=0, text_bytes=0;
     U32 flags, seen=0, bit, fixoff=0, fixbytes=0, libraries=0, system=0, zlib=0;
     U64 preferred=0, entry=0;
@@ -303,7 +388,7 @@ mac8_load_bound(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8Im
     flags=u32(image+24);
     count=u32(image+16);
     size=u32(image+20);
-    if((flags&~0x200085U) || (flags&0x200004U)!=0x200004U ||
+    if((flags&~0x300085U) || (flags&0x200004U)!=0x200004U ||
        !count || count>32 || size>plan.page-32 || !span(length,32,size))
         return 0;
     end=32+size;
@@ -316,7 +401,7 @@ mac8_load_bound(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8Im
         if(size<8 || size%8 || !span(end,offset,size))
             return 0;
         if(kind==Segment64){
-            if(seen || !segment(cmd,size,length,nsegments++,&preferred,&plan,&text_start,&text_bytes))
+            if(seen || !segment(cmd,size,length,nsegments++,&preferred,&plan,&text_start,&text_bytes,(flags&0x100000U)!=0))
                 return 0;
             continue;
         }
@@ -325,7 +410,7 @@ mac8_load_bound(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8Im
         switch(kind){
         case Main:
             bit=1;
-            if(size!=24 || u64(cmd+16))return 0;
+            if(size!=24 || (u64(cmd+16) && (!classic || u64(cmd+16)>16*1024*1024U)))return 0;
             entry=u64(cmd+8);
             break;
         case Dylib:
@@ -344,6 +429,11 @@ mac8_load_bound(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8Im
             bit=kind==Dyld?4:16384;
             if(size<16 || !load_path(cmd,size,12,kind==Dyld?"/usr/lib/dyld":"/usr/local/lib"))
                 return 0;
+            break;
+        case 0x80000022U:
+            bit=8;
+            if(size!=48 || plan.cpu!=0x01000007U)return 0;
+            classic=cmd;
             break;
         case Chained:case Exports:case FunctionStarts:case DataInCode:case Signature:
             bit=kind==Chained?8:kind==Exports?16:kind==FunctionStarts?32:kind==DataInCode?64:128;
@@ -381,15 +471,15 @@ mac8_load_bound(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8Im
     if(offset!=end || nsegments!=Mac8Segments || (seen&15)!=15 ||
        (plan.cpu==0x0100000cU && (!(seen&128) || entry%4)) ||
        !within(text_start,text_bytes,entry,1) || text_start<end ||
-       !plan.bss_bytes || capacity<plan.mapped_bytes ||
-       !walk_chains(image,fixoff,fixbytes,&plan,0,0,system,zlib))
+       (!classic && !plan.bss_bytes) || capacity<plan.mapped_bytes ||
+       !(classic ? classic_fixups(image,classic,&plan,0,0,system,preferred) : walk_chains(image,fixoff,fixbytes,&plan,0,0,system,zlib)))
         return 0;
     plan.entry=entry;
     memset(arena,0,plan.mapped_bytes);
     memmove(arena,image,length);
     memset(arena+plan.bss,0,plan.bss_bytes);
     /* The second pass reads identical, caller-owned immutable input. */
-    if(!walk_chains(image,fixoff,fixbytes,&plan,arena,bind,system,zlib))
+    if(!(classic ? classic_fixups(image,classic,&plan,arena,bind,system,preferred) : walk_chains(image,fixoff,fixbytes,&plan,arena,bind,system,zlib)))
         return 0;
     *out=plan;
     return 1;
