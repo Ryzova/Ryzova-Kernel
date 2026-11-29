@@ -12,8 +12,12 @@ fn ryz-help {
 		echo 'ryz env trans WORKFLOW TARGET'
 	case hw
 		echo 'ryz hw list | ryz hw info /dev/sdUNIT'
+	case shell
+		echo 'ryz shell (exit returns to rc)'
+	case script
+		echo 'ryz script FILE'
 	case cmd
-		echo 'ryz cmd LINE (windows: type, dir, cd; linux/macos: cat, ls, cd)'
+		echo 'ryz cmd LINE'
 	case run
 		echo 'ryz run [LAUNCHER_ARGS...]'
 	case *
@@ -35,53 +39,37 @@ fn ryz-select-env {
 	if not prompt=('ryz['^$ryzenv^']> ' '    ')
 	status=''
 }
-# Parse a command and its optional relative operand as data; cd runs in the caller.
+# Translate one complete line before executing any part of it.
 fn ryz-cmd {
-	if(! ~ $"ryzworkflow windows linux macos){
-		echo 'ryz cmd requires a windows, linux or macos workflow' >[1=2]
-		status=profile
-	}
-	if not if(! ~ $#* 1){
-		ryz-usage cmd
-	}
-	if not ryzparsed=() {
+	if(! ~ $#* 1) ryz-usage cmd
+	if not ryzcode=() {
 		ifs='
-' {ryzparsed=`{echo $1 | awk -v 'dialect='^$ryzworkflow '
-			NR != 1 { bad=1 }
-			NR == 1 {
-				line=$0
-				sub(/^[ \t]+/, "", line)
-				verb=line
-				sub(/[ \t].*$/, "", verb)
-				if (dialect=="windows") verb=tolower(verb)
-				if (verb==(dialect=="windows" ? "type" : "cat")) op="read"
-				else if (verb==(dialect=="windows" ? "dir" : "ls")) op="list"
-				else if (verb=="cd") op="cd"
-				else { bad=1; next }
-				sub(/^[^ \t]+[ \t]*/, "", line)
-				if (!length(line) && op=="list") next
-				sub(/[ \t]+$/, "", line)
-				if (dialect!="windows" && line ~ /^(--[ \t]+)/) sub(/^--[ \t]+/, "", line)
-				else if (dialect!="windows" && line ~ /^-/) { bad=1; next }
-				if (line ~ /^"[^"]+"$/) line=substr(line,2,length(line)-2)
-				else if (line ~ /[ \t"]/) { bad=1; next }
-				if (dialect=="windows") gsub(/\\/, "/", line)
-				else if (line ~ /[\\$\140]/) bad=1
-				if (!length(line) || line ~ /^\// || line ~ /[:*?%|<>&^]/) bad=1
-			}
-			END { if (!bad && NR==1) { print op; if (length(line)) print "./" line } }
-		'}}
-		if(~ $#ryzparsed 0) ryz-usage cmd
-		if not switch($ryzparsed(1)){
-		case read
-			/bin/cat $ryzparsed(2)
-		case list
-			/bin/ls $ryzparsed(2)
-		case cd
-			cd $ryzparsed(2)
-		case *
-			ryz-usage cmd
+' {ryzcode=`{/bin/echo -n $1 | /bin/awk -v 'dialect='^$"ryzworkflow -f /rc/lib/ryz-translate.awk}}
+		if(~ $#ryzcode 1) eval $ryzcode
+		if not {
+			echo 'unsupported command syntax for' $"ryzworkflow >[1=2]
+			status=syntax
 		}
+	}
+}
+fn ryz-readloop {
+	ryzreading=yes ryzlast='' ryzline=() {
+		while(~ $ryzreading yes){
+			if(~ $1 shell) echo -n $prompt(1) >[1=2]
+			ifs='
+' {ryzline=`{if(read){ echo; echo RYZ_LINE }}}
+			if(~ $#ryzline 0) ryzreading=no
+			if not if(~ $#ryzline 2){
+				if(~ $ryzline(1) exit) ryzreading=no
+				if not {
+					ryz-cmd $ryzline(1)
+					ryzlast=$status
+					if(~ $1 script && ! ~ $"ryzlast '') ryzreading=no
+					if(~ $ryzline(1) 'ryz stop' && ~ $"ryzlast '') ryzreading=no
+				}
+			}
+		}
+		status=$ryzlast
 	}
 }
 fn ryz {
@@ -134,7 +122,7 @@ fn ryz {
 	case help
 		switch($#*){
 		case 1
-			for(ryztopic in help start stop status env hw build run cmd) ryz-help $ryztopic
+			for(ryztopic in help start stop status env hw build run cmd shell script) ryz-help $ryztopic
 		case 2
 			ryz-help $2
 		case *
@@ -227,6 +215,12 @@ fn ryz {
 			rm -rf $work
 			exit $"result
 		}
+	case shell
+		if(~ $#* 1) ryz-readloop shell
+		if not ryz-usage shell
+	case script
+		if(~ $#* 2) @{ryz-readloop script <$2}
+		if not ryz-usage script
 	case cmd
 		shift
 		ryz-cmd $*

@@ -90,6 +90,20 @@ def main(image):
         commands.append(f"""grep 'My Project' nav.list && ryz cmd 'cd "My Project"' && ryz cmd '{read} notes.txt' >observed""")
         required[len(commands)] = marker
         commands.append(f"""! ryz cmd 'cd missing' && cmp notes.txt observed && ~ $ryzenv {target} && ryz cmd 'cd ..' && test -f 'My Project/notes.txt' && echo {marker}""")
+    commands.append("ryz env windows && ryz cmd 'set NAME=translated'") 
+    required[len(commands)] = 'T4_STREAM'
+    commands.append("ryz cmd 'echo %NAME% >result' && ryz cmd 'echo second >>result' && grep translated result && grep second result && echo T4_STREAM")
+    commands.append("echo 'echo scripted >script-result' >commands.txt")
+    required[len(commands)] = 'T4_SCRIPT'
+    commands.append("ryz script commands.txt && grep scripted script-result && echo T4_SCRIPT")
+    required[len(commands)] = 'T4_PIPE'
+    commands.append("ryz env linux && ryz cmd 'cat <result | cat >pipe-result' && cmp result pipe-result && echo T4_PIPE")
+    commands.append("echo 'ryz env trans macintosh windows' >shell.txt && echo 'cat result >interactive' >>shell.txt && echo exit >>shell.txt")
+    required[len(commands)] = 'T4_INTERACTIVE'
+    commands.append("ryz shell <shell.txt >[2]prompts.txt && grep -s 'macos->windows' prompts.txt && cmp result interactive && ~ $ryzworkflow macos && ~ $ryzenv windows && echo T4_INTERACTIVE")
+    commands.append("echo 'cat missing-t4-file' >bad-script && echo 'echo wrong >unwanted' >>bad-script")
+    required[len(commands)] = 'T4_ERRORS'
+    commands.append("! ryz script bad-script && ! test -e unwanted && ! ryz cmd 'echo bad >unwanted | unsupported' && ! test -e unwanted && echo T4_ERRORS")
     log = session(image, commands, out, 't0-terminal', 240, required=required)
     if not standalone(log, 'unknown Ryzova environment: unknown'):
         raise ValueError('missing unsupported-environment diagnostic')
