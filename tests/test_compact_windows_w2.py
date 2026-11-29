@@ -20,7 +20,7 @@ from compact_windows_w1 import variants
 class Section(C.Structure):
     _fields_ = [(n, C.c_uint32) for n in ('rva', 'size', 'raw', 'bytes', 'permissions')]
 class Import(C.Structure):
-    _fields_ = [("iat", C.c_uint32), ("api", C.c_uint32)]
+    _fields_ = [(name, C.c_uint32) for name in ("iat", "api", "module_rva", "name_rva")]
 class Plan(C.Structure):
     _fields_ = [('preferred_base', C.c_uint64), ('base', C.c_uint64)] + [(n, C.c_uint32) for n in ('image_bytes', 'headers', 'entry', 'count', 'reloc_rva', 'reloc_bytes')] + [('sections', Section * 16)] + [(n, C.c_uint32) for n in ('import_count', 'api_mask', 'iat_rva', 'iat_bytes')] + [('imports', Import * 256)] + [(n, C.c_uint32) for n in ('tls_present', 'tls_rva', 'tls_bytes', 'tls_zero', 'tls_index', 'tls_count')] + [('tls_callbacks', C.c_uint32 * 8), ('api_mask_high', C.c_uint32 * 7), ('profile_flags', C.c_uint32), ('unresolved_imports', C.c_uint32)]
 class Machine(C.Structure):
