@@ -1,5 +1,7 @@
 # Ryzova Kernel
 
+[T5 application execution and grants](docs/terminal/T5.md)
+
 [T4 workflow commands and scripts](docs/t4-command-language.md)
 
 [Terminal architecture, verified workloads and T0 boot inventory](docs/terminal/T0.md)

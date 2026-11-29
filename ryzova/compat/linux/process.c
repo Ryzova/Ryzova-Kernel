@@ -126,7 +126,17 @@ int ryz_prepare_job(const unsigned char *image,size_t length,unsigned char *aren
     images[0]=image;sizes[0]=length;
     if(path){
         for(i=0;i<world->exec_count;i++)if(strcmp(path,world->execs[i].path)==0)interpreter=&world->execs[i];
-        if(!interpreter)return RYZ_VM_BAD_INPUT;
+        if(!interpreter){
+#ifdef RYZ_PLAN9
+            char display[256];
+            unsigned int n;
+            for(n=0;n+1<sizeof display && path[n];n++)
+                display[n]=(path[n]>=32 && path[n]<127)?path[n]:'?';
+            display[n]=0;
+            fprint(2,"missing Linux interpreter grant: %s\n",display);
+#endif
+            return RYZ_VM_BAD_INPUT;
+        }
         interp_base=UINT64_C(0x800000);
         if(interpreter->size<64 || le(interpreter->image+16,2)!=3 ||
             ryz_elf64_plan_relocated(interpreter->image,interpreter->size,interp_base,1,&plans[1])!=RYZ_ELF_OK)return RYZ_VM_BAD_INPUT;

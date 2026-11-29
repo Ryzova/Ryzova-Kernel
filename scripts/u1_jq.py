@@ -39,9 +39,9 @@ def main(image):
     script = ['. /rc/lib/ryz-env', f'cd {ROOT}', f"q='{QUERY_ARGS[1]}'"]
     windows = jq_case(dict(exit_code=0, stdout_hex='', stderr_hex=''), JQ_ARGS, root=ROOT)
     script += ['fn u1jq {', 'switch($ryzenv){', 'case linux',
-               f"ryz run -r -b 16777216 -M 'r:/home/share={ROOT}' /tmp/u1-linux -c $q /home/share/input.json",
+               f"ryz app drive linux --read-dir {ROOT} /tmp/u1-linux -c $q /home/share/input.json",
                'case windows', f"ryz run -stdio {windows['args']} /tmp/u1-windows",
-               'case macos', f'ryz run --read-only input.json {ROOT}/input.json /tmp/u1-macos -- jq -c $q input.json',
+               'case macos', f'ryz app drive macintosh --read-file input.json {ROOT}/input.json /tmp/u1-macos -c $q input.json',
                '}', '}']
     with tempfile.TemporaryDirectory() as temp:
         files = Path(temp)
@@ -99,7 +99,7 @@ def main(image):
                         script.append('cp /tmp/u1.err /tmp/u1.stderr')
                     script.extend(['sha1sum -2 256 /tmp/u1.stderr', f'echo U1_{label}_END'])
             for target in IMAGES:
-                launch = f'ryz app drive {target} /tmp/built-{target}'
+                launch = f'ryz app drive auto /tmp/built-{target}'
                 script += [f'ryz env {target}', f'echo U2_{target}_BEGIN',
                            f'{launch} >/tmp/u2.out >[2]/tmp/u2.err',
                            'echo U2_STATUS $status', 'cat /tmp/u2.err',
@@ -114,6 +114,19 @@ def main(image):
                 "if(ryz app drive windows /tmp/missing-import >[2]/tmp/t5-import) exit accepted",
                 "cat /tmp/t5-import",
                 "grep 'expected Windows PE' /tmp/t5-error && echo T5_FORMAT_OK",
+            ]
+            script += [
+                'ryz env trans macintosh windows || exit profile',
+                'ryz app drive auto /tmp/built-linux >/tmp/t5-background >[2]/tmp/t5-bgerr &',
+                'wait $apid',
+                'cmp /tmp/t5-background /tmp/u2.out && ~ $ryzworkflow macos && ~ $ryzenv windows && echo T5_WAIT_OK',
+                "if(ryz app drive auto input.json) exit accepted; if not echo T5_UNKNOWN_OK",
+                "if(ryz app drive linux /tmp/built-windows >[2]/tmp/t5-elf) exit accepted",
+                "grep 'expected Linux ELF executable' /tmp/t5-elf && echo T5_ELF_OK",
+                "if(ryz app drive macintosh /tmp/built-linux >[2]/tmp/t5-macho) exit accepted",
+                "grep 'expected 64-bit little-endian Mach-O' /tmp/t5-macho && echo T5_MACHO_OK",
+                "if(ryz app drive windows --read-file input.json input.json /tmp/built-windows) exit accepted; if not echo T5_GRANT_OK",
+                f'ryz app drive windows --read-dir {ROOT} /tmp/built-windows >/tmp/t5-win-grant && echo T5_WINDOWS_GRANT_OK',
             ]
             (files / 'exercise.rc').write_text('\n'.join(script) + '\n')
             commands.append(f'hget {url}/exercise.rc >/tmp/u1.rc && rc /tmp/u1.rc')
@@ -133,6 +146,9 @@ def main(image):
     entry = imports[int(stop[2])-1]
     if (entry['module'], entry['symbol']) != ('T5ABSENT.dll', stop[1].decode()):
         raise ValueError('reported import differs from PE import table')
+    for marker in ('WAIT', 'UNKNOWN', 'ELF', 'MACHO', 'GRANT', 'WINDOWS_GRANT'):
+        if not re.search(rf'(?m)^T5_{marker}_OK\r?$'.encode(), log):
+            raise ValueError(f'missing app drive evidence for {marker}')
     report = {}
     for target, (asset, sha) in IMAGES.items():
         if not re.search(rb'(?m)^' + sha.encode() + rb'\s+/tmp/u1-' + target.encode() + rb'\r?$', log):
@@ -151,7 +167,7 @@ def main(image):
             code = 0 if case == 'valid' else 5
             status = next(line for line in lines if line.startswith('U1_STATUS')).strip()
             if target == 'linux':
-                ok = any(re.match(rf'COMPACT_LINUX_RESULT status=0 exited=1 exit={code} ', line) for line in lines)
+                ok = (status == 'U1_STATUS' if code == 0 else status.endswith(f'guest exit {code}')) and any(re.match(rf'COMPACT_LINUX_RESULT status=0 exited=1 exit={code} ', line) for line in lines)
             else:
                 ok = status == 'U1_STATUS' if code == 0 else status.endswith(f': guest exit {code}')
             if not ok:
