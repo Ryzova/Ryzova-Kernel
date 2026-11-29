@@ -87,13 +87,8 @@ def main(image):
                     else:
                         script.append('cp /tmp/u1.err /tmp/u1.stderr')
                     script.extend(['sha1sum -2 256 /tmp/u1.stderr', f'echo U1_{label}_END'])
-            for target, args in {
-                'linux': '-r -b 16777216 /tmp/built-linux',
-                'windows': '-stdio -P trace -a 0x09880008 -A 0x23f03c00 -g 2:0x1400041f -g 3:0x01e00000 -c app.exe /tmp/built-windows',
-                'macos': '/tmp/built-macos -- app',
-            }.items():
-                launch = (f'ryz run {args}' if target == 'windows' else
-                          f'ryz app drive {target} /tmp/built-{target}')
+            for target in IMAGES:
+                launch = f'ryz app drive {target} /tmp/built-{target}'
                 script += [f'ryz env {target}', f'echo U2_{target}_BEGIN',
                            f'{launch} >/tmp/u2.out >[2]/tmp/u2.err',
                            'echo U2_STATUS $status', 'cat /tmp/u2.err',

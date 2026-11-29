@@ -249,11 +249,7 @@ fn ryz {
 			case macintosh macos
 				/amd64/bin/compact-macos-m8 --run $image -- $image $*
 			case windows
-				if(! ~ $#* 0){
-					echo 'Windows argument encoding is not supported by app drive yet' >[1=2]
-					exit unsupported
-				}
-				/amd64/bin/compact-windows -stdio $image
+				/amd64/bin/compact-windows -stdio -P trace -a 0x09880008 -A 0x23f03c00 -g 2:0x1400041f -g 3:0x01e00000 -argv $image $*
 			case *
 				ryz-usage app
 			}
