@@ -86,6 +86,15 @@ def main(image):
                 'ryzcrossinfo=crossinfo',
             ]
             required = {4: 'RYZ_FIRST_OK', 6: 'RYZ_EDIT_OK'}
+            for command, marker in (
+                ("! ryz test", "T6_TEST_MISSING"),
+                (f"echo 'ryz run | grep {second}' >test.rc && ryz test", "T6_TEST_PASS"),
+                ("echo 'exit suitefailed' >test.rc; ryz test; ~ $status suitefailed", "T6_TEST_FAIL"),
+                ("""echo 'if main then print("T6_MAIN_SYMBOL", "\\n");' | ryz debug >acid.out && grep T6_MAIN_SYMBOL acid.out""", "T6_DEBUG_NATIVE"),
+                ("ryz env linux && ! ryz debug && ryz env native", "T6_DEBUG_FOREIGN"),
+            ):
+                required[len(commands)] = marker
+                commands.append(f'{command} && echo {marker}')
             commands += [
                 f'mkdir /tmp/t6-windows && @{{cd /tmp/t6-windows && hget {url}/windows.tgz >/tmp/t6.tgz && tar xzf /tmp/t6.tgz && mk install}}',
                 'ryz env trans macintosh windows',
