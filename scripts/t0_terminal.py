@@ -72,6 +72,13 @@ def main(image):
     commands.append("""! ryz cmd 'type missing-file' && ! ryz cmd 'type "bad' && ! ryz cmd 'type a|b' && echo T4_TYPE_ERRORS""")
     required[len(commands)] = 'T4_PROFILE'
     commands.append("ryz env trans linux windows && ! ryz cmd 'type origin' && echo T4_PROFILE")
+    for dialect in ('linux', 'macintosh'):
+        marker = 'T4_CAT_' + dialect
+        commands.append(f'ryz env trans {dialect} windows')
+        required[len(commands)] = marker
+        commands.append(f"""ryz cmd 'cat -- "cmdtest/two words"' >cat.out && cmp cat.out type.out && echo {marker}""")
+        required[len(commands)] = marker + '_ERROR'
+        commands.append(f"! ryz cmd 'cat -n origin' && ! ryz cmd 'cat missing-file' && echo {marker}_ERROR")
     log = session(image, commands, out, 't0-terminal', 240, required=required)
     if not standalone(log, 'unknown Ryzova environment: unknown'):
         raise ValueError('missing unsupported-environment diagnostic')

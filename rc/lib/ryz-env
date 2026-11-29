@@ -13,7 +13,7 @@ fn ryz-help {
 	case hw
 		echo 'ryz hw list | ryz hw info /dev/sdUNIT'
 	case cmd
-		echo 'ryz cmd CMD_LINE (windows workflow)'
+		echo 'ryz cmd LINE (windows: type; linux/macos: cat)'
 	case run
 		echo 'ryz run [LAUNCHER_ARGS...]'
 	case *
@@ -35,10 +35,10 @@ fn ryz-select-env {
 	if not prompt=('ryz['^$ryzenv^']> ' '    ')
 	status=''
 }
-# Accept one literal CMD line. Pass the parsed filename as data to cat.
+# Read one relative file using the selected workflow dialect.
 fn ryz-cmd {
-	if(! ~ $"ryzworkflow windows){
-		echo 'ryz cmd requires the windows workflow' >[1=2]
+	if(! ~ $"ryzworkflow windows linux macos){
+		echo 'ryz cmd requires a windows, linux or macos workflow' >[1=2]
 		status=profile
 	}
 	if not if(! ~ $#* 1){
@@ -46,23 +46,29 @@ fn ryz-cmd {
 	}
 	if not @{
 		ifs='
-' {file=`{echo $1 | awk '
+' {file=`{echo $1 | awk -v dialect=$ryzworkflow '
 			NR != 1 { bad=1 }
 			NR == 1 {
 				line=$0
 				sub(/^[ \t]+/, "", line)
-				if (tolower(substr(line,1,4)) != "type" || substr(line,5,1) !~ /[ \t]/) { bad=1; next }
+				verb=line
+				sub(/[ \t].*$/, "", verb)
+				if (verb==line || (dialect=="windows" ? tolower(verb)!="type" : verb!="cat")) { bad=1; next }
 				sub(/^[^ \t]+[ \t]+/, "", line)
 				sub(/[ \t]+$/, "", line)
+				if (dialect!="windows" && line ~ /^(--[ \t]+)/) sub(/^--[ \t]+/, "", line)
+				else if (dialect!="windows" && line ~ /^-/) { bad=1; next }
 				if (line ~ /^"[^"]+"$/) line=substr(line,2,length(line)-2)
 				else if (line ~ /[ \t"]/) { bad=1; next }
-				gsub(/\\/, "/", line)
+				if (dialect=="windows") gsub(/\\/, "/", line)
+				else if (line ~ /[\\$\140]/) bad=1
 				if (!length(line) || line ~ /^\// || line ~ /[:*?%|<>&^]/) bad=1
 			}
 			END { if (!bad && NR==1) print "./" line }
 		'}}
 		if(! ~ $#file 1){
-			echo 'supported CMD syntax: type RELATIVE_FILE' >[1=2]
+			if(~ $ryzworkflow windows) echo 'supported CMD syntax: type RELATIVE_FILE' >[1=2]
+			if not echo 'supported syntax: cat [--] RELATIVE_FILE' >[1=2]
 			exit usage
 		}
 		/bin/cat $file
