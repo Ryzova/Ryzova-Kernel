@@ -1,5 +1,7 @@
 # Ryzova Kernel
 
+[T4 workflow commands and scripts](docs/t4-command-language.md)
+
 [Terminal architecture, verified workloads and T0 boot inventory](docs/terminal/T0.md)
 
 [![Status: experimental](https://img.shields.io/badge/status-experimental-orange)](docs/RELEASE-NOTES-DRAFT.md) [![9front-derived](https://img.shields.io/badge/base-9front%20%2F%20Plan%209-blue)](https://9front.org/) [![Ryzova code policy: GPLv3](https://img.shields.io/badge/Ryzova%20code%20policy-GPLv3--only-blue)](LICENSE.md) [![Public kernel binary: not released](https://img.shields.io/badge/kernel%20binary-not%20released-lightgrey)](ryzova/release/amd64-preview-candidate.json)

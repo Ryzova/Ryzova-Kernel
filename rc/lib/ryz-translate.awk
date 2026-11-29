@@ -61,7 +61,7 @@ function command(   v,first,count,cmd,j,endopts,name,k,a) {
     while (kind[pos]=="word") pos++
     count=pos-first
     if (v=="ryz") {
-        if (!count || word[first]=="shell" || word[first]=="script" || word[first]=="cmd") fail()
+        if (!count) fail()
         cmd="ryz"
         for (j=first;j<pos;j++) cmd=cmd " " quote(word[j])
         return cmd
@@ -101,7 +101,7 @@ function command(   v,first,count,cmd,j,endopts,name,k,a) {
 }
 BEGIN { q=sprintf("%c",39); win=(dialect=="windows") }
 {
-    if (NR!=1 || length($0)>8192) fail()
+    if (NR!=1 || length($0)>8192 || $0 ~ /[\r]/) fail()
     line=$0; scan(); if (!n) fail()
     pos=1
     while (pos<=n) {
