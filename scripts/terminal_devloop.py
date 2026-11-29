@@ -41,6 +41,12 @@ def main(image):
                 self.wfile.write(data)
 
             def do_GET(self):
+                for target, triple in triples.items():
+                    if self.path == endpoint + '/info/' + target:
+                        abi = {'linux': 'musl', 'windows': 'mingw', 'macos': 'darwin-libSystem'}[target]
+                        version = subprocess.check_output([sys.executable, '-m', 'ziglang', 'version'], text=True).strip()
+                        self.reply(f'architecture {triple.split("-")[0]}\ntoolchain Zig {version}\ntriple {triple}\nsdk {abi}\n'.encode())
+                        return
                 if self.path != endpoint + '/windows.tgz':
                     self.send_error(404)
                     return
@@ -76,6 +82,8 @@ def main(image):
                 'ryz build && ryz run && echo RYZ_EDIT_OK',
                 f"fn crosscc {{ hget -r 'Content-Length: '^\x60{{wc -c <$2}} -P {url}/$1 <$2 >$3 }}",
                 'ryzcrosscc=crosscc',
+                f'fn crossinfo {{ hget {url}/info/$1 }}',
+                'ryzcrossinfo=crossinfo',
             ]
             required = {4: 'RYZ_FIRST_OK', 6: 'RYZ_EDIT_OK'}
             commands += [
@@ -91,7 +99,10 @@ def main(image):
                     f'ryz build && ryz run >t6.out && sha1sum -2 256 t6.out | grep {expected} '
                     f'&& ~ $ryzworkflow macos && ~ $ryzenv windows && echo {marker}')
             for target in triples:
-                commands.append(f'ryz env trans windows {target} && ryz status')
+                required[len(commands)] = f'T6_INFO_{target}'
+                commands.append(f"ryz env trans windows {target} && ryz status >toolinfo && cat toolinfo "
+                                f"&& grep '^architecture x86_64$' toolinfo && grep '^triple {triples[target]}$' toolinfo "
+                                f"&& grep '^toolchain Zig ' toolinfo && grep '^sdk ' toolinfo && echo T6_INFO_{target}")
                 required[len(commands)] = f'RYZ_BUILD_OK_{target}'
                 commands.append(f'ryz build && echo RYZ_BUILD_OK_{target}')
                 commands.append(f'sha1sum -2 256 build/{target}/app')
