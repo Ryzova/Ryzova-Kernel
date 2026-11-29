@@ -119,6 +119,8 @@ jobs:
           name: u3-guest-reference
           path: artifacts/phase3/u3-reference/
           if-no-files-found: error
+      - name: Audit installed native terminal and switch profiles in one guest boot
+        run: python3 scripts/t0_terminal.py native-build-overlay.qcow2
       - name: Verify H3 network adapter interchange
         run: python3 scripts/h3_network.py native-build-overlay.qcow2
       - name: Exercise PS/2 and USB keyboards in the terminal editor
@@ -149,6 +151,7 @@ jobs:
             artifacts/phase3/busybox-report*.log
             artifacts/phase3/terminal-devloop*.log
             artifacts/phase3/u3-filesystem*.log
+            artifacts/phase3/t0-terminal*
             artifacts/phase3/u2-guest.json
             artifacts/phase3/u1-jq*.log
             artifacts/phase3/h3-*.log
