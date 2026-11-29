@@ -38,27 +38,7 @@ def main(image):
         ('cd .. && ryz env windows && ryz status', 'T1_WINDOWS'),
         ('! ryz env unknown && ~ $ryzworkflow windows && ~ $ryzenv windows', 'T1_INVALID_REJECTED'),
         ('ryz stop && ~ $#ryzsession 0 && ~ $ryzworkflow macos && ~ $ryzenv windows', 'T1_RESTORED'),
-        ("cat origin | grep '^restored(image, commands, out, 't0-terminal', 240, required=required)
-    if not standalone(log, 'unknown Ryzova environment: unknown'):
-        raise ValueError('missing unsupported-environment diagnostic')
-    inventory = {}
-    for i, (name, _) in enumerate(probes):
-        yes = standalone(log, f'T0_ITEM_{i}_YES')
-        no = standalone(log, f'T0_ITEM_{i}_NO')
-        if yes == no:
-            raise ValueError(f'ambiguous or missing inventory result for {name}')
-        inventory[name] = yes
-    print('T0 inventory:', json.dumps(inventory, sort_keys=True))
-    (out / 't0-terminal.json').write_text(json.dumps({
-        'architecture': 'amd64', 'executable_in_bin': {k: inventory[k] for k in tools},
-        'namespace_path_present': {k: inventory[k] for k in interfaces},
-        'single_boot_session': list(required.values()),
-    }, indent=2) + '\n')
-
-
-if __name__ == '__main__':
-    main(Path(sys.argv[1]))
-", 'T1_PIPELINE'),
+        ("cat origin | grep '^restored$'", 'T1_PIPELINE'),
         ('! ryz stop', 'T1_INACTIVE_REJECTED'),
     ]
     for command, marker in lifecycle:
