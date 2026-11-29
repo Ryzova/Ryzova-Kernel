@@ -8,7 +8,7 @@ fn ryz-help {
 	case help
 		echo 'ryz help [COMMAND]'
 	case env
-		echo 'ryz env native|windows|linux|macos'
+		echo 'ryz env native|windows|linux|macos|macintosh'
 		echo 'ryz env trans WORKFLOW TARGET'
 	case hw
 		echo 'ryz hw list | ryz hw info /dev/sdUNIT'
@@ -22,6 +22,16 @@ fn ryz-help {
 fn ryz-usage {
 	ryz-help $* >[1=2]
 	status=usage
+}
+# The caller validates both names before changing session state.
+fn ryz-select-env {
+	ryzworkflow=$2
+	ryzenv=$3
+	if(~ $ryzworkflow macintosh) ryzworkflow=macos
+	if(~ $ryzenv macintosh) ryzenv=macos
+	if(~ $1 trans) prompt=('ryz['^$ryzworkflow^'->'^$ryzenv^']> ' '    ')
+	if not prompt=('ryz['^$ryzenv^']> ' '    ')
+	status=''
 }
 fn ryz {
 	if(~ $#* 0){
@@ -94,21 +104,15 @@ fn ryz {
 		}
 		pwd
 	case env
-		if(~ $#* 4 && ~ $2 trans && ~ $3 windows linux macos && ~ $4 windows linux macos){
-			ryzworkflow=$3
-			ryzenv=$4
-			prompt=('ryz['^$ryzworkflow^'->'^$ryzenv^']> ' '    ')
-			status=''
+		if(~ $#* 4 && ~ $2 trans && ~ $3 windows linux macos macintosh && ~ $4 windows linux macos macintosh){
+			ryz-select-env trans $3 $4
 		}
 		if not if(! ~ $#* 2){
 			ryz-usage env
 		}
 		if not switch($2){
-		case native linux windows macos
-			ryzworkflow=$2
-			ryzenv=$2
-			prompt=('ryz['^$ryzenv^']> ' '    ')
-			status=''
+		case native linux windows macos macintosh
+			ryz-select-env direct $2 $2
 		case *
 			echo 'unknown Ryzova environment:' $2 >[1=2]
 			status=usage
