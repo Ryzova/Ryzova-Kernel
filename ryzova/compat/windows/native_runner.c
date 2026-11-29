@@ -17,12 +17,39 @@ static unsigned char *readimage(char *path,size_t *size) {
 static void text16(uint16_t *out,const char *in,size_t capacity) {
     size_t i;for(i=0;in[i];i++){if(i+1>=capacity || (unsigned char)in[i]>=128)sysfatal("ASCII launch argument exceeds contract");out[i]=(unsigned char)in[i];}out[i]=0;
 }
+/* Quote one argument at a time using Windows CRT backslash rules. */
+static void putunit(uint16_t *out, size_t *at, unsigned char ch) {
+    if(ch>=128 || *at>=CW_COMMAND_UNITS-1)
+        sysfatal("Windows command line exceeds ASCII launch contract");
+    out[(*at)++]=ch;
+}
+static void argv16(uint16_t *out,int argc,char **argv) {
+    size_t at=0,slashes;
+    int i;
+    char *p;
+    for(i=0;i<argc;i++){
+        if(i)putunit(out,&at,' ');
+        putunit(out,&at,'"');
+        p=argv[i];
+        for(;;){
+            for(slashes=0;*p=='\\';p++)slashes++;
+            if(*p=='"' || !*p)slashes*=2;
+            while(slashes>0){putunit(out,&at,'\\');slashes--;}
+            if(!*p)break;
+            if(*p=='"')putunit(out,&at,'\\');
+            putunit(out,&at,*p++);
+        }
+        putunit(out,&at,'"');
+    }
+    out[at]=0;
+}
 void main(int argc,char **argv) {
     CwMachine *m;CwServices *s;CwLaunch *launch;CwFileNamespace *ns=nil;CwFileNative *provider=nil;
     CwDirectoryGrant grant;CwPlan plan;unsigned char *file,*arena,*heap;size_t size,owned;
-    uint32_t budget=CW_MAX_STEPS,rights=31,apis=CW_LEGACY_APIS,api_hi=0,api_words[CW_API_WORDS-1]={0},profile=0,heap_limit,word,committed=0;int stdio=0,status,syncfd=-1,randomfd=-1,i=1;char *root=nil,*syncpath=nil,*end,*command="flex.exe --w3-test two words",capability[512];
+    uint32_t budget=CW_MAX_STEPS,rights=31,apis=CW_LEGACY_APIS,api_hi=0,api_words[CW_API_WORDS-1]={0},profile=0,heap_limit,word,committed=0;int imagearg,useargv=0,stdio=0,status,syncfd=-1,randomfd=-1,i=1;char *root=nil,*syncpath=nil,*end,*command="flex.exe --w3-test two words",capability[512];
     while(i<argc && argv[i][0]=='-') {
         if(!strcmp(argv[i],"-b") && i+1<argc){budget=strtoul(argv[++i],&end,0);if(*end || !budget || budget>CW_TRACE_MAX_STEPS)sysfatal("instruction limit");}
+        else if(!strcmp(argv[i],"-argv")){useargv=1;i++;break;}
         else if(!strcmp(argv[i],"-stdio"))stdio=1;
         else if(!strcmp(argv[i],"-c") && i+1<argc)command=argv[++i];
         else if(!strcmp(argv[i],"-P") && i+1<argc){if(strcmp(argv[++i],"trace"))sysfatal("execution profile");profile=CW_PROFILE_TRACE;}
@@ -40,7 +67,8 @@ void main(int argc,char **argv) {
     }
     heap_limit=CW_HEAP_LIMIT_FOR(profile);
     if(budget>CW_STEP_LIMIT(profile))sysfatal("instruction limit");
-    if(i!=argc-1 || (syncpath && !root))sysfatal("executable or grant arguments");
+    if(i>=argc || (!useargv && i!=argc-1) || (syncpath && !root))sysfatal("executable or grant arguments");
+    imagearg=i;
     if(rfork(RFNAMEG|RFENVG)<0)sysfatal("private namespace: %r");
     file=readimage(argv[i],&size);api_words[0]=api_hi;status=cw_plan_profile(file,size,0,&plan,profile);
     if(!status){
@@ -55,7 +83,8 @@ void main(int argc,char **argv) {
     arena=malloc((size_t)plan.image_bytes+CW_STACK);heap=malloc(heap_limit);
     if(!m || !s || !launch || !arena || !heap)sysfatal("bounded runtime allocation");
     launch->api_mask=apis;launch->profile_flags=profile;for(i=0;i<CW_API_WORDS-1;i++)launch->api_mask_high[i]=api_words[i];launch->console_mask=3;
-    text16(launch->command_line,command,CW_COMMAND_UNITS);
+    if(useargv)argv16(launch->command_line,argc-imagearg,argv+imagearg);
+    else text16(launch->command_line,command,CW_COMMAND_UNITS);
     launch->environment_count=1;text16(launch->environment[0].name,"FLEX_W3_PROBE",64);text16(launch->environment[0].value,"ready",256);
     status=cw_load_profile(file,size,0,arena,(size_t)plan.image_bytes+CW_STACK,m,profile);
     if(!status)status=cw_attach_services(m,s,launch,heap,heap_limit);
