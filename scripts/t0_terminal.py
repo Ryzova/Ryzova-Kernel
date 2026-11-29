@@ -79,6 +79,17 @@ def main(image):
         commands.append(f"""ryz cmd 'cat -- "cmdtest/two words"' >cat.out && cmp cat.out type.out && echo {marker}""")
         required[len(commands)] = marker + '_ERROR'
         commands.append(f"! ryz cmd 'cat -n origin' && ! ryz cmd 'cat missing-file' && echo {marker}_ERROR")
+    commands.append("""mkdir 'My Project' && echo directory-read >'My Project/notes.txt'""")
+    for dialect, target, listing, read in (
+        ('windows', 'linux', 'DiR', 'TyPe'),
+        ('linux', 'windows', 'ls', 'cat'),
+        ('macintosh', 'windows', 'ls', 'cat'),
+    ):
+        marker = 'T4_NAV_' + dialect
+        commands.append(f"ryz env trans {dialect} {target} && ryz cmd '{listing}' >nav.list")
+        commands.append(f"""grep 'My Project' nav.list && ryz cmd 'cd "My Project"' && ryz cmd '{read} notes.txt' >observed""")
+        required[len(commands)] = marker
+        commands.append(f"""! ryz cmd 'cd missing' && cmp notes.txt observed && ~ $ryzenv {target} && ryz cmd 'cd ..' && test -f 'My Project/notes.txt' && echo {marker}""")
     log = session(image, commands, out, 't0-terminal', 240, required=required)
     if not standalone(log, 'unknown Ryzova environment: unknown'):
         raise ValueError('missing unsupported-environment diagnostic')
