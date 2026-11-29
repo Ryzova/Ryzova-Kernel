@@ -52,6 +52,19 @@ def main(image):
         commands.append(f"~ $badstatus usage && ! test -s bad.out && grep '^ryz status$' bad.err && grep '^ryz build$' help.out && ~ $ryzenv {profile} && echo {marker}")
     required[len(commands)] = 'T2_UNKNOWN'
     commands.append("ryz help missing >[2]unknown.err; ~ $status usage && grep '^unknown ryz command: missing$' unknown.err && echo T2_UNKNOWN")
+    for selection, workflow, target in (
+        ('macintosh', 'macos', 'macos'),
+        ('macos', 'macos', 'macos'),
+        ('trans macintosh windows', 'macos', 'windows'),
+        ('trans windows linux', 'windows', 'linux'),
+        ('trans linux macintosh', 'linux', 'macos'),
+    ):
+        marker = 'T3_' + selection.replace(' ', '_')
+        commands.append(f'ryz env {selection} && ryz status >profile.out')
+        required[len(commands)] = marker
+        commands.append(f"grep '^workflow {workflow}$' profile.out && grep '^target {target}$' profile.out && echo {marker}")
+    required[len(commands)] = 'T3_INVALID_PAIR'
+    commands.append('! ryz env trans macintosh unknown && ! ryz env trans unknown windows && ~ $ryzworkflow linux && ~ $ryzenv macos && echo T3_INVALID_PAIR')
     log = session(image, commands, out, 't0-terminal', 240, required=required)
     if not standalone(log, 'unknown Ryzova environment: unknown'):
         raise ValueError('missing unsupported-environment diagnostic')
