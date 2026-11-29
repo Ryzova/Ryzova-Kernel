@@ -4,6 +4,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <stddef.h>
+#include <errno.h>
+#include <string.h>
 
 static inline int CreateDirectoryA(const char *path, const void *security)
 {
@@ -12,6 +14,15 @@ static inline int CreateDirectoryA(const char *path, const void *security)
 
 static inline int RemoveDirectoryA(const char *path)
 {
-    return path && rmdir(path) == 0;
+    if (!path) return 0;
+    if (rmdir(path) == 0) return 1;
+#ifdef EPLAN9
+    if (errno == EPLAN9) {
+        const char *detail = strerror(errno);
+        if (!strcmp(detail, "has children") || !strcmp(detail, "directory is not empty"))
+            errno = ENOTEMPTY;
+    }
+#endif
+    return 0;
 }
 #endif
