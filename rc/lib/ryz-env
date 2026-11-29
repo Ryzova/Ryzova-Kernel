@@ -298,6 +298,8 @@ fn ryz {
 			switch($"ryzenv){
 			case '' native
 				./build/native/app
+			case windows linux
+				ryz app drive $ryzenv build/$ryzenv/app
 			case macos
 				/amd64/bin/compact-macos-m8 --run build/macos/app -- app
 			case *
