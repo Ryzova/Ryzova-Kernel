@@ -34,7 +34,7 @@ typedef struct CwFileNamespace CwFileNamespace;
 #endif
 /* All guest addresses are numbers. No host executable mappings or DLL calls. */
 typedef struct CwSection { uint32_t rva, size, raw, bytes, permissions; } CwSection;
-typedef struct CwImport { uint32_t iat, api; } CwImport;
+typedef struct CwImport { uint32_t iat, api, module_rva, name_rva; } CwImport;
 typedef struct CwPlan {
     uint64_t preferred_base, base;
     uint32_t image_bytes, headers, entry, count, reloc_rva, reloc_bytes;
@@ -81,6 +81,7 @@ int cw_run(CwMachine *, uint32_t);
 int cw_cpu_step(CwMachine *);
 /* Trusted synthetic return handling; guest code cannot map these tokens. */
 int cw_bootstrap_return(CwMachine *,uint64_t,uint64_t);
+int cw_import_label(const unsigned char *,const CwPlan *,uint32_t,char *,char *);
 const char *cw_status_name(int);
 /* Trusted API code uses this only after validating rights and full spans. */
 unsigned char *cw_memory(CwMachine *,uint64_t,size_t,unsigned int);

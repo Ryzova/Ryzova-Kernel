@@ -137,6 +137,18 @@ static int ascii_name(const unsigned char *f,const CwPlan *p,uint32_t rva,char *
     }
     return 0;
 }
+/* Resolve a one-based stop slot against the same immutable, admitted image. */
+int cw_import_label(const unsigned char *file,const CwPlan *plan,uint32_t slot,char *module,char *symbol) {
+    const CwImport *entry;
+    char *p;
+    if(!slot || slot>plan->import_count)return 0;
+    entry=&plan->imports[slot-1];
+    if(!ascii_name(file,plan,entry->module_rva,module,64) ||
+       !ascii_name(file,plan,entry->name_rva,symbol,128))return 0;
+    for(p=module;*p;p++)if(*p<32 || *p==127)*p='?';
+    for(p=symbol;*p;p++)if(*p<32 || *p==127)*p='?';
+    return 1;
+}
 static int import_table(const unsigned char *f,CwPlan *p,uint32_t rva,uint32_t bytes) {
     const unsigned char *table;uint32_t modules,mi,total=0,minimum=UINT32_MAX,maximum=0;
     char module_names[16][64];
@@ -176,6 +188,8 @@ static int import_table(const unsigned char *f,CwPlan *p,uint32_t rva,uint32_t b
                 if(cw_plan_has_api(p,(unsigned int)api))return CW_UNSUPPORTED;
                 cw_plan_add_api(p,(unsigned int)api);
             }
+            p->imports[total].module_rva=u32(d+12);
+            p->imports[total].name_rva=(uint32_t)value+2;
             p->imports[total].iat=ft+n*8;p->imports[total].api=api<0?UINT32_MAX:(uint32_t)api;total++;
         }
         if(!n)return CW_HEADER;

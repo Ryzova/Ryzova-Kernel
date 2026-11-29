@@ -18,6 +18,7 @@ from compact_c1_linux_jq import SHA as ELF_SHA
 from compact_macos_m8_jq import TARGETS
 from compact_windows_w7_jq import EXTRA_INPUTS, SHA as PE_SHA
 from compact_windows_w7_native import jq_case, JQ_ARGS
+from compact_windows_w7_trace import import_names
 from compact_windows_w6_native import session
 
 IMAGES = {'linux': ('jq-linux-amd64', ELF_SHA),
@@ -71,6 +72,16 @@ def main(image):
                 export = out / 'terminal-builds' / target
                 name = 'app.exe' if target == 'windows' else 'app'
                 data = (export / name).read_bytes()
+                if target == 'windows':
+                    pe = int.from_bytes(data[60:64], 'little')
+                    if data[pe:pe+6] != b'PE\0\0\x64\x86':
+                        raise ValueError('expected AMD64 reference PE')
+                    (files / 'wrong-machine').write_bytes(data[:pe+4] + b'\x64\xaa' + data[pe+6:])
+                    missing = re.sub(rb'(?i)kernel32\.dll\x00', b'T5ABSENT.dll\x00', data)
+                    imports = import_names(missing)
+                    for fixture in ('wrong-machine', 'missing-import'):
+                        commands.append(f'hget {url}/{fixture} >/tmp/{fixture} || exit fixture')
+                    (files / 'missing-import').write_bytes(missing)
                 (files / ('built-' + target)).write_bytes(data)
                 commands.append(f'hget {url}/built-{target} >/tmp/built-{target}; sha1sum -2 256 /tmp/built-{target}')
             for case, data in CASES.items():
@@ -98,6 +109,10 @@ def main(image):
                 """ryz app drive windows /tmp/built-windows 'two words' 'a"b' '' 'end\\' >/tmp/t5-args || exit argv""",
                 'sha1sum -2 256 /tmp/t5-args',
                 "if(ryz app drive windows /tmp/built-linux >[2]/tmp/t5-error) exit accepted",
+                "if(ryz app drive windows /tmp/wrong-machine >[2]/tmp/t5-machine) exit accepted",
+                "cat /tmp/t5-machine",
+                "if(ryz app drive windows /tmp/missing-import >[2]/tmp/t5-import) exit accepted",
+                "cat /tmp/t5-import",
                 "grep 'expected Windows PE' /tmp/t5-error && echo T5_FORMAT_OK",
             ]
             (files / 'exercise.rc').write_text('\n'.join(script) + '\n')
@@ -110,6 +125,14 @@ def main(image):
         raise ValueError('Windows guest argv output mismatch')
     if not re.search(rb'(?m)^T5_FORMAT_OK\r?$', log):
         raise ValueError('missing Windows format rejection')
+    if not re.search(rb'unsupported PE machine 0xaa64: expected AMD64\r?$', log, re.M):
+        raise ValueError('missing ARM64 machine diagnostic')
+    stop = re.search(rb'unimplemented Windows import T5ABSENT\.dll!(\w+) \(slot (\d+)\)\r?$', log, re.M)
+    if not stop or not 1 <= int(stop[2]) <= len(imports):
+        raise ValueError('missing named import diagnostic')
+    entry = imports[int(stop[2])-1]
+    if (entry['module'], entry['symbol']) != ('T5ABSENT.dll', stop[1].decode()):
+        raise ValueError('reported import differs from PE import table')
     report = {}
     for target, (asset, sha) in IMAGES.items():
         if not re.search(rb'(?m)^' + sha.encode() + rb'\s+/tmp/u1-' + target.encode() + rb'\r?$', log):
