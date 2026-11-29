@@ -13,7 +13,7 @@ fn ryz-help {
 	case hw
 		echo 'ryz hw list | ryz hw info /dev/sdUNIT'
 	case cmd
-		echo 'ryz cmd LINE (windows: type; linux/macos: cat)'
+		echo 'ryz cmd LINE (windows: type, dir, cd; linux/macos: cat, ls, cd)'
 	case run
 		echo 'ryz run [LAUNCHER_ARGS...]'
 	case *
@@ -35,7 +35,7 @@ fn ryz-select-env {
 	if not prompt=('ryz['^$ryzenv^']> ' '    ')
 	status=''
 }
-# Read one relative file using the selected workflow dialect.
+# Parse a command and its optional relative operand as data; cd runs in the caller.
 fn ryz-cmd {
 	if(! ~ $"ryzworkflow windows linux macos){
 		echo 'ryz cmd requires a windows, linux or macos workflow' >[1=2]
@@ -44,17 +44,22 @@ fn ryz-cmd {
 	if not if(! ~ $#* 1){
 		ryz-usage cmd
 	}
-	if not @{
+	if not ryzparsed=() {
 		ifs='
-' {file=`{echo $1 | awk -v 'dialect='^$ryzworkflow '
+' {ryzparsed=`{echo $1 | awk -v 'dialect='^$ryzworkflow '
 			NR != 1 { bad=1 }
 			NR == 1 {
 				line=$0
 				sub(/^[ \t]+/, "", line)
 				verb=line
 				sub(/[ \t].*$/, "", verb)
-				if (verb==line || (dialect=="windows" ? tolower(verb)!="type" : verb!="cat")) { bad=1; next }
-				sub(/^[^ \t]+[ \t]+/, "", line)
+				if (dialect=="windows") verb=tolower(verb)
+				if (verb==(dialect=="windows" ? "type" : "cat")) op="read"
+				else if (verb==(dialect=="windows" ? "dir" : "ls")) op="list"
+				else if (verb=="cd") op="cd"
+				else { bad=1; next }
+				sub(/^[^ \t]+[ \t]*/, "", line)
+				if (!length(line) && op=="list") next
 				sub(/[ \t]+$/, "", line)
 				if (dialect!="windows" && line ~ /^(--[ \t]+)/) sub(/^--[ \t]+/, "", line)
 				else if (dialect!="windows" && line ~ /^-/) { bad=1; next }
@@ -64,15 +69,19 @@ fn ryz-cmd {
 				else if (line ~ /[\\$\140]/) bad=1
 				if (!length(line) || line ~ /^\// || line ~ /[:*?%|<>&^]/) bad=1
 			}
-			END { if (!bad && NR==1) print "./" line }
+			END { if (!bad && NR==1) { print op; if (length(line)) print "./" line } }
 		'}}
-		if(! ~ $#file 1){
-			if(~ $ryzworkflow windows) echo 'supported CMD syntax: type RELATIVE_FILE' >[1=2]
-			if not echo 'supported syntax: cat [--] RELATIVE_FILE' >[1=2]
-			exit usage
+		if(~ $#ryzparsed 0) ryz-usage cmd
+		if not switch($ryzparsed(1)){
+		case read
+			/bin/cat $ryzparsed(2)
+		case list
+			/bin/ls $ryzparsed(2)
+		case cd
+			cd $ryzparsed(2)
+		case *
+			ryz-usage cmd
 		}
-		/bin/cat $file
-		exit $status
 	}
 }
 fn ryz {
