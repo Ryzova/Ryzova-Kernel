@@ -13,7 +13,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.request import urlopen
 
-from compact_c1_jq_contract import INPUT, QUERY_ARGS, RELEASE
+from compact_c1_jq_contract import INPUT, QUERY_ARGS, QUERY_STDOUT, RELEASE
 from compact_c1_linux_jq import SHA as ELF_SHA
 from compact_macos_m8_jq import TARGETS
 from compact_windows_w7_jq import EXTRA_INPUTS, SHA as PE_SHA
@@ -128,6 +128,28 @@ def main(image):
                 "if(ryz app drive windows --read-file input.json input.json /tmp/built-windows) exit accepted; if not echo T5_GRANT_OK",
                 f'ryz app drive windows --read-dir {ROOT} /tmp/built-windows >/tmp/t5-win-grant && echo T5_WINDOWS_GRANT_OK',
             ]
+            script += [
+                'ryz start || exit session',
+                'mkdir /tmp/t8b && cd /tmp/t8b || exit setup',
+                """echo '#include <stdio.h>' >main.c && echo 'int main(void){puts("first");return 0;}' >>main.c""",
+                'ryz build && cp build/native/app original.app || exit baseline',
+                "echo 'int main(void){return ; @}' >main.c",
+                "if(ryz build >badbuild.out >[2]badbuild.err) exit accepted",
+                "cmp original.app build/native/app && ryz run | grep '^first$' || exit lostbuild",
+                """echo '#include <stdio.h>' >main.c && echo 'int main(void){puts("recovered");return 0;}' >>main.c""",
+                "ryz build && ryz run | grep '^recovered$' && echo T8B_BUILD_OK",
+                'ryz env trans macintosh windows || exit profile',
+                'if(ryz app drive windows /tmp/built-linux >wrong.out >[2]wrong.err) exit accepted',
+                "! test -s wrong.out && grep 'expected Windows PE' wrong.err || exit format",
+                'ryz app drive windows /tmp/built-windows >good.out && cmp good.out /tmp/t5-win-grant && echo T8B_FORMAT_OK',
+                f'hget {url}/valid >input.json || exit input',
+                f"sha1sum -2 256 input.json | grep {digest(INPUT)} || exit fixture",
+                'if(ryz app drive linux /tmp/u1-linux -c $q /home/share/input.json >denied.out >[2]denied.err) exit exposed',
+                "! test -s denied.out && grep 'Could not open file /home/share/input.json' denied.err || exit denial",
+                'ryz app drive linux --read-dir /tmp/t8b /tmp/u1-linux -c $q /home/share/input.json >allowed.out || exit grant',
+                f"sha1sum -2 256 allowed.out | grep {digest(QUERY_STDOUT)} && echo T8B_GRANT_OK",
+                "~ $ryzsession active && ~ $ryzworkflow macos && ~ $ryzenv windows && ryz stop && echo T8B_SESSION_OK",
+            ]
             (files / 'exercise.rc').write_text('\n'.join(script) + '\n')
             commands.append(f'hget {url}/exercise.rc >/tmp/u1.rc && rc /tmp/u1.rc')
             try:
@@ -149,6 +171,9 @@ def main(image):
     for marker in ('WAIT', 'UNKNOWN', 'ELF', 'MACHO', 'GRANT', 'WINDOWS_GRANT'):
         if not re.search(rf'(?m)^T5_{marker}_OK\r?$'.encode(), log):
             raise ValueError(f'missing app drive evidence for {marker}')
+    for marker in ('BUILD', 'FORMAT', 'GRANT', 'SESSION'):
+        if not re.search(rf'(?m)^T8B_{marker}_OK\r?$'.encode(), log):
+            raise ValueError(f'missing same-session recovery evidence for {marker}')
     report = {}
     for target, (asset, sha) in IMAGES.items():
         if not re.search(rb'(?m)^' + sha.encode() + rb'\s+/tmp/u1-' + target.encode() + rb'\r?$', log):
