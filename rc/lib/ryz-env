@@ -17,7 +17,7 @@ fn ryz-help {
 	case network
 		echo 'ryz network list | ryz network add|del /net/etherN ADDRESS MASK'
 	case service
-		echo ryz $1 list
+		echo 'ryz service list | start ramfs | status ramfs | stop ramfs'
 	case system
 		echo 'ryz system name'
 	case shell
@@ -177,12 +177,37 @@ fn ryz {
 			echo 'unknown Ryzova environment:' $2 >[1=2]
 			status=usage
 		}
-	case network service
-		if(~ $#* 2 && ~ $2 list){
-			if(~ $1 network) /bin/ls /net
-			if not /bin/ls /srv
+	case service
+		if(~ $#* 2 && ~ $2 list) /bin/ls /srv
+		if not if(~ $#* 3 && ~ $3 ramfs && ~ $2 start status stop){
+			ryzname=ryz-ramfs.^$pid
+			ryzpath=/srv/^$ryzname
+			switch($2){
+			case start
+				if(test -e $ryzpath){
+					echo 'service name already in use:' $ryzpath >[1=2]
+					status=exists
+				}
+				if not if(/bin/ramfs -S $ryzname){
+					ryzserviceid=`{/bin/ls -dq $ryzpath}
+					if(~ $#ryzserviceid 0) status=unavailable
+					if not echo $ryzpath
+				}
+			case status stop
+				ryzcurrent=()
+				if(test -e $ryzpath) ryzcurrent=`{/bin/ls -dq $ryzpath}
+				if(~ $#ryzcurrent 0 || ! ~ $"ryzcurrent $"ryzserviceid){
+					echo 'no managed ramfs service' >[1=2]
+					status=inactive
+				}
+				if not if(~ $2 status) echo $ryzpath
+				if not if(/bin/rm $ryzpath) ryzserviceid=()
+			}
 		}
-		if not if(~ $1 network && ~ $#* 5 && ~ $2 add del){
+		if not ryz-usage service
+	case network
+		if(~ $#* 2 && ~ $2 list) /bin/ls /net
+		if not if(~ $#* 5 && ~ $2 add del){
 			@{
 				for(device in /net/ether*){
 					if(~ $"3 $"device && test -e $device/addr){

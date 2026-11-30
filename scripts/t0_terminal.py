@@ -123,6 +123,16 @@ def main(image):
                         f"&& cat /net/ipifc/*/status >t7.ip && {predicate} '{address_pattern}' t7.ip && echo {marker}")
     required[len(commands)] = 'T7_NET_REJECT'
     commands.append("! ryz network add /tmp 192.0.2.73 255.255.255.0 && ! ryz network del /net/ether0 && echo T7_NET_REJECT")
+    for command, marker in (
+        ("! ryz service status ramfs && ! ryz service stop ramfs", 'T7_RAMFS_INACTIVE'),
+        ("ryz service start ramfs >svc.start && ryz cmd 'ryz service status ramfs' >svc.status && cmp svc.start svc.status", 'T7_RAMFS_START'),
+        ("! ryz service start ramfs && ! ryz service stop unknown", 'T7_RAMFS_REJECT'),
+        ("svc=`{cat svc.status}; mkdir svc.mount && mount -c $svc svc.mount && echo live >svc.mount/probe && cat svc.mount/probe | grep '^live$' && unmount svc.mount", 'T7_RAMFS_IO'),
+        ("ryz service stop ramfs && ! test -e $svc && ! ryz service status ramfs", 'T7_RAMFS_STOP'),
+        ("ryz service start ramfs && ryz service stop ramfs", 'T7_RAMFS_RESTART'),
+    ):
+        required[len(commands)] = marker
+        commands.append(f'{command} && echo {marker}')
     log = session(image, commands, out, 't0-terminal', 240, required=required)
     if not standalone(log, 'unknown Ryzova environment: unknown'):
         raise ValueError('missing unsupported-environment diagnostic')
