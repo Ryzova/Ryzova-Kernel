@@ -47,6 +47,7 @@ def main(image):
                '}', '}']
     with tempfile.TemporaryDirectory() as temp:
         files = Path(temp)
+        (files / "cancel.c").write_bytes(Path("tests/fixtures/compact_lifecycle.c").read_bytes())
         for target, (asset, sha) in IMAGES.items():
             with urlopen(f'{RELEASE}/{asset}', timeout=60) as response:
                 data = response.read(4 * 1024 * 1024)
@@ -66,6 +67,7 @@ def main(image):
                         f'mkdir /tmp/u1-src && cd /tmp/u1-src && hget {url}/src.tgz >/tmp/u1.tgz && tar xzf /tmp/u1.tgz',
                         '@{cd windows && mk install} && @{cd macos && rc m8_build.rc} && echo U1_LOADERS_READY',
                         f'mkdir {ROOT}']
+            commands.append(f'hget {url}/cancel.c >/tmp/cancel.c && cd /tmp && 6c cancel.c && 6l -o cancel cancel.6 || exit compile')
             for target in IMAGES:
                 commands.append(f'hget {url}/{target} >/tmp/u1-{target}; sha1sum -2 256 /tmp/u1-{target}')
             # Reuse the guest with all three launchers installed to probe the
@@ -75,6 +77,18 @@ def main(image):
                 name = 'app.exe' if target == 'windows' else 'app'
                 data = (export / name).read_bytes()
                 # Use the exact valid fixture as the control for each rejection.
+                runtime = {'linux': 'compact-linux', 'windows': 'compact-windows',
+                           'macos': 'compact-macos-m8'}[target]
+                argv_output = b'two words\n\nend\n'
+                if target == 'windows':
+                    argv_output = argv_output.replace(b'\n', b'\r\n')
+                script.extend([
+                    f"/tmp/cancel /amd64/bin/{runtime} /tmp/built-{target} || exit cancel",
+                    f"ryz app drive auto /tmp/built-{target} 'two words' '' end >/tmp/c3-out &",
+                    'c3pid=$apid; wait $c3pid',
+                    f'sha1sum -2 256 /tmp/c3-out | grep {digest(argv_output)} || exit argv',
+                    f'echo C3_LIFECYCLE_{target}',
+                ])
                 wx = f'c2-wx-{target}'
                 (files / wx).write_bytes(writable_code(target, data))
                 commands.append(f'hget {url}/{wx} >/tmp/{wx} || exit fixture')
@@ -211,6 +225,8 @@ def main(image):
             finally:
                 server.shutdown()
     for target in IMAGES:
+        if not re.search(rf'(?m)^C3_LIFECYCLE_{target}\r?$'.encode(), log):
+            raise ValueError(f'{target}: incomplete launch cancellation and recovery')
         if not re.search(rf'(?m)^C2_RECOVERED_{target}\r?$'.encode(), log):
             raise ValueError(f'{target}: missing mapping rejection and recovery evidence')
     for target, kind in [('linux', 'short'), ('windows', 'short'), ('macos', 'short'),
@@ -218,9 +234,129 @@ def main(image):
         if not re.search(rf'(?m)^C1_OK_{target}_{kind}\r?$'.encode(), log):
             raise ValueError(f'{target}: missing {kind} rejection evidence')
     for target in ('linux', 'macos'):
-        if not re.search(rf'(?m)^C4_DEP_{target}\r?$'.encode(), log):
+        if not re.search(rf'(?m)^C4_DEP_{target}\\r?
+        raise ValueError('Windows guest argv output mismatch')
+    if not re.search(rb'(?m)^T5_FORMAT_OK\r?$', log):
+        raise ValueError('missing Windows format rejection')
+    if not re.search(rb'unsupported PE machine 0xaa64: expected AMD64\r?$', log, re.M):
+        raise ValueError('missing ARM64 machine diagnostic')
+    stop = re.search(rb'unimplemented Windows import T5ABSENT\.dll!(\w+) \(slot (\d+)\)\r?$', log, re.M)
+    if not stop or not 1 <= int(stop[2]) <= len(imports):
+        raise ValueError('missing named import diagnostic')
+    entry = imports[int(stop[2])-1]
+    if (entry['module'], entry['symbol']) != ('T5ABSENT.dll', stop[1].decode()):
+        raise ValueError('reported import differs from PE import table')
+    for marker in ('WAIT', 'UNKNOWN', 'ELF', 'MACHO', 'GRANT', 'WINDOWS_GRANT'):
+        if not re.search(rf'(?m)^T5_{marker}_OK\r?$'.encode(), log):
+            raise ValueError(f'missing app drive evidence for {marker}')
+    for marker in ('BUILD', 'FORMAT', 'GRANT', 'SESSION'):
+        if not re.search(rf'(?m)^T8B_{marker}_OK\r?$'.encode(), log):
+            raise ValueError(f'missing same-session recovery evidence for {marker}')
+    report = {}
+    for target, (asset, sha) in IMAGES.items():
+        if not re.search(rb'(?m)^' + sha.encode() + rb'\s+/tmp/u1-' + target.encode() + rb'\r?$', log):
+            raise ValueError(f'{target}: guest executable mismatch')
+        cases = {}
+        for case, data in CASES.items():
+            label = f'U1_{case}_{target}'.encode()
+            section = re.search(rb'(?ms)^' + label + rb'_BEGIN\r?\n(.*?)^' + label + rb'_END\r?$', log)
+            if not section:
+                raise ValueError(f'{label}: missing guest execution')
+            lines = section[1].replace(b'\r', b'').decode().splitlines()
+            hashes = dict((path, sha) for line in lines if (m := re.fullmatch(r'([0-9a-f]{64})\s+(\S+)', line))
+                          for sha, path in [m.groups()])
+            if hashes.get('input.json') != digest(data):
+                raise ValueError(f'{label}: workspace input changed')
+            code = 0 if case == 'valid' else 5
+            status = next(line for line in lines if line.startswith('U1_STATUS')).strip()
+            if target == 'linux':
+                ok = (status == 'U1_STATUS' if code == 0 else status.endswith(f'guest exit {code}')) and any(re.match(rf'COMPACT_LINUX_RESULT status=0 exited=1 exit={code} ', line) for line in lines)
+            else:
+                ok = status == 'U1_STATUS' if code == 0 else status.endswith(f': guest exit {code}')
+            if not ok:
+                raise ValueError(f'{label}: unexpected completion: {lines}')
+            cases[case] = dict(input_hex=data.hex(), exit_code=code, stdout=hashes['/tmp/u1.out'],
+                               stderr=hashes['/tmp/u1.stderr'])
+        report[target] = dict(asset=asset, sha256=sha, cases=cases)
+    observations = {}
+    for target in IMAGES:
+        export = out / 'terminal-builds' / target
+        binary = export / ('app.exe' if target == 'windows' else 'app')
+        receipt = app_drive_receipt(target, log, binary.read_bytes(), (export / 'expected.txt').read_bytes())
+        if receipt['binary_sha256'] != (export / 'digest.txt').read_text().strip():
+            raise ValueError(f'{target}: fixture differs from build receipt')
+        observations[target] = receipt
+    (out / 'u2-guest.json').write_text(json.dumps(observations, indent=2))
+    print('U2 guest observations:', observations)
+    (bundle / 'guest.json').write_text(json.dumps(report, indent=2))
+    (bundle / 'reference.py').write_bytes(Path('scripts/u1_jq_reference.py').read_bytes())
+
+
+if __name__ == '__main__':
+    main(Path(sys.argv[1]))
+.encode(), log):
             raise ValueError(f'{target}: missing dependency diagnostic')
-    if not re.search(rb'(?m)^' + digest(arg_output).encode() + rb'\s+/tmp/t5-args\r?$', log):
+    if not re.search(rb'(?m)^' + digest(arg_output).encode() + rb'\\s+/tmp/t5-args\\r?
+        raise ValueError('Windows guest argv output mismatch')
+    if not re.search(rb'(?m)^T5_FORMAT_OK\r?$', log):
+        raise ValueError('missing Windows format rejection')
+    if not re.search(rb'unsupported PE machine 0xaa64: expected AMD64\r?$', log, re.M):
+        raise ValueError('missing ARM64 machine diagnostic')
+    stop = re.search(rb'unimplemented Windows import T5ABSENT\.dll!(\w+) \(slot (\d+)\)\r?$', log, re.M)
+    if not stop or not 1 <= int(stop[2]) <= len(imports):
+        raise ValueError('missing named import diagnostic')
+    entry = imports[int(stop[2])-1]
+    if (entry['module'], entry['symbol']) != ('T5ABSENT.dll', stop[1].decode()):
+        raise ValueError('reported import differs from PE import table')
+    for marker in ('WAIT', 'UNKNOWN', 'ELF', 'MACHO', 'GRANT', 'WINDOWS_GRANT'):
+        if not re.search(rf'(?m)^T5_{marker}_OK\r?$'.encode(), log):
+            raise ValueError(f'missing app drive evidence for {marker}')
+    for marker in ('BUILD', 'FORMAT', 'GRANT', 'SESSION'):
+        if not re.search(rf'(?m)^T8B_{marker}_OK\r?$'.encode(), log):
+            raise ValueError(f'missing same-session recovery evidence for {marker}')
+    report = {}
+    for target, (asset, sha) in IMAGES.items():
+        if not re.search(rb'(?m)^' + sha.encode() + rb'\s+/tmp/u1-' + target.encode() + rb'\r?$', log):
+            raise ValueError(f'{target}: guest executable mismatch')
+        cases = {}
+        for case, data in CASES.items():
+            label = f'U1_{case}_{target}'.encode()
+            section = re.search(rb'(?ms)^' + label + rb'_BEGIN\r?\n(.*?)^' + label + rb'_END\r?$', log)
+            if not section:
+                raise ValueError(f'{label}: missing guest execution')
+            lines = section[1].replace(b'\r', b'').decode().splitlines()
+            hashes = dict((path, sha) for line in lines if (m := re.fullmatch(r'([0-9a-f]{64})\s+(\S+)', line))
+                          for sha, path in [m.groups()])
+            if hashes.get('input.json') != digest(data):
+                raise ValueError(f'{label}: workspace input changed')
+            code = 0 if case == 'valid' else 5
+            status = next(line for line in lines if line.startswith('U1_STATUS')).strip()
+            if target == 'linux':
+                ok = (status == 'U1_STATUS' if code == 0 else status.endswith(f'guest exit {code}')) and any(re.match(rf'COMPACT_LINUX_RESULT status=0 exited=1 exit={code} ', line) for line in lines)
+            else:
+                ok = status == 'U1_STATUS' if code == 0 else status.endswith(f': guest exit {code}')
+            if not ok:
+                raise ValueError(f'{label}: unexpected completion: {lines}')
+            cases[case] = dict(input_hex=data.hex(), exit_code=code, stdout=hashes['/tmp/u1.out'],
+                               stderr=hashes['/tmp/u1.stderr'])
+        report[target] = dict(asset=asset, sha256=sha, cases=cases)
+    observations = {}
+    for target in IMAGES:
+        export = out / 'terminal-builds' / target
+        binary = export / ('app.exe' if target == 'windows' else 'app')
+        receipt = app_drive_receipt(target, log, binary.read_bytes(), (export / 'expected.txt').read_bytes())
+        if receipt['binary_sha256'] != (export / 'digest.txt').read_text().strip():
+            raise ValueError(f'{target}: fixture differs from build receipt')
+        observations[target] = receipt
+    (out / 'u2-guest.json').write_text(json.dumps(observations, indent=2))
+    print('U2 guest observations:', observations)
+    (bundle / 'guest.json').write_text(json.dumps(report, indent=2))
+    (bundle / 'reference.py').write_bytes(Path('scripts/u1_jq_reference.py').read_bytes())
+
+
+if __name__ == '__main__':
+    main(Path(sys.argv[1]))
+, log):
         raise ValueError('Windows guest argv output mismatch')
     if not re.search(rb'(?m)^T5_FORMAT_OK\r?$', log):
         raise ValueError('missing Windows format rejection')
