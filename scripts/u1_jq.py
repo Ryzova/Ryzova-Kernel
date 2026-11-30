@@ -234,7 +234,9 @@ def main(image):
         if not re.search(rf'(?m)^C1_OK_{target}_{kind}\r?$'.encode(), log):
             raise ValueError(f'{target}: missing {kind} rejection evidence')
     for target in ('linux', 'macos'):
-        if not re.search(rf'(?m)^C4_DEP_{target}\\r?
+        if not re.search(rf'(?m)^C4_DEP_{target}\\r?$'.encode(), log):
+            raise ValueError(f'{target}: missing dependency diagnostic')
+    if not re.search(rb'(?m)^' + digest(arg_output).encode() + rb'\\s+/tmp/t5-args\\r?$', log):
         raise ValueError('Windows guest argv output mismatch')
     if not re.search(rb'(?m)^T5_FORMAT_OK\r?$', log):
         raise ValueError('missing Windows format rejection')
