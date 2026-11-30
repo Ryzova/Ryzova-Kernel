@@ -114,6 +114,15 @@ def main(image):
     ):
         required[len(commands)] = marker
         commands.append(f'{command} && echo {marker}')
+    address = '192.0.2.73'
+    address_pattern = address.replace('.', '[.]')
+    for verb, predicate in [('add', 'grep'), ('del', '! grep')]:
+        marker = 'T7_NET_' + verb.upper()
+        required[len(commands)] = marker
+        commands.append(f"ryz network {verb} /net/ether0 {address} 255.255.255.0 "
+                        f"&& cat /net/ipifc/*/status >t7.ip && {predicate} '{address_pattern}' t7.ip && echo {marker}")
+    required[len(commands)] = 'T7_NET_REJECT'
+    commands.append("! ryz network add /tmp 192.0.2.73 255.255.255.0 && ! ryz network del /net/ether0 && echo T7_NET_REJECT")
     log = session(image, commands, out, 't0-terminal', 240, required=required)
     if not standalone(log, 'unknown Ryzova environment: unknown'):
         raise ValueError('missing unsupported-environment diagnostic')
