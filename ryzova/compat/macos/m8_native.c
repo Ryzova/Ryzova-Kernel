@@ -84,8 +84,9 @@ main(int argc, char **argv)
     }else
         sysfatal("usage: compact-macos-m8 --run [--read-only NAME FILE | --database NAME DIR | --database-journal NAME DIR BARRIER] MACH-O -- ARGV0 [ARG ...]");
     image = read_file(image_path, &image_bytes, Mac8Limit, 0);
-    if(image_bytes<8 || memcmp(image,"\xcf\xfa\xed\xfe",4))
+    if(image_bytes<4 || memcmp(image,"\xcf\xfa\xed\xfe",4))
         sysfatal("expected 64-bit little-endian Mach-O");
+    if(image_bytes<32)sysfatal("truncated Mach-O64 header");
     if(memcmp(image+4,"\x07\x00\x00\x01",4) && memcmp(image+4,"\x0c\x00\x00\x01",4))
         sysfatal("unsupported Mach-O CPU (expected x86-64 or arm64)");
     if(input_path)

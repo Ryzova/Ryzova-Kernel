@@ -101,9 +101,11 @@ main(int argc, char **argv)
     image_limit=processmode?RYZ_PROCESS_IMAGE_MAX:IMAGE_LIMIT;
     arena_limit=processmode?RYZ_PROCESS_MAX_SPAN:RYZ_VM_MAX_SPAN;
     image=readimage(imagepath,image_limit,&used);if(drive){
-        if(used<20 || memcmp(image,"\177ELF",4))sysfatal("expected Linux ELF executable");
-        if(image[4]!=2 || image[5]!=1 || image[18]!=62 || image[19]!=0)
+        if(used<4 || memcmp(image,"\177ELF",4))sysfatal("expected Linux ELF executable");
+        if(used<64)sysfatal("truncated ELF64 header");
+        if(image[4]!=2 || image[5]!=1)
             sysfatal("expected little-endian AMD64 ELF64");
+        if(image[18]!=62 || image[19]!=0)sysfatal("unsupported ELF machine: expected AMD64");
     }
     arena=malloc(arena_limit);
     if(arena==nil)sysfatal("allocate bounded runtime: %r");

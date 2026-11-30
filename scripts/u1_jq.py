@@ -73,6 +73,27 @@ def main(image):
                 export = out / 'terminal-builds' / target
                 name = 'app.exe' if target == 'windows' else 'app'
                 data = (export / name).read_bytes()
+                # Use the exact valid fixture as the control for each rejection.
+                prefix, diagnostic = {
+                    'linux': (4, 'truncated ELF64 header'),
+                    'windows': (4, 'truncated Windows DOS header'),
+                    'macos': (4, 'truncated Mach-O64 header'),
+                }[target]
+                rejected = [('short', data[:prefix], diagnostic)]
+                if target == 'linux':
+                    rejected.append(('cpu', data[:18] + bytes([183, 0]) + data[20:],
+                                     'unsupported ELF machine'))
+                elif target == 'macos':
+                    rejected.append(('cpu', data[:4] + bytes(4) + data[8:], 'unsupported Mach-O CPU'))
+                for kind, contents, reason in rejected:
+                    fixture = f'c1-{target}-{kind}'
+                    (files / fixture).write_bytes(contents)
+                    commands.append(f'hget {url}/{fixture} >/tmp/{fixture} || exit fixture')
+                    script.extend([
+                        f'if(ryz app drive auto /tmp/{fixture} >/tmp/c1-out >[2]/tmp/c1-err) exit accepted',
+                        f"! test -s /tmp/c1-out && grep '{reason}' /tmp/c1-err || exit diagnostic",
+                        f'echo C1_OK_{target}_{kind}',
+                    ])
                 if target == 'windows':
                     pe = int.from_bytes(data[60:64], 'little')
                     if data[pe:pe+6] != b'PE\0\0\x64\x86':
@@ -157,6 +178,10 @@ def main(image):
                 log = session(image, commands, out, 'u1-jq', 360, required={2: 'U1_LOADERS_READY'})
             finally:
                 server.shutdown()
+    for target, kind in [('linux', 'short'), ('windows', 'short'), ('macos', 'short'),
+                         ('linux', 'cpu'), ('macos', 'cpu')]:
+        if not re.search(rf'(?m)^C1_OK_{target}_{kind}\r?$'.encode(), log):
+            raise ValueError(f'{target}: missing {kind} rejection evidence')
     if not re.search(rb'(?m)^' + digest(arg_output).encode() + rb'\s+/tmp/t5-args\r?$', log):
         raise ValueError('Windows guest argv output mismatch')
     if not re.search(rb'(?m)^T5_FORMAT_OK\r?$', log):

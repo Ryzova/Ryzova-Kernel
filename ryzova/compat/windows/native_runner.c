@@ -17,9 +17,11 @@ static unsigned char *readimage(char *path,size_t *size) {
 static void reportadmission(const unsigned char *file,size_t size,int status) {
     uint32_t pe;
     unsigned machine;
-    if(size<64 || file[0]!='M' || file[1]!='Z')sysfatal("expected Windows PE executable");
+    if(size<2 || file[0]!='M' || file[1]!='Z')sysfatal("expected Windows PE executable");
+    if(size<64)sysfatal("truncated Windows DOS header");
     pe=(uint32_t)file[60] | (uint32_t)file[61]<<8 | (uint32_t)file[62]<<16 | (uint32_t)file[63]<<24;
-    if(pe>size-6 || memcmp(file+pe,"PE\0\0",4))sysfatal("invalid Windows PE signature");
+    if(pe>size || size-pe<24)sysfatal("truncated Windows PE header");
+    if(memcmp(file+pe,"PE\0\0",4))sysfatal("invalid Windows PE signature");
     machine=file[pe+4] | (unsigned)file[pe+5]<<8;
     if(machine!=0x8664)sysfatal("unsupported PE machine 0x%ux: expected AMD64",machine);
     sysfatal("Windows PE admission: %s",cw_status_name(status));
