@@ -7,6 +7,7 @@ on:
       - '.github/workflows/compact-*.yml'
       - 'tests/test_compact_c3_remote.py'
       - 'tests/fixtures/compact_c2_linux_mutation.c'
+      - 'tests/test_compact_baseline.py'
       - 'scripts/**'
       - 'examples/u3/**'
       - 'sys/src/cmd/nusb/**'
@@ -22,6 +23,7 @@ on:
     paths:
       - 'tests/test_compact_c3_remote.py'
       - 'tests/fixtures/compact_c2_linux_mutation.c'
+      - 'tests/test_compact_baseline.py'
       - 'scripts/**'
       - 'examples/u3/**'
       - 'sys/src/cmd/nusb/**'
@@ -58,6 +60,8 @@ jobs:
           restore-keys: busybox-1.35.0-amd64-musl-
       - name: Test Compact C3 evidence and timeout bounds
         run: python3 -m unittest discover -s tests -p test_compact_c3_remote.py -v
+      - name: Test Compact baseline evidence validation
+        run: python3 -m unittest discover -s tests -p test_compact_baseline.py -v
       - name: Install isolated QEMU dependencies
         timeout-minutes: 8
         run: |
@@ -107,6 +111,11 @@ jobs:
           if-no-files-found: error
       - name: Run three pinned jq binaries in one terminal session
         run: python3 scripts/u1_jq.py native-build-overlay.qcow2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: c0-app-drive-baseline
+          path: artifacts/phase3/u2-guest.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: u1-jq-reference

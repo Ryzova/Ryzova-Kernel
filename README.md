@@ -1,5 +1,7 @@
 # Ryzova Kernel
 
+[Compact architecture and C-Series qualification](docs/compact-c0.md)
+
 [One-minute terminal demo and qualification evidence](docs/terminal/T8-demo.md)
 
 [T5 application execution and grants](docs/terminal/T5.md)
