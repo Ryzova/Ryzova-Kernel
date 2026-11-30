@@ -13,6 +13,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.request import urlopen
 
+from compact_baseline import app_drive_receipt
 from compact_c1_jq_contract import INPUT, QUERY_ARGS, QUERY_STDOUT, RELEASE
 from compact_c1_linux_jq import SHA as ELF_SHA
 from compact_macos_m8_jq import TARGETS
@@ -203,26 +204,11 @@ def main(image):
     observations = {}
     for target in IMAGES:
         export = out / 'terminal-builds' / target
-        sha = (export / 'digest.txt').read_text().strip()
-        if not re.search(rb'(?m)^' + sha.encode() + rb'\s+/tmp/built-' + target.encode() + rb'\r?$', log):
-            raise ValueError(f'{target}: built executable changed before guest run')
-        match = re.search(rf'(?ms)^U2_{target}_BEGIN\n(.*?)^U2_{target}_END$',
-                          log.replace(b'\r', b'').decode(errors='replace'))
-        if not match:
-            raise ValueError(f'{target}: missing built image probe')
-        lines = match[1].splitlines()
-        status = next(line for line in lines if line.startswith('U2_STATUS'))
-        stdout = next(line.split()[0] for line in lines if line.endswith('/tmp/u2.out'))
-        expected = (export / 'expected.txt').read_bytes()
-        if target == 'windows':
-            expected = expected.replace(b'\n', b'\r\n')
-        if status.strip() != 'U2_STATUS' or stdout != digest(expected):
-            raise ValueError(f'{target}: guest status or stdout mismatch: {lines}')
-        if target == 'linux' and not any(re.match(r'COMPACT_LINUX_RESULT status=0 exited=1 exit=0 ', line) for line in lines):
-            raise ValueError(f'{target}: missing clean Linux exit: {lines}')
-        observations[target] = dict(binary_sha256=sha, rc_status=status.strip(),
-                                    stdout_sha256=stdout, expected_output=True,
-                                    diagnostics=lines)
+        binary = export / ('app.exe' if target == 'windows' else 'app')
+        receipt = app_drive_receipt(target, log, binary.read_bytes(), (export / 'expected.txt').read_bytes())
+        if receipt['binary_sha256'] != (export / 'digest.txt').read_text().strip():
+            raise ValueError(f'{target}: fixture differs from build receipt')
+        observations[target] = receipt
     (out / 'u2-guest.json').write_text(json.dumps(observations, indent=2))
     print('U2 guest observations:', observations)
     (bundle / 'guest.json').write_text(json.dumps(report, indent=2))
