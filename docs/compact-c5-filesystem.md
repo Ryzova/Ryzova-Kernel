@@ -1,0 +1,5 @@
+# Compact C5 filesystem grants
+
+The native QEMU qualification first uses a directory on the guest disk, then a separate 9P ramfs mounted in its namespace. Each contains a granted JSON input and a real sibling file outside the share. The test requires byte-exact jq output for the allowed input, failure with no application stdout for the outside file, and an intact sibling digest. It unmounts the 9P service after the checks.
+
+Linux receives a read-only directory mounted at /home/share. Windows jq uses its existing workload API mask and a root carrying read and metadata rights. macOS receives one file under a guest-selected basename. The tests reuse these actual grants. The host filesystem and the file server are reached through Plan 9 names. A Windows directory grant and a Macintosh single-file grant have different scopes. A local ramfs confirms 9P service behavior in one namespace; authenticated network transport has separate qualification. These reads do not certify every possible write operation or file server.
