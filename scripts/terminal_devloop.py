@@ -89,7 +89,7 @@ def main(image):
             for command, marker in (
                 ("! ryz test", "T6_TEST_MISSING"),
                 (f"echo 'ryz run | grep {second}' >test.rc && ryz test", "T6_TEST_PASS"),
-                ("echo 'exit suitefailed' >test.rc; ryz test; ~ $status suitefailed", "T6_TEST_FAIL"),
+                ("echo 'exit suitefailed' >test.rc; ryz test; ~ $status suitefailed *': suitefailed'", "T6_TEST_FAIL"),
                 ("""echo 'if main then print("T6_MAIN_SYMBOL", "\\n");' | ryz debug >acid.out && grep T6_MAIN_SYMBOL acid.out""", "T6_DEBUG_NATIVE"),
                 ("ryz env linux && ! ryz debug && ryz env native", "T6_DEBUG_FOREIGN"),
             ):
