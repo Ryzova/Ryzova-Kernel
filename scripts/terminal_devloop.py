@@ -97,7 +97,12 @@ def main(image):
                 commands.append(f'{command} && echo {marker}')
             commands += [
                 f'mkdir /tmp/t6-windows && @{{cd /tmp/t6-windows && hget {url}/windows.tgz >/tmp/t6.tgz && tar xzf /tmp/t6.tgz && mk install}}',
-                'ryz env trans macintosh windows',
+                'cd /tmp && whatis prompt >/tmp/t8-original-prompt',
+            ]
+            required[len(commands)] = 'T8_SESSION_READY'
+            commands += [
+                "ryz start && ryz env trans macintosh windows && ryz cmd 'cd devloop' "
+                "&& ~ $ryzsession active && echo T8_SESSION_READY",
             ]
             for revision, token in enumerate((first, second), 1):
                 marker = f'T6_WINDOWS_REV_{revision}'
@@ -107,6 +112,15 @@ def main(image):
                 commands.append(
                     f'ryz build && ryz run >t6.out && sha1sum -2 256 t6.out | grep {expected} '
                     f'&& ~ $ryzworkflow macos && ~ $ryzenv windows && echo {marker}')
+                commands.append("echo 'ryz run >t8-test.out || exit $status' >test.rc")
+                commands.append(f"echo 'sha1sum -2 256 t8-test.out | grep {expected}' >>test.rc")
+                required[len(commands)] = f'T8_PROJECT_TEST_{revision}'
+                commands.append(f"ryz cmd 'ryz test' && echo T8_PROJECT_TEST_{revision}")
+            required[len(commands)] = 'T8_RC_RESTORED'
+            commands.append("ryz stop && ~ $#ryzsession 0 && ~ $ryzworkflow native && ~ $ryzenv native "
+                            "&& ~ `{pwd} /tmp && whatis prompt >t8-restored-prompt "
+                            "&& cmp t8-original-prompt t8-restored-prompt && echo T8_RC_RESTORED")
+            commands.append('cd /tmp/devloop')
             for target in triples:
                 required[len(commands)] = f'T6_INFO_{target}'
                 commands.append(f"ryz env trans windows {target} && ryz status >toolinfo && cat toolinfo "
