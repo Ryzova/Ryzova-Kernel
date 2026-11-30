@@ -422,8 +422,21 @@ mac8_load_bound(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8Im
             }else if(load_path(cmd,size,24,"/usr/lib/libz.1.dylib")){
                 bit=8192;
                 zlib=++libraries;
-            }else
+            }else{
+#ifdef MAC_PLAN9
+                char display[128];
+                U32 pos=u32(cmd+8), n=0;
+                if(pos>=24 && pos<size && memchr(cmd+pos, 0, size-pos)){
+                    while(n+1<sizeof display && cmd[pos+n]){
+                        Byte c=cmd[pos+n];
+                        display[n++]=c>=32 && c<127 ? c : '?';
+                    }
+                    display[n]=0;
+                    fprint(2,"unsupported Mach-O library: %s\n",display);
+                }
+#endif
                 return 0;
+            }
             break;
         case Dyld:case Rpath:
             bit=kind==Dyld?4:16384;

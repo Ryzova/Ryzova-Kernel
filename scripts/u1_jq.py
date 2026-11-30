@@ -136,6 +136,22 @@ def main(image):
                     (files / 'missing-import').write_bytes(missing)
                 (files / ('built-' + target)).write_bytes(data)
                 commands.append(f'hget {url}/built-{target} >/tmp/built-{target}; sha1sum -2 256 /tmp/built-{target}')
+            # Link an ordinary ELF with an explicit interpreter dependency.
+            subprocess.run(['cc', '-nostdlib', '-fPIE', '-pie', '-Wl,-e,main',
+                            '-Wl,--dynamic-linker=/lib/c4-missing.so', '-x', 'c', '-',
+                            '-o', str(files / 'c4-linux')], input=b'int main(void){return 0;}', check=True)
+            mac = (files / 'built-macos').read_bytes()
+            library = b'/usr/lib/libSystem.B.dylib'
+            if library not in mac:
+                raise ValueError('reference Mach-O lacks libSystem load command')
+            (files / 'c4-macos').write_bytes(mac.replace(library, b'/usr/lib/libAbsent.B.dylib'))
+            for target, dependency in [('linux', 'missing Linux interpreter grant: /lib/c4-missing.so'),
+                                       ('macos', 'unsupported Mach-O library: /usr/lib/libAbsent.B.dylib')]:
+                commands.append(f'hget {url}/c4-{target} >/tmp/c4-{target} || exit fixture')
+                script.extend([
+                    f'if(ryz app drive auto /tmp/c4-{target} >/tmp/c4-out >[2]/tmp/c4-err) exit accepted',
+                    f"! test -s /tmp/c4-out && grep '{dependency}' /tmp/c4-err && echo C4_DEP_{target}",
+                ])
             for case, data in CASES.items():
                 (files / case).write_bytes(data)
                 script.append(f'hget {url}/{case} >input.json || exit input')
@@ -217,6 +233,9 @@ def main(image):
                          ('linux', 'cpu'), ('macos', 'cpu')]:
         if not re.search(rf'(?m)^C1_OK_{target}_{kind}\r?$'.encode(), log):
             raise ValueError(f'{target}: missing {kind} rejection evidence')
+    for target in ('linux', 'macos'):
+        if not re.search(rf'(?m)^C4_DEP_{target}\r?$'.encode(), log):
+            raise ValueError(f'{target}: missing dependency diagnostic')
     if not re.search(rb'(?m)^' + digest(arg_output).encode() + rb'\s+/tmp/t5-args\r?$', log):
         raise ValueError('Windows guest argv output mismatch')
     if not re.search(rb'(?m)^T5_FORMAT_OK\r?$', log):

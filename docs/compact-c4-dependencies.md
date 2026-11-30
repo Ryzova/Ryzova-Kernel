@@ -1,0 +1,5 @@
+# Compact C4 dependency resolution
+
+Linux process startup reads PT_INTERP and resolves it against explicitly granted executable images. For dynamically linked musl workloads the guest linker processes shared objects under the runtime grants. Windows resolves supported DLL/symbol pairs to Compact API tokens under an API mask. Unsupported calls report the import module, symbol and slot. Mach-O admits the supported libSystem/libz load commands and uses bounded classic or chained bindings. A rejected well-formed library name now appears on guest stderr with untrusted bytes sanitized and output capped.
+
+The native qualification compares an ELF requesting /lib/c4-missing.so, a PE importing T5ABSENT.dll, and a Mach-O requesting /usr/lib/libAbsent.B.dylib with the existing successful controls. The PE test checks the reported slot against the actual import table. The Linux and Mach-O tests require nonzero status, no application stdout and the missing dependency's name. General system SDKs, arbitrary libraries and host library search paths remain outside these profiles.
