@@ -47,6 +47,7 @@ def main(image):
                '}', '}']
     with tempfile.TemporaryDirectory() as temp:
         files = Path(temp)
+        (files / "cancel.c").write_bytes(Path("tests/fixtures/compact_lifecycle.c").read_bytes())
         for target, (asset, sha) in IMAGES.items():
             with urlopen(f'{RELEASE}/{asset}', timeout=60) as response:
                 data = response.read(4 * 1024 * 1024)
@@ -66,6 +67,7 @@ def main(image):
                         f'mkdir /tmp/u1-src && cd /tmp/u1-src && hget {url}/src.tgz >/tmp/u1.tgz && tar xzf /tmp/u1.tgz',
                         '@{cd windows && mk install} && @{cd macos && rc m8_build.rc} && echo U1_LOADERS_READY',
                         f'mkdir {ROOT}']
+            commands.append(f'hget {url}/cancel.c >/tmp/cancel.c && cd /tmp && 6c cancel.c && 6l -o cancel cancel.6 || exit compile')
             for target in IMAGES:
                 commands.append(f'hget {url}/{target} >/tmp/u1-{target}; sha1sum -2 256 /tmp/u1-{target}')
             # Reuse the guest with all three launchers installed to probe the
@@ -75,6 +77,18 @@ def main(image):
                 name = 'app.exe' if target == 'windows' else 'app'
                 data = (export / name).read_bytes()
                 # Use the exact valid fixture as the control for each rejection.
+                runtime = {'linux': 'compact-linux', 'windows': 'compact-windows',
+                           'macos': 'compact-macos-m8'}[target]
+                argv_output = b'two words\n\nend\n'
+                if target == 'windows':
+                    argv_output = argv_output.replace(b'\n', b'\r\n')
+                script.extend([
+                    f"/tmp/cancel /amd64/bin/{runtime} /tmp/built-{target} || exit cancel",
+                    f"ryz app drive auto /tmp/built-{target} 'two words' '' end >/tmp/c3-out &",
+                    'c3pid=$apid; wait $c3pid',
+                    f'sha1sum -2 256 /tmp/c3-out | grep {digest(argv_output)} || exit argv',
+                    f'echo C3_LIFECYCLE_{target}',
+                ])
                 wx = f'c2-wx-{target}'
                 (files / wx).write_bytes(writable_code(target, data))
                 commands.append(f'hget {url}/{wx} >/tmp/{wx} || exit fixture')
@@ -195,6 +209,8 @@ def main(image):
             finally:
                 server.shutdown()
     for target in IMAGES:
+        if not re.search(rf'(?m)^C3_LIFECYCLE_{target}\r?$'.encode(), log):
+            raise ValueError(f'{target}: incomplete launch cancellation and recovery')
         if not re.search(rf'(?m)^C2_RECOVERED_{target}\r?$'.encode(), log):
             raise ValueError(f'{target}: missing mapping rejection and recovery evidence')
     for target, kind in [('linux', 'short'), ('windows', 'short'), ('macos', 'short'),
