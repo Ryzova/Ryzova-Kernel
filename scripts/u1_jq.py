@@ -13,6 +13,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.request import urlopen
 
+from compact_mapping_fixture import writable_code
 from compact_baseline import app_drive_receipt
 from compact_c1_jq_contract import INPUT, QUERY_ARGS, QUERY_STDOUT, RELEASE
 from compact_c1_linux_jq import SHA as ELF_SHA
@@ -74,6 +75,21 @@ def main(image):
                 name = 'app.exe' if target == 'windows' else 'app'
                 data = (export / name).read_bytes()
                 # Use the exact valid fixture as the control for each rejection.
+                wx = f'c2-wx-{target}'
+                (files / wx).write_bytes(writable_code(target, data))
+                commands.append(f'hget {url}/{wx} >/tmp/{wx} || exit fixture')
+                # The enclosing native process exits after the rejected launch.
+                # Check its /proc entry and run the pristine control in this boot.
+                script.extend([
+                    'rm -f /tmp/c2-denied',
+                    f"@{{if(ryz app drive auto /tmp/{wx} >/tmp/c2-out >[2]/tmp/c2-err) exit accepted; if not echo denied >/tmp/c2-denied}} &",
+                    'c2pid=$apid; wait $c2pid',
+                    'test -s /tmp/c2-denied || exit accepted',
+                    'if(test -s /tmp/c2-out) exit output',
+                    'if(test -d /proc/^$c2pid) exit process',
+                    f'ryz app drive auto /tmp/built-{target} >/tmp/c2-control || exit recovery',
+                    f'test -s /tmp/c2-control && echo C2_RECOVERED_{target}',
+                ])
                 prefix, diagnostic = {
                     'linux': (4, 'truncated ELF64 header'),
                     'windows': (4, 'truncated Windows DOS header'),
@@ -178,6 +194,9 @@ def main(image):
                 log = session(image, commands, out, 'u1-jq', 360, required={2: 'U1_LOADERS_READY'})
             finally:
                 server.shutdown()
+    for target in IMAGES:
+        if not re.search(rf'(?m)^C2_RECOVERED_{target}\r?$'.encode(), log):
+            raise ValueError(f'{target}: missing mapping rejection and recovery evidence')
     for target, kind in [('linux', 'short'), ('windows', 'short'), ('macos', 'short'),
                          ('linux', 'cpu'), ('macos', 'cpu')]:
         if not re.search(rf'(?m)^C1_OK_{target}_{kind}\r?$'.encode(), log):
