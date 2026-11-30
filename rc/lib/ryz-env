@@ -14,7 +14,9 @@ fn ryz-help {
 		echo 'ryz env trans WORKFLOW TARGET'
 	case hw hardware storage
 		echo ryz $1 'list |' ryz $1 'info /dev/sdUNIT'
-	case network service
+	case network
+		echo 'ryz network list | ryz network add|del /net/etherN ADDRESS MASK'
+	case service
 		echo ryz $1 list
 	case system
 		echo 'ryz system name'
@@ -179,6 +181,18 @@ fn ryz {
 		if(~ $#* 2 && ~ $2 list){
 			if(~ $1 network) /bin/ls /net
 			if not /bin/ls /srv
+		}
+		if not if(~ $1 network && ~ $#* 5 && ~ $2 add del){
+			@{
+				for(device in /net/ether*){
+					if(~ $"3 $"device && test -e $device/addr){
+						/bin/ip/ipconfig -P ether $device $2 $4 $5
+						exit $status
+					}
+				}
+				echo 'unknown Ethernet interface:' $3 >[1=2]
+				exit unknown
+			}
 		}
 		if not ryz-usage $1
 	case system
