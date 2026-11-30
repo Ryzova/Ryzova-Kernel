@@ -13,6 +13,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.request import urlopen
 
+from compact_grant_checks import guest_checks
 from compact_mapping_fixture import writable_code
 from compact_baseline import app_drive_receipt
 from compact_c1_jq_contract import INPUT, QUERY_ARGS, QUERY_STDOUT, RELEASE
@@ -218,6 +219,8 @@ def main(image):
                 f"sha1sum -2 256 allowed.out | grep {digest(QUERY_STDOUT)} && echo T8B_GRANT_OK",
                 "~ $ryzsession active && ~ $ryzworkflow macos && ~ $ryzenv windows && ryz stop && echo T8B_SESSION_OK",
             ]
+            script.append(f'hget {url}/valid >/tmp/c5-source || exit fixture')
+            script.extend(guest_checks())
             (files / 'exercise.rc').write_text('\n'.join(script) + '\n')
             commands.append(f'hget {url}/exercise.rc >/tmp/u1.rc && rc /tmp/u1.rc')
             try:
@@ -254,6 +257,10 @@ def main(image):
     for marker in ('BUILD', 'FORMAT', 'GRANT', 'SESSION'):
         if not re.search(rf'(?m)^T8B_{marker}_OK\r?$'.encode(), log):
             raise ValueError(f'missing same-session recovery evidence for {marker}')
+    for backend in ('local', '9p'):
+        for target in IMAGES:
+            if not re.search(rf'(?m)^C5_GRANT_{backend}_{target}\r?$'.encode(), log):
+                raise ValueError(f'{backend}/{target}: incomplete filesystem grant evidence')
     report = {}
     for target, (asset, sha) in IMAGES.items():
         if not re.search(rb'(?m)^' + sha.encode() + rb'\s+/tmp/u1-' + target.encode() + rb'\r?$', log):
