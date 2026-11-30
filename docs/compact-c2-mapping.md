@@ -1,0 +1,7 @@
+# Compact C2 executable mapping qualification
+
+The Linux ELF loader rejects simultaneous PF_W and PF_X on a loadable segment. The Windows loader derives Compact section permissions from PE characteristics and rejects write plus execute. The compact macOS image loader checks the expected protection pair for each segment and restricts data-const after binding. Keep these policies in their respective loaders.
+
+The native source-build workflow runs scripts/u1_jq.py on AMD64. For each guest-built CLI, compact_mapping_fixture.py copies the bytes and adds write permission to an existing executable mapping. For Mach-O it updates both maximum and initial protections. The guest must reject the copy, emit no application stdout, finish the launcher subprocess, and execute the pristine control in the same boot. The existing C0 check independently verifies that control's digest, exit and stdout. Each target emits C2_RECOVERED only after its recovery check.
+
+The process observation covers the lifetime of the launched job. It does not measure kernel allocator leaks or establish rollback for every interpreter allocation. Existing tests/phase9_memory_test.c exercises Linux page boundaries, failed mprotect atomicity and zero-fill on reuse. scripts/compact_macos_m8_loader_check.py exercises text, data, const and segment-end access on its supported profile. The PE loader checks section bounds, entry and permissions in ryzova/compat/windows/loader.c. These checks apply to the tested profiles.
