@@ -1,5 +1,7 @@
 # Ryzova Kernel
 
+[One-minute terminal demo and qualification evidence](docs/terminal/T8-demo.md)
+
 [T5 application execution and grants](docs/terminal/T5.md)
 
 [T4 workflow commands and scripts](docs/t4-command-language.md)
@@ -14,7 +16,10 @@ Ryzova Kernel is an **experimental, terminal-first kernel and developer environm
 
 ## What runs today
 
-As of 28 November 2026, the following workflows have passed end-to-end tests:
+The AMD64 QEMU qualification includes these workflows:
+
+- **Use Macintosh commands to build for Windows.** The guest selects the Windows target, requests a portable C build from the CI Zig adapter, then runs and tests the returned PE with Compact Windows. Changing the source changes the verified output. Ending the session restores the original rc prompt, directory and profile. [Same-boot qualification](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/46346182198)
+- **Recover in one terminal session.** A compiler error preserves the prior native executable. A valid Windows run follows a rejected ELF. Linux jq reads a host file after an explicit read grant. [Recovery and permission checks](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/46347867972)
 
 - **Edit, build and run C inside Ryzova.** In a freshly booted guest, a developer can edit `main.c` with `ed`, compile it with the guest's APE `pcc` through `ryz build`, and execute it with `ryz run`. The test changes the source, rebuilds it and checks the new output. [Terminal commands and qualification](docs/TERMINAL-V1-QUALIFICATION.md)
 - **Build a macOS CLI from the same project.** In the same session, `ryz env trans windows macos` selects a Windows workflow and macOS target. For the tested single-source C project, a host-side Zig compiler adapter returns an x86-64 Mach-O executable to the guest. CI checks its digest and runs those exact bytes on a macOS runner. [Guest build and macOS execution log](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/46135537815)
