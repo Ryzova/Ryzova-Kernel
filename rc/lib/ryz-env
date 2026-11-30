@@ -3,7 +3,7 @@
 # ryz run <arguments to the selected Compact launcher>
 fn ryz-help {
 	switch($"1){
-	case start stop status build
+	case start stop status build test debug
 		echo ryz $1
 	case app
 		echo 'ryz app drive linux|windows|macintosh|auto [GRANT] FILE [ARGS...]'
@@ -124,7 +124,7 @@ fn ryz {
 	case help
 		switch($#*){
 		case 1
-			for(ryztopic in help start stop status env hw build run app cmd shell script) ryz-help $ryztopic
+			for(ryztopic in help start stop status env hw build test debug run app cmd shell script) ryz-help $ryztopic
 		case 2
 			ryz-help $2
 		case *
@@ -305,6 +305,24 @@ fn ryz {
 			}
 			exit $status
 		}
+	case test
+		if(! ~ $#* 1) ryz-usage test
+		if not if(! test -f ./test.rc){
+			echo 'ryz test requires ./test.rc in the project directory' >[1=2]
+			status=missing
+		}
+		if not @{. ./test.rc}
+	case debug
+		if(! ~ $#* 1) ryz-usage debug
+		if not if(! ~ $"ryzenv '' native){
+			echo 'interactive debugging unavailable for' $ryzenv^'; ryz run reports Compact runtime diagnostics' >[1=2]
+			status=unsupported
+		}
+		if not if(! test -f build/native/app){
+			echo 'ryz debug requires a native build; run ryz build' >[1=2]
+			status=missing
+		}
+		if not /bin/acid build/native/app
 	case run
 		shift
 		if(~ $#* 0){
