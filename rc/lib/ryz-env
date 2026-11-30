@@ -12,8 +12,12 @@ fn ryz-help {
 	case env
 		echo 'ryz env native|windows|linux|macos|macintosh'
 		echo 'ryz env trans WORKFLOW TARGET'
-	case hw
-		echo 'ryz hw list | ryz hw info /dev/sdUNIT'
+	case hw hardware storage
+		echo ryz $1 'list |' ryz $1 'info /dev/sdUNIT'
+	case network service
+		echo ryz $1 list
+	case system
+		echo 'ryz system name'
 	case shell
 		echo 'ryz shell (exit returns to rc)'
 	case script
@@ -124,7 +128,7 @@ fn ryz {
 	case help
 		switch($#*){
 		case 1
-			for(ryztopic in help start stop status env hw build test debug run app cmd shell script) ryz-help $ryztopic
+			for(ryztopic in help start stop status env hw hardware storage network service system build test debug run app cmd shell script) ryz-help $ryztopic
 		case 2
 			ryz-help $2
 		case *
@@ -171,7 +175,16 @@ fn ryz {
 			echo 'unknown Ryzova environment:' $2 >[1=2]
 			status=usage
 		}
-	case hw
+	case network service
+		if(~ $#* 2 && ~ $2 list){
+			if(~ $1 network) /bin/ls /net
+			if not /bin/ls /srv
+		}
+		if not ryz-usage $1
+	case system
+		if(~ $#* 2 && ~ $2 name) /bin/cat /dev/sysname
+		if not ryz-usage system
+	case hw hardware storage
 		if(~ $#* 2 && ~ $2 list){
 			for(ryzdisk in /dev/sd*){
 				if(test -e $ryzdisk/ctl) echo $ryzdisk
@@ -191,7 +204,7 @@ fn ryz {
 			}
 		}
 		if not {
-			ryz-usage hw
+			ryz-usage $1
 		}
 	case build
 		@{

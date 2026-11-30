@@ -104,6 +104,16 @@ def main(image):
     commands.append("echo 'cat missing-t4-file' >bad-script && echo 'echo wrong >unwanted' >>bad-script")
     required[len(commands)] = 'T4_ERRORS'
     commands.append("! ryz script bad-script && ! test -e unwanted && ! ryz cmd 'echo bad >unwanted | unsupported' && ! test -e unwanted && echo T4_ERRORS")
+    for command, marker in (
+        ("ryz cmd 'ryz network list' >t7.net && /bin/ls /net >t7.ref && cmp t7.net t7.ref", 'T7_NET'),
+        ("ryz service list >t7.srv && /bin/ls /srv >t7.ref && cmp t7.srv t7.ref", 'T7_SRV'),
+        ("ryz system name >t7.name && cmp t7.name /dev/sysname", 'T7_NAME'),
+        ("ryz hw list >t7.hw && test -s t7.hw && ryz hardware list >t7.ref && cmp t7.hw t7.ref && ryz storage list >t7.ref && cmp t7.hw t7.ref", 'T7_DISKS'),
+        ("disks=`{cat t7.hw}; ryz storage info $disks(1) >t7.ctl && cmp t7.ctl $disks(1)^/ctl", 'T7_INFO'),
+        ("! ryz storage info /tmp && ! ryz network list extra && ! ryz service missing && ! ryz system name extra", 'T7_ERRORS'),
+    ):
+        required[len(commands)] = marker
+        commands.append(f'{command} && echo {marker}')
     log = session(image, commands, out, 't0-terminal', 240, required=required)
     if not standalone(log, 'unknown Ryzova environment: unknown'):
         raise ValueError('missing unsupported-environment diagnostic')
