@@ -17,12 +17,12 @@ import phase9_external as gate
 class ExternalGateTests(unittest.TestCase):
     def test_native_gate_requires_http_observations_every_challenge_and_no_grant_denial(self):
         commit='a'*40;digest='b'*64;result='COMPACT_LINUX_RESULT status=0 exited=1 exit=0 steps=10 syscalls=10'
-        lines=['linux-amd64-tcp-resources-v1',digest+'  /tmp/ex-http',digest+'  /tmp/ex-hosts']+[f'RYZOVA_RUNTIME_STAGE_{i}' for i in range(gate.start(commit),gate.start(commit)+len(gate.commands(commit))-1)]+['FLEX_EXTERNAL_BEGIN']
+        lines=['linux-amd64-tcp-resources-v1',digest+'  /tmp/ex-http',digest+'  /tmp/ex-hosts']+[f'RYZOVA_RUNTIME_STAGE_{i}' for i in range(gate.start(commit),gate.start(commit)+len(gate.commands(commit))-1)]+['FLEX_EXTERNAL_BEGIN','C6_WITNESS_LIVE','C6_WITNESS_DENIED']
         for mode in gate.CASES:lines += ['FLEX_EXTERNAL_OK '+mode,'E_'+mode+'_'+commit,result,'FLEX_EXTERNAL_'+mode+'_RUN_OK']
         lines += ['FLEX_EXTERNAL_SOURCE_'+commit,result,'FLEX_EXTERNAL_WGET_OK',result,'FLEX_EXTERNAL_WGET_SAVE_OK','FLEX_EXTERNAL_SOURCE_'+commit,result,'FLEX_EXTERNAL_WGET_RELOAD_OK','FLEX_EXTERNAL_SOURCE_'+commit,result,'FLEX_EXTERNAL_NAMED_OK','COMPACT_LINUX_RESULT status=11 exited=0 exit=0 steps=100 syscalls=10','FLEX_EXTERNAL_DEADLINE_DENIED','EXTERNAL_HTTP_FAILED line=39 errno=101','FLEX_EXTERNAL_UNGRANTED_DENIED','FLEX_EXTERNAL_END','FLEX_EXTERNAL_DONE']
         serial=('\n'.join(lines)+'\n').encode();digests={'external-http':digest,'external-hosts':digest}
         self.assertTrue(gate.inspect(serial,commit,digests,len(gate.CASES)+2,1)['passed'])
-        for token in ('FLEX_EXTERNAL_DONE','FLEX_EXTERNAL_UNGRANTED_DENIED','FLEX_EXTERNAL_DEADLINE_DENIED','E_peek_'+commit,digest):self.assertFalse(gate.inspect(serial.replace(token.encode(),b'MISSING'),commit,digests,len(gate.CASES)+2,1)['passed'])
+        for token in ('C6_WITNESS_LIVE','C6_WITNESS_DENIED','FLEX_EXTERNAL_DONE','FLEX_EXTERNAL_UNGRANTED_DENIED','FLEX_EXTERNAL_DEADLINE_DENIED','E_peek_'+commit,digest):self.assertFalse(gate.inspect(serial.replace(token.encode(),b'MISSING'),commit,digests,len(gate.CASES)+2,1)['passed'])
         self.assertFalse(gate.inspect(serial,commit,digests,0,1)['passed']);self.assertFalse(gate.inspect(serial.replace(b'exit=0',b'exit=1',1),commit,digests,len(gate.CASES)+2,1)['passed'])
         self.assertTrue(all(len(command)<220 for command in gate.commands(commit)))
 

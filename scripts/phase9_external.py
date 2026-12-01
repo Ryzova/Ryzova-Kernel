@@ -20,6 +20,11 @@ def commands(commit):
     ops=['hget http://10.0.2.2:8000/external-http > /tmp/ex-http','sha1sum -2 256 /tmp/ex-http','hget http://10.0.2.2:8000/external-hosts > /tmp/ex-hosts','sha1sum -2 256 /tmp/ex-hosts','cat /compact/linux/network',
          f"g=(-n '10.20.30.40:8080=tcp!10.0.2.2!8000'); e=/tmp/ex-http; k=FLEX_EXTERNAL_SOURCE_{commit}",'u=http://10.20.30.40:8080/external-probe.txt',
          "h=(-x '/etc/hosts=/tmp/ex-hosts'); v=http://resource.flex.test:8080/external-probe.txt",'echo FLEX_EXTERNAL_BEGIN']
+    ops.extend([
+        'port=`{hget http://10.0.2.2:8000/c6-witness-port}; witness=http://10.0.2.2:^$port^/c6-control.txt',
+        f'hget $witness | grep -s \'^C6_CONTROL_{commit}$\' && echo C6_WITNESS_LIVE',
+        "if(! $c -j -b 4194304 -n '10.0.2.2:8000=tcp!10.0.2.2!8000' /tmp/busybox wget -Y off -q -O - $witness) echo C6_WITNESS_DENIED",
+    ])
     for mode in CASES:
         redirect=' >[0=] >[1=]' if mode=='closed-stdio' else ''
         ops.append(f'$c -j -b 4194304 $l $g $e {mode} $k E_{mode}_{commit}{redirect} && echo FLEX_EXTERNAL_{mode}_RUN_OK')
@@ -35,6 +40,7 @@ def inspect(serial,commit,digests,host_requests,host_stall_requests):
     digest=digests.get('external-http','')
     checks={'section':match is not None,'metadata':line(b'linux-amd64-tcp-resources-v1'),'done':line(b'FLEX_EXTERNAL_DONE'),'stages':all(line(f'RYZOVA_RUNTIME_STAGE_{i}'.encode()) for i in range(start(commit),start(commit)+len(commands(commit))-1)),
             'fixture_hash':bool(re.fullmatch('[a-f0-9]{64}',digest) and re.search(rb'(?:^|\r?\n)'+digest.encode()+rb'\s+/tmp/ex-http(?:\r?\n|$)',serial)),'actual_native_http_requests':host_requests==len(CASES)+2,'no_panic':re.search(rb'(?im)^panic:',serial) is None}
+    checks['witness_denied'] = line(b'C6_WITNESS_LIVE', body) and line(b'C6_WITNESS_DENIED', body)
     hosts_digest=digests.get('external-hosts','')
     checks['hosts_hash']=bool(re.fullmatch('[a-f0-9]{64}',hosts_digest) and re.search(rb'(?:^|\r?\n)'+hosts_digest.encode()+rb'\s+/tmp/ex-hosts(?:\r?\n|$)',serial))
     for mode in CASES:checks[mode]=all(line(x,body) for x in (f'FLEX_EXTERNAL_OK {mode}'.encode(),f'E_{mode}_{commit}'.encode(),f'FLEX_EXTERNAL_{mode}_RUN_OK'.encode()))
