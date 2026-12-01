@@ -110,6 +110,19 @@ class LocalHandler(http.server.SimpleHTTPRequestHandler):
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 8000), LocalHandler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 
+class EndpointWitness(http.server.ThreadingHTTPServer):
+    accepts = 0
+
+    def get_request(self):
+        connection = super().get_request()
+        self.accepts += 1
+        return connection
+
+witness = EndpointWitness(("127.0.0.1", 0), LocalHandler)
+threading.Thread(target=witness.serve_forever, daemon=True).start()
+(OUT / "c6-witness-port").write_text(str(witness.server_port) + "\n")
+(OUT / "c6-control.txt").write_text("C6_CONTROL_" + SOURCE_SHA + "\n")
+
 cmd = [
     "qemu-system-x86_64",
     "-machine", "pc,accel=tcg", "-cpu", "qemu64", "-m", "2048", "-smp", "2",
@@ -480,6 +493,8 @@ with (OUT/"fresh-kernel-qemu-host.log").open("wb") as host:
         try: second.wait(timeout=8)
         except subprocess.TimeoutExpired: second.kill()
         guest.close()
+        witness.shutdown()
+        witness.server_close()
         server.shutdown()
         for path in credential_paths:
             path.unlink(missing_ok=True)
@@ -548,6 +563,9 @@ persistence_evidence=inspect_persistence(bytes(bootlog),SOURCE_SHA,persistence_f
 (OUT / "phase9-linux-persistence.json").write_text(json.dumps(persistence_evidence,indent=2)+"\n")
 print("NATIVE LINUX PERSISTENCE",persistence_evidence["passed"],flush=True)
 external_evidence=inspect_external(bytes(bootlog),SOURCE_SHA,external_fixture_sha256,len(external_http_requests),len(external_stall_requests))
+external_evidence["witness_tcp_accepts"] = witness.accepts
+external_evidence["checks"]["only_native_control_connected"] = witness.accepts == 1
+external_evidence["passed"] = all(external_evidence["checks"].values())
 (OUT / "phase9-linux-external.json").write_text(json.dumps(external_evidence,indent=2)+"\n")
 print("NATIVE LINUX EXTERNAL TCP",external_evidence["passed"],flush=True)
 symlink_evidence=inspect_symlinks(bytes(bootlog),SOURCE_SHA,symlink_fixture_sha256)
