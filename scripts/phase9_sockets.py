@@ -10,8 +10,8 @@ from phase9_dynamic import build
 from phase9_threads import commands as thread_commands
 from phase9_runtime import commands as runtime_commands
 ROOT=Path(__file__).resolve().parents[1]
-CASES=('pair','unix','inet','accept-fault','peek','poll','shutdown','sigpipe','nonblock','alias','reclaim','backpressure','bound','errors','fd-limit','namespace','poll-timeout','poll-wake','message','options','accept4','byte-order','bad-message','wrap','traffic-quota','queue-close')
-DIFFERENTIAL=('pair','inet','peek','poll','shutdown','sigpipe','nonblock','alias','reclaim','bound','poll-timeout','poll-wake','message','options','accept4','byte-order','bad-message','wrap')
+CASES=('pair','unix','inet','accept-fault','peek','poll','shutdown','sigpipe','nonblock','alias','reclaim','backpressure','bound','errors','fd-limit','namespace','poll-timeout','poll-wake','message','options','accept4','byte-order','bad-message','wrap','traffic-quota','queue-close','exit-eof')
+DIFFERENTIAL=('pair','inet','peek','poll','shutdown','sigpipe','nonblock','alias','reclaim','bound','poll-timeout','poll-wake','message','options','accept4','byte-order','bad-message','wrap','exit-eof')
 NAMES={'sockets.elf':'sk-raw','socket-http':'sk-http','ryz-env':'ryz-env'}
 def fixtures(directory,commit):
     directory=Path(directory);cache=ROOT/'artifacts/musl-fixtures';build(cache)
