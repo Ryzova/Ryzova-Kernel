@@ -39,6 +39,25 @@ long app_main(long argc,char **argv,char **env)
   CHECK(C(0,accepted,data,32)==7 && data[0]=='r' && data[6]=='t');CHECK(C(1,accepted,"reply",5)==5);
   length=sizeof peer;CHECK(!C(52,accepted,peer,&length) && peer[0]==domain);
   CHECK(!C(48,accepted,1,0) && C(0,accepted,data,32)==0 && !C(3,accepted,0,0) && waitchild(child));
+ }else if(equal(argv[1],"exit-eof")){
+  address[4]=127;address[7]=1;
+  server=C(41,2,1,0);
+  CHECK(server>=0 && !C(49,server,address,16) && !C(50,server,1,0));
+  length=16;CHECK(!C(51,server,address,&length));
+  for(int attempt=0;attempt<2;attempt++){
+   child=C(57,0,0,0);CHECK(child>=0);
+   if(!child){
+    CHECK(!C(3,server,0,0));
+    client=C(41,2,1,0);CHECK(client>=0 && !C(42,client,address,16));
+    CHECK(C(1,client,"x",1)==1);
+    return 0; /* Process exit must release the connected descriptor. */
+   }
+   accepted=C(43,server,0,0);CHECK(accepted>=0);
+   CHECK(C(0,accepted,data,1)==1 && data[0]=='x');
+   CHECK(waitchild(child) && C(0,accepted,data,1)==0);
+   CHECK(!C(3,accepted,0,0));
+  }
+  CHECK(!C(3,server,0,0));
  }else if(equal(argv[1],"peek")){
   CHECK(!pair(fds,0) && C(1,fds[0],"abc",3)==3);
   CHECK(call(45,fds[1],(long)data,2,2,0,0)==2 && data[1]=='b');
