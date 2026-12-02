@@ -354,7 +354,7 @@ fn ryz {
 				/amd64/bin/compact-windows -stdio $opts -P trace -a 0x09880008 -A 0x23f03c00 -g 2:0x1400041f -g 3:0x01e00000 -argv $image $*
 			case ext-*
 				for(handler in /rc/lib/ryz-adapters/ext-*){
-					if(test -f $handler && test $handler = /rc/lib/ryz-adapters/^$target){
+					if(test -f $handler && ~ $handler /rc/lib/ryz-adapters/^$target){
 						/bin/rc $handler $image $*
 						exit $status
 					}
