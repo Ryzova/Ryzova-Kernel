@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Independent example adapter. Interpret only this small decimal data format.
+if(! ~ $#* 1) exit usage
+/bin/awk '
+NR == 1 && $0 == "RZSUM1" { header=1; next }
+header && $0 ~ /^[0-9][0-9]?[0-9]?$/ && NR <= 101 { sum += $0; next }
+{ bad=1 }
+END { if (!header || NR < 2 || bad) exit 1; print sum }
+' <$1
+exit $status
