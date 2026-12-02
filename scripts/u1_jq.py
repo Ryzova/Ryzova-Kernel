@@ -48,6 +48,11 @@ def main(image):
                '}', '}']
     with tempfile.TemporaryDirectory() as temp:
         files = Path(temp)
+        (files / 'ext-sum').write_bytes(Path('tests/fixtures/ext-sum').read_bytes())
+        saved_ids = files / 'saved-ids'
+        subprocess.run(['cc', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
+                        'tests/fixtures/compact_saved_ids.S', '-o', saved_ids], check=True)
+        subprocess.run([saved_ids], timeout=10, check=True)
         (files / "cancel.c").write_bytes(Path("tests/fixtures/compact_lifecycle.c").read_bytes())
         for target, (asset, sha) in IMAGES.items():
             with urlopen(f'{RELEASE}/{asset}', timeout=60) as response:
@@ -69,6 +74,9 @@ def main(image):
                         '@{cd windows && mk install} && @{cd macos && rc m8_build.rc} && echo U1_LOADERS_READY',
                         f'mkdir {ROOT}']
             commands.append(f'hget {url}/cancel.c >/tmp/cancel.c && cd /tmp && 6c cancel.c && 6l -o cancel cancel.6 || exit compile')
+            script.extend([f'hget {url}/saved-ids >/tmp/saved-ids || exit fixture',
+                           f'sha1sum -2 256 /tmp/saved-ids | grep {digest(saved_ids.read_bytes())} || exit digest',
+                           'ryz app drive linux /tmp/saved-ids && echo C7_SAVED_IDS_OK || exit savedids'])
             for target in IMAGES:
                 commands.append(f'hget {url}/{target} >/tmp/u1-{target}; sha1sum -2 256 /tmp/u1-{target}')
             # Reuse the guest with all three launchers installed to probe the
@@ -221,12 +229,31 @@ def main(image):
             ]
             script.append(f'hget {url}/valid >/tmp/c5-source || exit fixture')
             script.extend(guest_checks())
+            script.extend([
+                'mkdir /tmp/c9-handlers || exit setup',
+                'mkdir /rc/lib/ryz-adapters || exit registry',
+                'bind /tmp/c9-handlers /rc/lib/ryz-adapters || exit registry',
+                f'hget {url}/ext-sum >/tmp/c9-handlers/ext-sum || exit install',
+                "echo RZSUM1 >/tmp/c9-image; echo 17 >>/tmp/c9-image; echo 25 >>/tmp/c9-image",
+                "ryz app drive ext-sum /tmp/c9-image >/tmp/c9-out || exit adapter",
+                "echo 42 >/tmp/c9-expected; cmp /tmp/c9-out /tmp/c9-expected || exit result",
+                "echo invalid >>/tmp/c9-image",
+                "if(ryz app drive ext-sum /tmp/c9-image) exit accepted",
+                "unmount /rc/lib/ryz-adapters || exit unmount",
+                "echo RZSUM1 >/tmp/c9-image; echo 7 >>/tmp/c9-image",
+                "if(ryz app drive ext-sum /tmp/c9-image) exit registered",
+                "echo C9_ADAPTER_OK",
+            ])
             (files / 'exercise.rc').write_text('\n'.join(script) + '\n')
             commands.append(f'hget {url}/exercise.rc >/tmp/u1.rc && rc /tmp/u1.rc')
             try:
                 log = session(image, commands, out, 'u1-jq', 360, required={2: 'U1_LOADERS_READY'})
             finally:
                 server.shutdown()
+    if not re.search(rb'(?m)^C9_ADAPTER_OK\r?$', log):
+        raise ValueError('missing namespace adapter execution evidence')
+    if not re.search(rb'(?m)^C7_SAVED_IDS_OK\r?$', log):
+        raise ValueError('missing Linux saved UID guest result')
     for target in IMAGES:
         if not re.search(rf'(?m)^C3_LIFECYCLE_{target}\r?$'.encode(), log):
             raise ValueError(f'{target}: incomplete launch cancellation and recovery')
@@ -296,6 +323,7 @@ def main(image):
             raise ValueError(f'{target}: fixture differs from build receipt')
         observations[target] = receipt
     (out / 'u2-guest.json').write_text(json.dumps(observations, indent=2))
+    (bundle / 'portable.json').write_text(json.dumps(observations, indent=2))
     print('U2 guest observations:', observations)
     (bundle / 'guest.json').write_text(json.dumps(report, indent=2))
     (bundle / 'reference.py').write_bytes(Path('scripts/u1_jq_reference.py').read_bytes())

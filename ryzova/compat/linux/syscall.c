@@ -606,6 +606,19 @@ static int64_t dispatch(RyzLinuxProcess *p, const RyzLinuxRegs *regs)
     }
     case 105: case 106:
         return (uint32_t)regs->rdi==(nr==105?p->ns.uid:p->ns.gid)?0:-L_EPERM;
+    case 118:{ /* getresuid: this profile has one immutable namespace UID. */
+        uint64_t addresses[3];
+        unsigned char *out;
+        unsigned int i;
+        addresses[0]=regs->rdi;
+        addresses[1]=regs->rsi;
+        addresses[2]=regs->rdx;
+        for(i=0;i<3;i++){
+            if(!buffer(p,addresses[i],4,1,&out))return -L_EFAULT;
+            encode(out,p->ns.uid,4);
+        }
+        return 0;
+    }
     case 117: case 119:{
         uint32_t id=nr==117?p->ns.uid:p->ns.gid;
         return ((uint32_t)regs->rdi==id || (uint32_t)regs->rdi==(uint32_t)-1) &&

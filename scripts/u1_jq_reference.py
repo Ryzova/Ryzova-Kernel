@@ -26,3 +26,19 @@ for name, expected in record['cases'].items():
         data = getattr(result, stream)
         assert hashlib.sha256(data).hexdigest() == expected[stream], (name, stream, data)
     print(target, name, result.returncode)
+
+# Compare the same exported portable executable against its guest observation.
+portable = json.loads(Path('portable.json').read_text())[target]
+cli = Path('portable', target, 'app.exe' if target == 'windows' else 'app').resolve()
+assert hashlib.sha256(cli.read_bytes()).hexdigest() == portable['binary_sha256']
+cli.chmod(0o755)
+result = subprocess.run([cli], capture_output=True, timeout=30)
+assert result.returncode == portable['guest_exit'] and not result.stderr
+assert hashlib.sha256(result.stdout).hexdigest() == portable['stdout_sha256']
+if set(record['cases']) != {'valid', 'invalid'}:
+    raise ValueError('incomplete jq workload matrix')
+Path('qualified.json').write_text(json.dumps({
+    'schema': 'ryzova-c8/v1', 'target': target,
+    'portable_case': 'terminal-cli/v1', 'portable': portable,
+    'upstream_version': 'jq-1.8.1', 'jq': record,
+}, indent=2))
