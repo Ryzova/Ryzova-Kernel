@@ -5,6 +5,8 @@ fn ryz-help {
 	switch($"1){
 	case start stop status build test debug
 		echo ryz $1
+	case git
+		echo 'ryz git init|clone|add|commit|log|diff [ARGS...]'
 	case workflow target
 		echo ryz $1 '[native|linux|windows|macos]'
 	case app
@@ -132,7 +134,7 @@ fn ryz {
 	case help
 		switch($#*){
 		case 1
-			for(ryztopic in help start stop status env workflow target hw hardware storage network service system build test debug run app cmd shell script) ryz-help $ryztopic
+			for(ryztopic in help start stop status env workflow target git hw hardware storage network service system build test debug run app cmd shell script) ryz-help $ryztopic
 		case 2
 			ryz-help $2
 		case *
@@ -178,6 +180,21 @@ fn ryz {
 		case *
 			echo 'unknown Ryzova environment:' $2 >[1=2]
 			status=usage
+		}
+	case git
+		if(~ $#* 1) ryz-usage git
+		if not {
+			shift
+			switch($1){
+			case init clone add commit log diff
+				@{
+					tool=/bin/git/^$1
+					shift
+					exec $tool $*
+				}
+			case *
+				ryz-usage git
+			}
 		}
 	case workflow target
 		if(~ $#* 1){
