@@ -21,7 +21,7 @@ def commands(files, url):
         f'hget {url}/s8-wait >/tmp/s8-wait || exit fixture',
         'if(rpc launch 99 wrong none) exit malformed',
         'if(rpc exec 99 forbidden) exit denied',
-        """auth/none /bin/rc -c 'cat /dev/user; if(test -r /srv/ryz-control-glenda) exit exposed; echo denied' >/tmp/s7-denial && grep -s '^none$' /tmp/s7-denial && grep -s '^denied$' /tmp/s7-denial || exit acl""",
+        """auth/none /bin/rc -c 'if(! ~ `{cat /dev/user} none) exit principal; echo none; if(@{true </srv/ryz-control-glenda}) exit exposed; echo denied' >/tmp/s7-denial && grep -s '^none$' /tmp/s7-denial && grep -s '^denied$' /tmp/s7-denial || exit acl""",
         'echo S7_DENIED',
     ]
     for idx, (fixture, state, grant) in enumerate([
@@ -32,10 +32,11 @@ def commands(files, url):
         app = sha((files / fixture).read_bytes())
         msg = sha(b'granted\n')
         pin = sha(f'{app} app\n{msg} message\n'.encode())
+        args = '74776f20776f726473 - 656e64' if idx != 5 else b's9-secret-canary'.hex()
         result += [f'cp /tmp/{fixture} /tmp/s8/app && echo granted >/tmp/s8/message || exit fixture',
                    f'echo {app} app >/tmp/s8/manifest && echo {msg} message >>/tmp/s8/manifest',
                    f'ryz pkg install /tmp/s8 {pin} || exit package',
-                   f'rpc launch {idx} {pin} {grant} 74776f20776f726473 - 656e64 || exit submit']
+                   f'rpc launch {idx} {pin} {grant} {args} || exit submit']
         if idx == 1:
             result += [f'rpc launch {idx} {pin} {grant} 74776f20776f726473 - 656e64 || exit replay']
         if state == 'cancelled':
@@ -56,7 +57,7 @@ def commands(files, url):
         'rpc probe 10 mount | grep mount-unavailable || exit mount',
         'rpc status 5 >/tmp/s9-report && rpc status 9 >>/tmp/s9-report && rpc status 10 >>/tmp/s9-report || exit diagnostics',
         "grep check-package-grant /tmp/s9-report && grep restart-managed /tmp/s9-report && grep check-service /tmp/s9-report || exit action",
-        'if(grep 74776f20776f726473 /tmp/s9-report) exit leak',
+        "if(grep 's9-secret-canary|73392d7365637265742d63616e617279' /tmp/s9-report) exit leak",
         'for(i in 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26){rpc probe $i service >/dev/null || exit ring}',
         'if(rpc status 5) exit retention',
         'echo S9_DIAGNOSTICS_OK',

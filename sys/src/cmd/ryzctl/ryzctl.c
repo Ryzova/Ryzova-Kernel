@@ -84,8 +84,10 @@ run(Job *j)
 		goto failed;
 	
 	pid=rfork(RFPROC|RFFDG|RFNAMEG|RFNOTEG|RFENVG);
-	if(pid<0)
+	if(pid<0){
+		close(p[0]); close(p[1]);
 		goto failed;
+	}
 	if(pid==0){
 		close(p[0]);
 		n=open("/dev/null",OREAD);
@@ -169,7 +171,9 @@ rpcread(Req *r)
 {
 	Reply *v=r->fid->aux;
 	if(v==nil) { respond(r,"no reply"); return; }
+	qlock(&lk);
 	readbuf(r,v->data,v->n);
+	qunlock(&lk);
 	respond(r,nil);
 }
 
@@ -291,12 +295,13 @@ main(int argc, char **argv)
 {
 	char *path, cmd[Ncmd], reply[Nout];
 	int fd,n,i,len;
-	Dir *d;
+	Dir *d, *again;
+	File *rpc;
 	owner=getuser();
 	name=smprint("ryz-control-%s",owner);
 	if(argc==2 && strcmp(argv[1],"start")==0){
 		service.tree=alloctree(owner,owner,DMDIR|0500,nil);
-		File *rpc=createfile(service.tree->root,"rpc",owner,0600,nil);
+		rpc=createfile(service.tree->root,"rpc",owner,0600,nil);
 		if(rpc==nil) sysfatal("create rpc: %r");
 		closefile(rpc);
 		service.attach=attach; service.open=rpcopen; service.read=rpcread;
@@ -317,8 +322,13 @@ main(int argc, char **argv)
 	path=smprint("/srv/%s",name);
 	d=dirstat(path);
 	if(d==nil || strcmp(d->uid,owner)!=0) sysfatal("control service unavailable");
-	free(d);
-	if(rfork(RFNAMEG)<0 || (fd=open(path,ORDWR))<0 || mount(fd,-1,"/mnt",MREPL,"")<0)
+	if(rfork(RFNAMEG)<0 || (fd=open(path,ORDWR))<0)
+		sysfatal("open control: %r");
+	again=dirstat(path);
+	if(again==nil || again->qid.path!=d->qid.path || strcmp(again->uid,owner)!=0)
+		sysfatal("control endpoint changed");
+	free(again); free(d);
+	if(mount(fd,-1,"/mnt",MREPL,"")<0)
 		sysfatal("mount control: %r");
 	fd=open("/mnt/rpc",ORDWR);
 	if(fd<0 || pwrite(fd,cmd,len,0)!=len) sysfatal("request: %r");

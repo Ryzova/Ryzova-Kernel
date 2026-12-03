@@ -35,8 +35,8 @@ owned(char *name, int mode)
 static void
 start(void)
 {
-	int ready[2], p[2], fd, pid;
-	char c, path[64];
+	int ready[2], p[2], fd, pid, i;
+	char c, path[64], process[8];
 
 	if(pipe(ready) < 0)
 		sysfatal("pipe: %r");
@@ -74,7 +74,19 @@ start(void)
 	if(read(ready[0], &c, 1) != 1)
 		sysfatal("service start failed");
 	close(ready[0]);
-	print("%d\n", pid);
+	snprint(path, sizeof path, "/proc/%d/status", pid);
+	fd = open(path, OREAD);
+	if(fd < 0)
+		sysfatal("service exited before startup");
+	for(i = 0; i < 100; i++){
+		if(pread(fd, process, 6, 0) == 6 && memcmp(process, "ramfs ", 6) == 0){
+			close(fd);
+			print("%d\n", pid);
+			return;
+		}
+		sleep(20);
+	}
+	sysfatal("service did not become ready");
 }
 
 static char*

@@ -48,7 +48,7 @@ def main(image):
                 ('TRUST', f'hget {url}/signer.der >{v}/signer.der && sha1sum -2 256 {v}/signer.der | grep -s {sha(cert.read_bytes())}'),
                 ('SEED', f'cd /tmp/s10 && cp /sys/src/9/pc64/9pc64 system && echo private-data >$home/s10-canary && p={pins[0]}'),
                 ('BASE', f'hget {url}/m0 >manifest && hget {url}/s0 >manifest.sig && ryz vault accept . $p >base'),
-                ('PRINCIPAL', "auth/none /bin/rc -c 'cat /dev/user; test -d /adm/ryz && ! touch /adm/ryz/vault/forbidden && echo DENIED' >access && grep -s '^none$' access && grep -s '^DENIED$' access"),
+                ('PRINCIPAL', "auth/none /bin/rc -c 'if(! ~ `{cat /dev/user} none) exit principal; echo none; test -d /adm/ryz && ! touch /adm/ryz/vault/forbidden && echo DENIED' >access && grep -s '^none$' access && grep -s '^DENIED$' access"),
                 ('VERSION', f'q={pins[1]}; hget {url}/m1 >manifest && cp /rc/lib/ryz-env terminal'),
                 ('WRONG_SIG', '! ryz vault accept . $q && ! ryz vault check $q'),
                 ('CORRUPT', f'hget {url}/s1 >manifest.sig && echo corrupt >terminal && ! ryz vault accept . $q && ! ryz vault check $q'),

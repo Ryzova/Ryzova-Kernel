@@ -308,8 +308,9 @@ print("GUEST SERIAL TAIL:",text[-11000:],flush=True)
 if not marks.get("native-amd64-mk"):
     print("FAIL: native compilation stage not completed",file=sys.stderr)
     sys.exit(1)
-if not re.search(r"(?m)^S3_PACKAGE_BUILD_OK\r?$", text):
-    raise SystemExit("native package manager build failed")
+for marker in ("S3_PACKAGE_BUILD_OK", "S5_SERVICE_BUILD_OK", "S7_CONTROL_BUILD_OK"):
+    if not re.search(r"(?m)^" + marker + r"\r?$", text):
+        raise SystemExit("missing native build result: " + marker)
 
 # Plan9 rc $status is empty on success; the shell prints PHASE3_MK_STATUS_.
 if not re.search(r"(?:^|\r?\n)PHASE3_MK_STATUS_\s*(?:\r?\n)",text):
