@@ -1,10 +1,12 @@
-# Source once in the guest terminal: . /rc/lib/ryz-env
+# Login rc loads this dispatcher. Other shells can source /rc/lib/ryz-env.
 # ryz env linux|windows|macos
 # ryz run <arguments to the selected Compact launcher>
 fn ryz-help {
 	switch($"1){
 	case start stop status build test debug
 		echo ryz $1
+	case workflow target
+		echo ryz $1 '[native|linux|windows|macos]'
 	case app
 		echo 'ryz app drive linux|windows|macintosh|auto [GRANT] FILE [ARGS...]'
 	case help
@@ -130,7 +132,7 @@ fn ryz {
 	case help
 		switch($#*){
 		case 1
-			for(ryztopic in help start stop status env hw hardware storage network service system build test debug run app cmd shell script) ryz-help $ryztopic
+			for(ryztopic in help start stop status env workflow target hw hardware storage network service system build test debug run app cmd shell script) ryz-help $ryztopic
 		case 2
 			ryz-help $2
 		case *
@@ -177,6 +179,19 @@ fn ryz {
 			echo 'unknown Ryzova environment:' $2 >[1=2]
 			status=usage
 		}
+	case workflow target
+		if(~ $#* 1){
+			if(~ $1 workflow && ! ~ $"ryzworkflow '') echo $ryzworkflow
+			if not if(~ $1 target && ! ~ $"ryzenv '') echo $ryzenv
+			if not echo native
+		}
+		if not if(~ $#* 2 && ~ $2 native linux windows macos macintosh){
+			if(~ $"ryzworkflow '') ryzworkflow=native
+			if(~ $"ryzenv '') ryzenv=native
+			if(~ $1 workflow) ryz-select-env trans $2 $ryzenv
+			if not ryz-select-env trans $ryzworkflow $2
+		}
+		if not ryz-usage $1
 	case service
 		if(~ $#* 2 && ~ $2 list) /bin/ls /srv
 		if not if(~ $#* 3 && ~ $3 ramfs && ~ $2 start status stop){
