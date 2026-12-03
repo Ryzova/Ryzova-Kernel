@@ -16,3 +16,23 @@ Terminal v1 acceptance requires all remaining guest conditions to pass on the re
 Source `. /rc/lib/ryz-env` once in the guest rc shell. In a project directory containing an ANSI C `main.c`, run `ryz env native`, `ryz build`, and `ryz run`. The native build uses the guest's APE `pcc` and writes `build/native/app`. Edit the source and repeat both commands to run the new executable.
 
 For a Windows workflow targeting macOS, use `ryz env trans windows macos`. Configure `ryzmaccc` with the name of a trusted compiler adapter that accepts a source pathname and output pathname and returns a failing status on error. Then `ryz build` produces `build/macos/app`. The integration test uses a loopback host adapter restricted to its generated source and verifies the returned executable on a macOS runner. An installed compatible Compact runtime and supported imports are required to run macOS programs in the guest.
+
+## S11 and S12 private AMD64 qualification
+
+The native build workflow runs scripts/s11_s12.py on disposable target and rescue media.
+Recovery repairs the signed kernel and terminal dispatcher on a paired disk with intact
+bootloader and filesystems. The offline policy selects one manifest. The negative drills
+exercise an unauthorized pin and the none principal. After cutting power at the staged
+boundary the rescue guest verifies both staged components, restores them, and boots the
+target to check both component hashes and a user-owned file.
+
+| Gate | S12 receipt or remaining Q-Series work |
+| --- | --- |
+| Select and run | First-boot and reboot logs cover a macOS workflow targeting Linux. The three-target common-input release run remains open. |
+| Build and test | COMPILER, EDIT and FIX require successful, failing and repaired guest tests using a controlled host cross compiler. |
+| Windows source compatibility | The supported Windows API and unsupported import through one guest build remain open. |
+| Service control | ACTIVE, CANCEL and TERM_LOSS exercise application cancellation and controller loss. The separate HTTP service release scenario remains open. |
+| Developer tools | CLONE through INSTALL cover a local Git origin, a pinned project dependency, edit, rebuild, test, archive and install. |
+| Distribution | Clean-install missing-SDK and wrong-architecture release diagnostics remain open. |
+
+The qualification JSON is emitted only after both guest cycles and recovery complete.

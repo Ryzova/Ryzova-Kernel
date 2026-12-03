@@ -24,6 +24,7 @@ static long latest;
 static char *owner, *name;
 static QLock lk;
 static Srv service;
+static int rescue;
 
 static void
 result(Job *j, char *state, char *action)
@@ -202,6 +203,52 @@ probe(char *kind)
 	return ok;
 }
 
+/* Independently posted supervisor. Only fixed local operations cross into the
+ * terminal service. Each child closes the supervisor's posted descriptors. */
+static int
+terminal(char **args)
+{
+	int fd, pid, ok;
+	Waitmsg *w;
+
+	pid=rfork(RFPROC|RFFDG|RFNAMEG|RFNOTEG);
+	if(pid<0) return 0;
+	if(pid==0){
+		fd=open("/dev/null",ORDWR);
+		if(fd<0) exits("stdio");
+		dup(fd,0); dup(fd,1); dup(fd,2);
+		closeextra();
+		alarm(5000);
+		exec("/bin/ryzctl",args);
+		exits("terminal");
+	}
+	w=wait();
+	ok=w && w->pid==pid && w->msg[0]==0;
+	free(w);
+	return ok;
+}
+
+static char*
+recover(char **f, int n, Reply *reply)
+{
+	char *ping[]={"ryzctl","request","v1","ping","1",nil};
+	char *start[]={"ryzctl","start",nil};
+	char *launch[]={"ryzctl","request","v1","launch",nil,nil,"none",nil};
+	if(strcmp(f[1],"recover-terminal")==0 && n==3){
+		if(!terminal(ping)){
+			terminal(start);
+			if(!terminal(ping)) return "terminal unavailable";
+		}
+	}else if(strcmp(f[1],"recover-app")==0 && n==4){
+		if(strlen(f[3])!=64 || strspn(f[3],"0123456789abcdef")!=64)
+			return "invalid pin";
+		launch[4]=f[2]; launch[5]=f[3];
+		if(!terminal(launch)) return "launch rejected";
+	}else return "unknown recovery operation";
+	reply->n=snprint(reply->data,sizeof reply->data,"v1 %s accepted\n",f[2]);
+	return nil;
+}
+
 static char*
 dispatch(char *cmd, Reply *reply)
 {
@@ -216,6 +263,11 @@ dispatch(char *cmd, Reply *reply)
 		return "bad request";
 	id=strtol(f[2],&end,10);
 	if(*end || id<=0) return "invalid id";
+	if(rescue) return recover(f,n,reply);
+	if(n==3 && strcmp(f[1],"ping")==0){
+		reply->n=snprint(reply->data,sizeof reply->data,"v1 ready %d\n",service.spid);
+		return nil;
+	}
 	j=&jobs[id%Njob];
 	if(strcmp(f[1],"launch")==0 || strcmp(f[1],"probe")==0){
 		sha2_256((uchar*)cmd,strlen(cmd),fp,nil);
@@ -298,8 +350,9 @@ main(int argc, char **argv)
 	Dir *d, *again;
 	File *rpc;
 	owner=getuser();
-	name=smprint("ryz-control-%s",owner);
-	if(argc==2 && strcmp(argv[1],"start")==0){
+	rescue=argc>1 && (strcmp(argv[1],"rescue-start")==0 || strcmp(argv[1],"rescue-request")==0);
+	name=smprint("ryz-%s-%s",rescue ? "recovery" : "control",owner);
+	if(argc==2 && strcmp(argv[1],rescue ? "rescue-start" : "start")==0){
 		service.tree=alloctree(owner,owner,DMDIR|0500,nil);
 		rpc=createfile(service.tree->root,"rpc",owner,0600,nil);
 		if(rpc==nil) sysfatal("create rpc: %r");
@@ -309,7 +362,7 @@ main(int argc, char **argv)
 		postmountsrv(&service,name,nil,0);
 		exits(nil);
 	}
-	if(argc<3 || strcmp(argv[1],"request")!=0)
+	if(argc<3 || strcmp(argv[1],rescue ? "rescue-request" : "request")!=0)
 		sysfatal("usage: ryzctl start | request v1 OP ID [FIELDS...]");
 	len=0;
 	for(i=2;i<argc;i++){

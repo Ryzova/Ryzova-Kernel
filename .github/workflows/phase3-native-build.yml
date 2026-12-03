@@ -11,6 +11,7 @@ on:
       - 'tests/test_compact_baseline.py'
       - 'rc/lib/ryz-*'
       - 'rc/lib/rcmain'
+      - 'rc/bin/ryzrestore'
       - 'scripts/**'
       - 'examples/u3/**'
       - 'sys/src/cmd/nusb/**'
@@ -33,6 +34,7 @@ on:
       - 'tests/test_compact_baseline.py'
       - 'rc/lib/ryz-*'
       - 'rc/lib/rcmain'
+      - 'rc/bin/ryzrestore'
       - 'scripts/**'
       - 'examples/u3/**'
       - 'sys/src/cmd/nusb/**'
@@ -58,7 +60,7 @@ concurrency:
 jobs:
   native-build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -162,15 +164,19 @@ jobs:
       - name: Independently verify compiled kernel SHA256 from FAT boot disk (no public binary)
         if: always()
         run: python3 scripts/extract-9pc64.py native-build-overlay.qcow2
+      - name: Prepare a standalone private recovery disk
+        run: qemu-img convert -O qcow2 native-build-overlay.qcow2 "$RUNNER_TEMP/s11-rescue.qcow2"
       - name: Qualify signed snapshot admission and protected generations
         run: python3 scripts/s10_vault.py native-build-overlay.qcow2
+      - name: Qualify independent recovery and integrated terminal workflow across reboot
+        run: /tmp/ryz-zig/bin/python scripts/s11_s12.py native-build-overlay.qcow2 "$RUNNER_TEMP/s11-rescue.qcow2"
       - name: Verify Phase 7 native QEMU evidence chain and readiness (research only)
         run: python3 scripts/phase7_handoff.py
       - name: Verify Phase 7 secure-gateway native QEMU bridge and research-only closeout
         run: python3 scripts/phase7_secure_closeout.py
       - name: Remove huge disk images before logs upload
         if: always()
-        run: rm -f 9front.qcow2.gz 9front.qcow2 native-build-overlay.qcow2 artifacts/phase3/guest-identity-cert.pem artifacts/phase3/guest-identity-key.pem
+        run: rm -f "$RUNNER_TEMP/s11-rescue.qcow2" 9front.qcow2.gz 9front.qcow2 native-build-overlay.qcow2 artifacts/phase3/guest-identity-cert.pem artifacts/phase3/guest-identity-key.pem
       - name: Archive native guest source/build evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -181,6 +187,9 @@ jobs:
             artifacts/phase3/s3-packages-*.log
             artifacts/phase3/s5-service-*.log
             artifacts/phase3/s10-vault-*.log
+            artifacts/phase3/s11-*.log
+            artifacts/phase3/s12-*.log
+            artifacts/phase3/s12-qualification.json
             artifacts/phase3/s2-native-git-*.log
             artifacts/phase3/terminal-devloop*.log
             artifacts/phase3/u3-filesystem*.log
