@@ -166,6 +166,7 @@ jobs:
           name: phase3-native-build-evidence
           path: |
             artifacts/phase3/busybox-report*.log
+            artifacts/phase3/s2-native-git-*.log
             artifacts/phase3/terminal-devloop*.log
             artifacts/phase3/u3-filesystem*.log
             artifacts/phase3/t0-terminal*
