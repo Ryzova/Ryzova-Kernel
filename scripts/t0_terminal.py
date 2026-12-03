@@ -17,7 +17,9 @@ def main(image):
         '. /rc/lib/ryz-env; ryz help && echo T0_RC_OK',
         'mkdir /tmp/t0-work && cd /tmp/t0-work && echo same-boot >session.txt',
     ]
-    required = {0: 'T0_RC_OK'}
+    # A separate login rc must discover ryz without any inherited function.
+    commands.insert(0, "fn ryz; mkdir /tmp/s1-home && home=/tmp/s1-home /bin/rc -l -c 'ryz help workflow && echo S1_LOGIN'")
+    required = {0: 'S1_LOGIN', 1: 'T0_RC_OK'}
     probes = [(name, 'test -x /bin/' + name) for name in tools]
     probes += [(name, 'test -e ' + name) for name in interfaces]
     for i, (_, probe) in enumerate(probes):
@@ -130,6 +132,14 @@ def main(image):
         ("svc=`{cat svc.status}; mkdir svc.mount && mount -c $svc svc.mount && echo live >svc.mount/probe && cat svc.mount/probe | grep '^live$' && unmount svc.mount", 'T7_RAMFS_IO'),
         ("ryz service stop ramfs && ! test -e $svc && ! ryz service status ramfs", 'T7_RAMFS_STOP'),
         ("ryz service start ramfs && ryz service stop ramfs", 'T7_RAMFS_RESTART'),
+    ):
+        required[len(commands)] = marker
+        commands.append(f'{command} && echo {marker}')
+    for command, marker in (
+        ("ryz start && mkdir s1 && cd s1 && ryz workflow windows && ryz target linux", 'S1_SELECT'),
+        ("ryz cmd 'echo shared >note' && ryz workflow macintosh && ryz cmd 'cat note' >seen && cmp note seen", 'S1_SHARE'),
+        ("ryz target unknown >bad.out >[2]bad.err; s=$status; ~ $s usage && ! test -s bad.out && test -s bad.err && ~ `{ryz workflow} macos && ~ `{ryz target} linux", 'S1_ATOMIC'),
+        ("ryz stop && test -d s1 && ! test -e note && ~ $ryzworkflow macos && ~ $ryzenv windows", 'S1_RESTORE'),
     ):
         required[len(commands)] = marker
         commands.append(f'{command} && echo {marker}')
