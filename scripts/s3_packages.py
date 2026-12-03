@@ -25,6 +25,10 @@ def main(image):
     for version in ('first', 'second'):
         lines = [executable + ' app', digest(version + '\n') + ' message']
         pin = digest('\n'.join(lines) + '\n')
+        # Keep UART commands short. rc expands the independently computed pin.
+        variable = 'pin' + version
+        check('PIN_' + version.upper(), f'{variable}={pin}')
+        pin = '$' + variable
         pins.append(pin)
         check(version.upper(), f"echo {version} >src/message && echo '{lines[0]}' >src/manifest && echo '{lines[1]}' >>src/manifest")
         if version == 'first':
