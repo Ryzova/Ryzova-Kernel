@@ -1,6 +1,6 @@
 # Ryzova Kernel
 
-[Compact architecture and C-Series qualification](docs/compact-c0.md)
+[Compact architecture and C-Series qualification](docs/compact-c0.md) · [C10 clean-build qualification](docs/compact-c10.md)
 
 [One-minute terminal demo and qualification evidence](docs/terminal/T8-demo.md)
 
