@@ -407,6 +407,22 @@ for node in ("a", "denied", "b"):
     if node == "b":
         c3_stages += c3_recovery(c3_route)
     c3_stages += [f"echo C3_LINUX_{node}_BEGIN", *c3_commands(node), f"echo C3_LINUX_{node}_END"]
+# Reuse the boot's pinned client identity and the authenticated read-only ingress.
+peer_dir = "/adm/ryz/peers/qualification"
+s6_commands = [
+    f". /rc/lib/ryz-env; d={peer_dir}; mkdir -p $d /tmp/s6 && chmod 700 $d",
+    "echo tcp!10.0.2.2!15642 >$d/address && echo localhost >$d/host",
+    "cp /tmp/ryzova7-trusted $d/trust && cp /tmp/ryzova8-cert.pem $d/cert.pem",
+    "echo local-alive >/tmp/s6-local; ! ryz resource mount peer unknown /tmp/s6 && echo S6_UNKNOWN",
+    "ryz resource mount peer qualification /tmp/s6 && cat /tmp/s6/probe && echo S6_MOUNT",
+    "! echo changed >/tmp/s6/probe && echo S6_READONLY",
+    "! cat /tmp/s6/probe && grep local-alive /tmp/s6-local && echo S6_LINK_LOST",
+    "unmount /tmp/s6 && ryz resource mount peer qualification /tmp/s6 && cat /tmp/s6/probe && echo S6_RECONNECTED",
+    "! cat /tmp/s6/probe && unmount /tmp/s6 && ! ryz resource mount peer qualification /tmp/s6 && echo S6_REVOKED",
+]
+s6_start = len(runtime_commands)
+for command in s6_commands:
+    runtime_commands.append(f"{command}; echo RYZOVA_RUNTIME_STAGE_{len(runtime_commands)}")
 for command in c1_commands() + c3_stages + ["echo COMPACT_C3_LINUX_DONE"]:
     runtime_commands.append(f"{command}; echo RYZOVA_RUNTIME_STAGE_{len(runtime_commands)}")
 bootstate=dict(bootargs=False,user=False,command=False,write_test=False,post_test=False,m0_probe_sent=False,runtime_test=False,runtime_stage=-1)
@@ -490,6 +506,10 @@ with (OUT/"fresh-kernel-qemu-host.log").open("wb") as host:
                     pos=tail.rfind(b"\n"+marker+b"\n")
                 if pos >= 0 and re.search(rb"(?:^|\n)(?:term%|ryz\[(?:(?:linux|windows|macos)->)?(?:native|linux|windows|macos)\]>) ", tail[pos+len(marker)+1:]):
                     time.sleep(.15)
+                    if i == s6_start + 5:
+                        tls_fixture.authenticated_guest_tls.disconnect_sessions()
+                    elif i == s6_start + 7:
+                        tls_fixture.authenticated_guest_tls.disconnect_sessions(revoke=True)
                     bootstate["runtime_stage"]=i+1
                     guest.sendall((runtime_commands[i+1]+"\r").encode())
                     print("FRESH KERNEL: 9P/storage/network stage",i+1,"sent after rc prompt",flush=True)
@@ -528,6 +548,10 @@ with (OUT/"fresh-kernel-qemu-host.log").open("wb") as host:
             c3_evidence = c3_transport(c3_route, SOURCE_SHA, bytes(bootlog))
         finally:
             c3_route.close()
+
+for marker in ("UNKNOWN", "MOUNT", "READONLY", "LINK_LOST", "RECONNECTED", "REVOKED"):
+    if not re.search(rb"(?m)^S6_" + marker.encode() + rb"\r?$", bootlog):
+        raise SystemExit("missing authenticated resource evidence: " + marker)
 
 c3_evidence["cases"] = inspect_c3(bytes(bootlog), SOURCE_SHA)
 (OUT / "compact-c3-linux-remote.json").write_text(json.dumps(c3_evidence, indent=2) + "\n")

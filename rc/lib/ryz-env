@@ -23,7 +23,7 @@ fn ryz-help {
 	case network
 		echo 'ryz network list | ryz network add|del /net/etherN ADDRESS MASK'
 	case resource
-		echo 'ryz resource mount local DIRECTORY'
+		echo 'ryz resource mount local DIRECTORY | ryz resource mount peer PROFILE DIRECTORY'
 	case service
 		echo 'ryz service start|status|stop managed-ramfs'
 		echo 'ryz service list | start ramfs | status ramfs | stop ramfs'
@@ -219,6 +219,7 @@ fn ryz {
 		if not ryz-usage $1
 	case resource
 		if(~ $#* 4 && ~ $2 mount && ~ $3 local) /bin/ryzsvc mount $4
+		if not if(~ $#* 5 && ~ $2 mount && ~ $3 peer) /bin/ryzsvc remote $4 $5
 		if not ryz-usage resource
 	case service
 		if(~ $#* 2 && ~ $2 list) /bin/ls /srv

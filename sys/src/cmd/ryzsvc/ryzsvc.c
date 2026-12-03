@@ -73,6 +73,59 @@ start(void)
 	print("%d\n", pid);
 }
 
+static char*
+setting(char *dir, char *name)
+{
+	char buf[256];
+	int fd, n;
+	fd = open(smprint("%s/%s", dir, name), OREAD);
+	if(fd < 0)
+		sysfatal("peer profile unavailable");
+	n = readn(fd, buf, sizeof buf);
+	close(fd);
+	if(n < 2 || n == sizeof buf || buf[n-1] != '\n')
+		sysfatal("invalid peer setting");
+	buf[n-1] = 0;
+	if(strlen(buf) != n-1 || strpbrk(buf, " \t\r\n") != nil)
+		sysfatal("invalid peer setting");
+	return strdup(buf);
+}
+
+static void
+remote(char *peer, char *mtpt)
+{
+	char *dir, *addr, *host, *cert, *trust;
+	int p[2], pid;
+	if(peer[0] == 0 || strlen(peer) > 32 ||
+	   strspn(peer,"abcdefghijklmnopqrstuvwxyz0123456789_-") != strlen(peer))
+		sysfatal("invalid peer name");
+	dir = smprint("/adm/ryz/peers/%s", peer);
+	addr = setting(dir, "address");
+	host = setting(dir, "host");
+	trust = smprint("%s/trust", dir);
+	cert = smprint("%s/cert.pem", dir);
+	if(strncmp(addr, "tcp!", 4) != 0 || access(trust, AREAD) < 0 || access(cert, AREAD) < 0)
+		sysfatal("incomplete peer profile");
+	if(pipe(p) < 0)
+		sysfatal("pipe: %r");
+	pid = rfork(RFPROC|RFFDG|RFNOTEG|RFNOWAIT);
+	if(pid < 0)
+		sysfatal("rfork: %r");
+	if(pid == 0){
+		close(p[0]);
+		dup(p[1], 0);
+		dup(p[1], 1);
+		close(p[1]);
+		execl("/bin/tlsclient","tlsclient","-n",host,"-c",cert,"-t",trust,addr,nil);
+		sysfatal("tlsclient: %r");
+	}
+	close(p[1]);
+	alarm(10000);
+	if(mount(p[0], -1, mtpt, MREPL, "") < 0)
+		sysfatal("remote mount unavailable: %r");
+	alarm(0);
+}
+
 void
 main(int argc, char **argv)
 {
@@ -118,7 +171,9 @@ main(int argc, char **argv)
 		fd = owned(endpoint, ORDWR);
 		if(mount(fd, -1, argv[2], MREPL|MCREATE, "") < 0)
 			sysfatal("mount: %r");
-	}else
+	}else if(argc == 4 && strcmp(argv[1], "remote") == 0)
+		remote(argv[2], argv[3]);
+	else
 		sysfatal("usage: ryzsvc start|status|stop or ryzsvc mount DIRECTORY");
 	exits(nil);
 }

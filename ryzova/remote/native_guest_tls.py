@@ -6,6 +6,7 @@ TLS terminates here on CI Linux loopback, not at the remote peer. The next
 gateway -> peer hop uses separate mutually authenticated TLS1.3. No production
 identity, arbitrary filesystem access, or TLS downgrade path is provided.
 """
+from contextlib import contextmanager
 import socket
 import socketserver
 import ssl
@@ -45,7 +46,7 @@ class _NativeTLSHandler(socketserver.BaseRequestHandler):
                     srv.tls12_sessions += 1
                 # One upstream socket per admitted guest session. Never replay
                 # a 9P request after an EOF/timeout; a fresh mount must retry.
-                with socket.create_connection(
+                with srv.track_session(tls), socket.create_connection(
                     ("127.0.0.1", srv.gateway_port), timeout=srv.io_timeout
                 ) as upstream:
                     upstream.settimeout(srv.io_timeout)
@@ -113,6 +114,8 @@ class NativeGuestTLS12Endpoint(socketserver.ThreadingTCPServer):
         self.max_sessions = max_sessions
         self.max_frames_per_session = max_frames_per_session
         self.metrics_lock = threading.Lock()
+        self._sessions = set()
+        self._revoked = False
         self.tls12_sessions = 0
         self.forwarded_frames = 0
         self.denied_writes = 0
@@ -123,11 +126,34 @@ class NativeGuestTLS12Endpoint(socketserver.ThreadingTCPServer):
         # QEMU slirp 10.0.2.2 reaches host localhost, not public interfaces.
         super().__init__(("127.0.0.1", port), _NativeTLSHandler)
 
+    @contextmanager
+    def track_session(self, tls):
+        with self.metrics_lock:
+            if self._revoked:
+                raise BridgeDenied("peer revoked")
+            self._sessions.add(tls)
+        try:
+            yield
+        finally:
+            with self.metrics_lock:
+                self._sessions.discard(tls)
+
+    def disconnect_sessions(self, *, revoke=False):
+        """Operator-side link teardown. Revocation also denies fresh sessions."""
+        with self.metrics_lock:
+            if revoke:
+                self._revoked = True
+            for tls in self._sessions:
+                try:
+                    tls.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
     def verify_request(self, request, client_address):
         # Reject before creating a handler thread; accepting then limiting
         # inside handle() would leave an unbounded thread-exhaustion vector.
         with self.metrics_lock:
-            if self.active_sessions >= self.max_sessions:
+            if self._revoked or self.active_sessions >= self.max_sessions:
                 self.rejected_connections += 1
                 return False
             self.active_sessions += 1
