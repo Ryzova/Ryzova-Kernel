@@ -5,6 +5,10 @@ fn ryz-help {
 	switch($"1){
 	case start stop status build test debug
 		echo ryz $1
+	case control
+		echo 'ryz control start | ryz control request v1 OP ID [FIELDS...]'
+	case vault
+		echo 'ryz vault accept DIRECTORY SHA256 | ryz vault check SHA256'
 	case pkg
 		echo 'ryz pkg install DIRECTORY SHA256 | ryz pkg path SHA256'
 	case git
@@ -139,7 +143,7 @@ fn ryz {
 	case help
 		switch($#*){
 		case 1
-			for(ryztopic in help start stop status env workflow target git pkg hw hardware storage network service resource system build test debug run app cmd shell script) ryz-help $ryztopic
+			for(ryztopic in help start stop status env workflow target git pkg vault control hw hardware storage network service resource system build test debug run app cmd shell script) ryz-help $ryztopic
 		case 2
 			ryz-help $2
 		case *
@@ -186,6 +190,13 @@ fn ryz {
 			echo 'unknown Ryzova environment:' $2 >[1=2]
 			status=usage
 		}
+	case control
+		shift
+		/bin/ryzctl $*
+	case vault
+		if(~ $#* 4 && ~ $2 accept) /bin/ryzpkg vault-accept $3 $4
+		if not if(~ $#* 3 && ~ $2 check) /bin/ryzpkg vault-check $3
+		if not ryz-usage vault
 	case pkg
 		shift
 		/bin/ryzpkg $*

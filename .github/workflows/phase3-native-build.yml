@@ -16,6 +16,7 @@ on:
       - 'sys/src/cmd/nusb/**'
       - 'sys/src/cmd/ryzpkg/**'
       - 'sys/src/cmd/ryzsvc/**'
+      - 'sys/src/cmd/ryzctl/**'
       - 'sys/src/9/**'
       - 'sys/include/**'
       - 'amd64/include/**'
@@ -37,6 +38,7 @@ on:
       - 'sys/src/cmd/nusb/**'
       - 'sys/src/cmd/ryzpkg/**'
       - 'sys/src/cmd/ryzsvc/**'
+      - 'sys/src/cmd/ryzctl/**'
       - 'sys/src/9/**'
       - 'sys/include/**'
       - 'amd64/include/**'
@@ -160,6 +162,8 @@ jobs:
       - name: Independently verify compiled kernel SHA256 from FAT boot disk (no public binary)
         if: always()
         run: python3 scripts/extract-9pc64.py native-build-overlay.qcow2
+      - name: Qualify signed snapshot admission and protected generations
+        run: python3 scripts/s10_vault.py native-build-overlay.qcow2
       - name: Verify Phase 7 native QEMU evidence chain and readiness (research only)
         run: python3 scripts/phase7_handoff.py
       - name: Verify Phase 7 secure-gateway native QEMU bridge and research-only closeout
@@ -176,6 +180,7 @@ jobs:
             artifacts/phase3/busybox-report*.log
             artifacts/phase3/s3-packages-*.log
             artifacts/phase3/s5-service-*.log
+            artifacts/phase3/s10-vault-*.log
             artifacts/phase3/s2-native-git-*.log
             artifacts/phase3/terminal-devloop*.log
             artifacts/phase3/u3-filesystem*.log

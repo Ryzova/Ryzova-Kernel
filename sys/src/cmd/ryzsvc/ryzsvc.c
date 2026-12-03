@@ -16,15 +16,19 @@ post(char *name, int fd, ulong mode)
 static int
 owned(char *name, int mode)
 {
-	Dir *d;
+	Dir *d, *again;
 	int fd;
 	d = dirstat(name);
 	if(d == nil || strcmp(d->uid, getuser()) != 0)
 		sysfatal("service unavailable or owner mismatch");
-	free(d);
 	fd = open(name, mode);
 	if(fd < 0)
 		sysfatal("service unavailable: %r");
+	again = dirstat(name);
+	if(again == nil || again->qid.path != d->qid.path || strcmp(again->uid, d->uid) != 0)
+		sysfatal("service changed during open");
+	free(again);
+	free(d);
 	return fd;
 }
 

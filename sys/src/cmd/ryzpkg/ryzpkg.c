@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <u.h>
 #include <libc.h>
+#include <mp.h>
 #include <libsec.h>
 
 enum { Maxfiles = 32, Maxmanifest = 4096, Maxbytes = 64*1024*1024 };
@@ -14,6 +15,10 @@ static Entry files[Maxfiles];
 static int nfiles;
 static char manifest[Maxmanifest+1];
 static char *stage;
+static int vault;
+static uchar signature[512];
+static int siglen;
+static char *vaultroot = "/adm/ryz/vault";
 
 static char*
 join(char *dir, char *name)
@@ -51,6 +56,7 @@ cleanup(void)
 		for(i = 0; i < nfiles; i++)
 			remove(join(stage, files[i].name));
 		remove(join(stage, "manifest"));
+		if(vault) remove(join(stage, "manifest.sig"));
 		remove(stage);
 	}
 }
@@ -82,7 +88,7 @@ loadmanifest(char *dir, char *pin)
 		*space++ = 0;
 		if(!ispin(p) || *space == 0 || strlen(space) > 63 ||
 		   strspn(space, "abcdefghijklmnopqrstuvwxyz0123456789_-") != strlen(space) ||
-		   strcmp(space, "manifest") == 0 || (nfiles == 0 && strcmp(space, "app") != 0))
+		   strcmp(space, "manifest") == 0 || (nfiles == 0 && strcmp(space, vault ? "system" : "app") != 0))
 			sysfatal("invalid digest or package filename");
 		for(i = 0; i < nfiles; i++)
 			if(strcmp(files[i].name, space) == 0)
@@ -107,7 +113,7 @@ payloads(char *dir, char *out)
 			sysfatal("open %s: %r", files[i].name);
 		dest = -1;
 		if(out != nil){
-			dest = create(join(out, files[i].name), OWRITE|OEXCL, i == 0 ? 0700 : 0600);
+			dest = create(join(out, files[i].name), OWRITE|OEXCL, !vault && i == 0 ? 0700 : 0600);
 			if(dest < 0)
 				sysfatal("create %s: %r", files[i].name);
 		}
@@ -130,15 +136,55 @@ payloads(char *dir, char *out)
 	}
 }
 
+static int
+readbounded(char *path, uchar *data, int cap)
+{
+	int fd, n;
+	uchar extra;
+	fd = open(path, OREAD);
+	if(fd < 0)
+		sysfatal("missing verification input: %r");
+	n = readn(fd, data, cap);
+	if(n <= 0 || read(fd, &extra, 1) != 0)
+		sysfatal("invalid verification input");
+	close(fd);
+	return n;
+}
+
+static void
+verify(char *dir, char *pin)
+{
+	uchar cert[4096], hash[32];
+	RSApub *key;
+	char *msg;
+	int n, bits;
+
+	n = readbounded("/adm/ryz/vault/signer.der", cert, sizeof cert);
+	key = X509toRSApub(cert, n, nil, 0);
+	if(key == nil)
+		sysfatal("invalid vault signer");
+	bits = mpsignif(key->n);
+	if(bits < 2048 || bits > 4096)
+		sysfatal("invalid vault key size");
+	siglen = readbounded(join(dir, "manifest.sig"), signature, sizeof signature);
+	msg = smprint("ryzova-system-snapshot-v1\n%s\n", pin);
+	sha2_256((uchar*)msg, strlen(msg), hash, nil);
+	if(siglen != (bits+7)/8 || X509rsaverifydigest(signature, siglen, hash, sizeof hash, key) != nil)
+		sysfatal("vault signature rejected");
+	rsapubfree(key);
+	free(msg);
+}
+
 void
 main(int argc, char **argv)
 {
 	char *home, *root, *pin, *final, *tmp;
 	int installing, fd, i, attempt;
-	Dir rename;
+	Dir rename, *d;
 
-	installing = argc == 4 && strcmp(argv[1], "install") == 0;
-	if(!installing && !(argc == 3 && strcmp(argv[1], "path") == 0))
+	vault = argc >= 2 && (strcmp(argv[1], "vault-accept") == 0 || strcmp(argv[1], "vault-check") == 0);
+	installing = argc == 4 && strcmp(argv[1], vault ? "vault-accept" : "install") == 0;
+	if(!installing && !(argc == 3 && strcmp(argv[1], vault ? "vault-check" : "path") == 0))
 		sysfatal("usage: ryz pkg install DIRECTORY SHA256 | ryz pkg path SHA256");
 	pin = argv[argc-1];
 	if(!ispin(pin))
@@ -146,9 +192,17 @@ main(int argc, char **argv)
 	home = getenv("home");
 	if(home == nil || home[0] != '/')
 		sysfatal("absolute home directory required");
-	root = join(home, "ryz-packages");
+	if(vault){
+		d = dirstat(vaultroot);
+		if(d == nil || (d->mode & (DMDIR|0777)) != (DMDIR|0700) || strcmp(d->uid, getuser()) != 0)
+			sysfatal("vault operator required");
+		free(d);
+		root = vaultroot;
+	}else
+		root = join(home, "ryz-packages");
 	final = join(root, pin);
 	if(installing){
+		if(vault) verify(argv[2], pin);
 		loadmanifest(argv[2], pin);
 		if(access(root, AEXIST) < 0){
 			fd = create(root, OREAD, DMDIR|0700);
@@ -179,6 +233,11 @@ main(int argc, char **argv)
 					sysfatal("write manifest: %r");
 			if(close(fd) < 0)
 				sysfatal("close manifest: %r");
+			if(vault){
+				fd = create(join(stage, "manifest.sig"), OWRITE|OEXCL, 0400);
+				if(fd < 0 || write(fd, signature, siglen) != siglen || close(fd) < 0)
+					sysfatal("stage vault signature: %r");
+			}
 			nulldir(&rename);
 			rename.name = pin;
 			if(dirwstat(stage, &rename) == 0)
@@ -192,6 +251,7 @@ main(int argc, char **argv)
 		}else
 			payloads(argv[2], nil);
 	}
+	if(vault) verify(final, pin);
 	loadmanifest(final, pin);
 	payloads(final, nil);
 	print("%s\n", final);
