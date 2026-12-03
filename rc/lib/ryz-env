@@ -5,6 +5,10 @@ fn ryz-help {
 	switch($"1){
 	case start stop status build test debug
 		echo ryz $1
+	case control
+		echo 'ryz control start | ryz control request v1 OP ID [FIELDS...]'
+	case vault
+		echo 'ryz vault accept DIRECTORY SHA256 | ryz vault check SHA256'
 	case pkg
 		echo 'ryz pkg install DIRECTORY SHA256 | ryz pkg path SHA256'
 	case git
@@ -22,7 +26,10 @@ fn ryz-help {
 		echo ryz $1 'list |' ryz $1 'info /dev/sdUNIT'
 	case network
 		echo 'ryz network list | ryz network add|del /net/etherN ADDRESS MASK'
+	case resource
+		echo 'ryz resource mount local DIRECTORY | ryz resource mount peer PROFILE DIRECTORY'
 	case service
+		echo 'ryz service start|status|stop managed-ramfs'
 		echo 'ryz service list | start ramfs | status ramfs | stop ramfs'
 	case system
 		echo 'ryz system name'
@@ -136,7 +143,7 @@ fn ryz {
 	case help
 		switch($#*){
 		case 1
-			for(ryztopic in help start stop status env workflow target git pkg hw hardware storage network service system build test debug run app cmd shell script) ryz-help $ryztopic
+			for(ryztopic in help start stop status env workflow target git pkg vault control hw hardware storage network service resource system build test debug run app cmd shell script) ryz-help $ryztopic
 		case 2
 			ryz-help $2
 		case *
@@ -183,6 +190,13 @@ fn ryz {
 			echo 'unknown Ryzova environment:' $2 >[1=2]
 			status=usage
 		}
+	case control
+		shift
+		/bin/ryzctl $*
+	case vault
+		if(~ $#* 4 && ~ $2 accept) /bin/ryzpkg vault-accept $3 $4
+		if not if(~ $#* 3 && ~ $2 check) /bin/ryzpkg vault-check $3
+		if not ryz-usage vault
 	case pkg
 		shift
 		/bin/ryzpkg $*
@@ -214,8 +228,13 @@ fn ryz {
 			if not ryz-select-env trans $ryzworkflow $2
 		}
 		if not ryz-usage $1
+	case resource
+		if(~ $#* 4 && ~ $2 mount && ~ $3 local) /bin/ryzsvc mount $4
+		if not if(~ $#* 5 && ~ $2 mount && ~ $3 peer) /bin/ryzsvc remote $4 $5
+		if not ryz-usage resource
 	case service
 		if(~ $#* 2 && ~ $2 list) /bin/ls /srv
+		if not if(~ $#* 3 && ~ $3 managed-ramfs && ~ $2 start status stop) /bin/ryzsvc $2
 		if not if(~ $#* 3 && ~ $3 ramfs && ~ $2 start status stop){
 			ryzname=ryz-ramfs.^$pid
 			ryzpath=/srv/^$ryzname

@@ -62,7 +62,7 @@ ARCHIVE = OUT / "kernel-source.tar.gz"
 GUEST_IMAGE = Path(sys.argv[1]).resolve()
 SOURCE_SHA = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
 
-subprocess.run(["tar", "--format=ustar", "--transform=s,^ryzova/compat/linux,sys/src/cmd/compact-linux,", "-czf", str(ARCHIVE), "-C", str(ROOT), "sys/src/9", "sys/include", "amd64/include", "arm64/include", "sys/src/cmd/nusb", "sys/src/cmd/ryzpkg", "ryzova/compat/linux", "rc/lib/rcmain", "rc/lib/ryz-env", "rc/lib/ryz-translate.awk"], check=True)
+subprocess.run(["tar", "--format=ustar", "--transform=s,^ryzova/compat/linux,sys/src/cmd/compact-linux,", "-czf", str(ARCHIVE), "-C", str(ROOT), "sys/src/9", "sys/include", "amd64/include", "arm64/include", "sys/src/cmd/nusb", "sys/src/cmd/ryzpkg", "sys/src/cmd/ryzsvc", "sys/src/cmd/ryzctl", "rc/lib/ryz-run-package", "ryzova/compat/linux", "rc/lib/rcmain", "rc/lib/ryz-env", "rc/lib/ryz-translate.awk"], check=True)
 archive_hash = subprocess.check_output(["sha256sum", str(ARCHIVE)], text=True).split()[0]
 (OUT / "source-provenance.txt").write_text(
     f"Ryzova source commit: {SOURCE_SHA}\nKernel and nusb source archive sha256: {archive_hash}\n"
@@ -190,6 +190,8 @@ stages.append(("compact-linux-native",
 index = len(stages)
 stages.append(("s3-package-manager",
     "cd /sys/src/cmd/ryzpkg && mk install && echo S3_PACKAGE_BUILD_OK; "
+    "cd /sys/src/cmd/ryzsvc && mk install && echo S5_SERVICE_BUILD_OK; "
+    "cd /sys/src/cmd/ryzctl && mk install && echo S7_CONTROL_BUILD_OK; "
     "echo PHASE3_END_" + str(index)))
 
 # M5.1 native ARM64 cross-build in an *actual* 9front AMD64 guest.
@@ -306,8 +308,9 @@ print("GUEST SERIAL TAIL:",text[-11000:],flush=True)
 if not marks.get("native-amd64-mk"):
     print("FAIL: native compilation stage not completed",file=sys.stderr)
     sys.exit(1)
-if not re.search(r"(?m)^S3_PACKAGE_BUILD_OK\r?$", text):
-    raise SystemExit("native package manager build failed")
+for marker in ("S3_PACKAGE_BUILD_OK", "S5_SERVICE_BUILD_OK", "S7_CONTROL_BUILD_OK"):
+    if not re.search(r"(?m)^" + marker + r"\r?$", text):
+        raise SystemExit("missing native build result: " + marker)
 
 # Plan9 rc $status is empty on success; the shell prints PHASE3_MK_STATUS_.
 if not re.search(r"(?:^|\r?\n)PHASE3_MK_STATUS_\s*(?:\r?\n)",text):
@@ -406,6 +409,28 @@ for node in ("a", "denied", "b"):
     if node == "b":
         c3_stages += c3_recovery(c3_route)
     c3_stages += [f"echo C3_LINUX_{node}_BEGIN", *c3_commands(node), f"echo C3_LINUX_{node}_END"]
+# Reuse the boot's pinned client identity and the authenticated read-only ingress.
+peer_dir = "/adm/ryz/peers/qualification"
+s6_commands = [
+    f". /rc/lib/ryz-env; d={peer_dir}; mkdir -p $d /tmp/s6 && chmod 700 $d",
+    "echo tcp!10.0.2.2!15642 >$d/address && echo localhost >$d/host",
+    "cp /tmp/ryzova7-trusted $d/trust && cp /tmp/ryzova8-cert.pem $d/cert.pem",
+    "echo local-alive >/tmp/s6-local; ! ryz resource mount peer unknown /tmp/s6 && echo S6_UNKNOWN",
+    "cp $d/trust $d/good; echo 'x509 sha256=" + "0"*64 + "' >$d/trust",
+    "! ryz resource mount peer qualification /tmp/s6 && cp $d/good $d/trust && echo S6_PIN_DENIED",
+    "ryz resource mount peer qualification /tmp/s6 && cat /tmp/s6/probe && echo S6_MOUNT",
+    "! @{echo changed >/tmp/s6/probe} && echo S6_READONLY",
+    "! cat /tmp/s6/probe && grep local-alive /tmp/s6-local && echo S6_LINK_LOST",
+    "unmount /tmp/s6 && ryz resource mount peer qualification /tmp/s6 && cat /tmp/s6/probe && echo S6_RECONNECTED",
+    "for(i in 1 2 3 4 5 6 7 8 9 10 11 12){cat /tmp/s6/probe >/dev/null}; ! cat /tmp/s6/probe && echo S6_QUOTA",
+    "unmount /tmp/s6 && ryz resource mount peer qualification /tmp/s6 && cat /tmp/s6/probe && echo S6_PRE_REVOKE",
+    "! cat /tmp/s6/probe && unmount /tmp/s6 && ! ryz resource mount peer qualification /tmp/s6 && echo S6_REVOKED",
+]
+s6_start = len(runtime_commands)
+s6_drop_after = s6_start + next(i for i, c in enumerate(s6_commands) if "S6_READONLY" in c)
+s6_revoke_after = s6_start + next(i for i, c in enumerate(s6_commands) if "S6_PRE_REVOKE" in c)
+for command in s6_commands:
+    runtime_commands.append(f"{command}; echo RYZOVA_RUNTIME_STAGE_{len(runtime_commands)}")
 for command in c1_commands() + c3_stages + ["echo COMPACT_C3_LINUX_DONE"]:
     runtime_commands.append(f"{command}; echo RYZOVA_RUNTIME_STAGE_{len(runtime_commands)}")
 bootstate=dict(bootargs=False,user=False,command=False,write_test=False,post_test=False,m0_probe_sent=False,runtime_test=False,runtime_stage=-1)
@@ -489,6 +514,11 @@ with (OUT/"fresh-kernel-qemu-host.log").open("wb") as host:
                     pos=tail.rfind(b"\n"+marker+b"\n")
                 if pos >= 0 and re.search(rb"(?:^|\n)(?:term%|ryz\[(?:(?:linux|windows|macos)->)?(?:native|linux|windows|macos)\]>) ", tail[pos+len(marker)+1:]):
                     time.sleep(.15)
+                    if i == s6_drop_after:
+                        tls_fixture.authenticated_guest_tls.disconnect_sessions()
+                        tls_fixture.authenticated_guest_tls.max_frames_per_session = 32
+                    elif i == s6_revoke_after:
+                        tls_fixture.authenticated_guest_tls.disconnect_sessions(revoke=True)
                     bootstate["runtime_stage"]=i+1
                     guest.sendall((runtime_commands[i+1]+"\r").encode())
                     print("FRESH KERNEL: 9P/storage/network stage",i+1,"sent after rc prompt",flush=True)
@@ -508,6 +538,7 @@ with (OUT/"fresh-kernel-qemu-host.log").open("wb") as host:
             path.unlink(missing_ok=True)
         guest_identity_metrics = {
             "sessions": tls_fixture.authenticated_guest_tls.authenticated_guest_sessions,
+            "quota_closes": tls_fixture.authenticated_guest_tls.frame_quota_closes,
             "frames": tls_fixture.authenticated_guest_tls.forwarded_frames,
         }
         guest_tls_metrics = {
@@ -527,6 +558,12 @@ with (OUT/"fresh-kernel-qemu-host.log").open("wb") as host:
             c3_evidence = c3_transport(c3_route, SOURCE_SHA, bytes(bootlog))
         finally:
             c3_route.close()
+
+if guest_identity_metrics["quota_closes"] < 1:
+    raise SystemExit("missing authenticated session quota close")
+for marker in ("UNKNOWN", "PIN_DENIED", "MOUNT", "READONLY", "LINK_LOST", "RECONNECTED", "QUOTA", "PRE_REVOKE", "REVOKED"):
+    if not re.search(rb"(?m)^S6_" + marker.encode() + rb"\r?$", bootlog):
+        raise SystemExit("missing authenticated resource evidence: " + marker)
 
 c3_evidence["cases"] = inspect_c3(bytes(bootlog), SOURCE_SHA)
 (OUT / "compact-c3-linux-remote.json").write_text(json.dumps(c3_evidence, indent=2) + "\n")

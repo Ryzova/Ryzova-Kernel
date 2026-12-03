@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Exec arguments are supplied as individual rc words by ryzctl.
+. /rc/lib/ryz-env
+pin=$1
+grant=$2
+shift
+shift
+dir=`{ryz pkg path $pin}
+if(! ~ $#dir 1) exit package
+switch($grant){
+case none
+	ryz app drive auto $dir/app $*
+case dir
+	ryz app drive auto --read-dir $dir $dir/app $*
+case file
+	ryz app drive auto --read-file message $dir/message $dir/app $*
+case *
+	exit grant
+}
+exit $status
