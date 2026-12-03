@@ -22,7 +22,10 @@ fn ryz-help {
 		echo ryz $1 'list |' ryz $1 'info /dev/sdUNIT'
 	case network
 		echo 'ryz network list | ryz network add|del /net/etherN ADDRESS MASK'
+	case resource
+		echo 'ryz resource mount local DIRECTORY'
 	case service
+		echo 'ryz service start|status|stop managed-ramfs'
 		echo 'ryz service list | start ramfs | status ramfs | stop ramfs'
 	case system
 		echo 'ryz system name'
@@ -136,7 +139,7 @@ fn ryz {
 	case help
 		switch($#*){
 		case 1
-			for(ryztopic in help start stop status env workflow target git pkg hw hardware storage network service system build test debug run app cmd shell script) ryz-help $ryztopic
+			for(ryztopic in help start stop status env workflow target git pkg hw hardware storage network service resource system build test debug run app cmd shell script) ryz-help $ryztopic
 		case 2
 			ryz-help $2
 		case *
@@ -214,8 +217,12 @@ fn ryz {
 			if not ryz-select-env trans $ryzworkflow $2
 		}
 		if not ryz-usage $1
+	case resource
+		if(~ $#* 4 && ~ $2 mount && ~ $3 local) /bin/ryzsvc mount $4
+		if not ryz-usage resource
 	case service
 		if(~ $#* 2 && ~ $2 list) /bin/ls /srv
+		if not if(~ $#* 3 && ~ $3 managed-ramfs && ~ $2 start status stop) /bin/ryzsvc $2
 		if not if(~ $#* 3 && ~ $3 ramfs && ~ $2 start status stop){
 			ryzname=ryz-ramfs.^$pid
 			ryzpath=/srv/^$ryzname
