@@ -62,7 +62,7 @@ ARCHIVE = OUT / "kernel-source.tar.gz"
 GUEST_IMAGE = Path(sys.argv[1]).resolve()
 SOURCE_SHA = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
 
-subprocess.run(["tar", "--format=ustar", "--transform=s,^ryzova/compat/linux,sys/src/cmd/compact-linux,", "-czf", str(ARCHIVE), "-C", str(ROOT), "sys/src/9", "sys/include", "amd64/include", "arm64/include", "sys/src/cmd/nusb", "ryzova/compat/linux", "rc/lib/rcmain", "rc/lib/ryz-env", "rc/lib/ryz-translate.awk"], check=True)
+subprocess.run(["tar", "--format=ustar", "--transform=s,^ryzova/compat/linux,sys/src/cmd/compact-linux,", "-czf", str(ARCHIVE), "-C", str(ROOT), "sys/src/9", "sys/include", "amd64/include", "arm64/include", "sys/src/cmd/nusb", "sys/src/cmd/ryzpkg", "ryzova/compat/linux", "rc/lib/rcmain", "rc/lib/ryz-env", "rc/lib/ryz-translate.awk"], check=True)
 archive_hash = subprocess.check_output(["sha256sum", str(ARCHIVE)], text=True).split()[0]
 (OUT / "source-provenance.txt").write_text(
     f"Ryzova source commit: {SOURCE_SHA}\nKernel and nusb source archive sha256: {archive_hash}\n"
@@ -187,6 +187,11 @@ stages.append(("compact-linux-native",
     "tail -n 30 /tmp/compact-build.log; "
     "echo PHASE3_END_" + str(index)))
 
+index = len(stages)
+stages.append(("s3-package-manager",
+    "cd /sys/src/cmd/ryzpkg && mk install && echo S3_PACKAGE_BUILD_OK; "
+    "echo PHASE3_END_" + str(index)))
+
 # M5.1 native ARM64 cross-build in an *actual* 9front AMD64 guest.
 # Reuse 7c/7l and installed cross-architecture libraries only if available.
 # Unlike a GCC helper test, this checks the real ARM64 Plan 9 kernel target.
@@ -301,6 +306,9 @@ print("GUEST SERIAL TAIL:",text[-11000:],flush=True)
 if not marks.get("native-amd64-mk"):
     print("FAIL: native compilation stage not completed",file=sys.stderr)
     sys.exit(1)
+if not re.search(r"(?m)^S3_PACKAGE_BUILD_OK\r?$", text):
+    raise SystemExit("native package manager build failed")
+
 # Plan9 rc $status is empty on success; the shell prints PHASE3_MK_STATUS_.
 if not re.search(r"(?:^|\r?\n)PHASE3_MK_STATUS_\s*(?:\r?\n)",text):
     print("FAIL: native mk returned an error or did not produce status marker",file=sys.stderr)

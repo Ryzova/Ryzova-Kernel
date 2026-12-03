@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include <u.h>
+#include <libc.h>
+#include <libsec.h>
+
+enum { Maxfiles = 32, Maxmanifest = 4096, Maxbytes = 64*1024*1024 };
+
+typedef struct Entry Entry;
+struct Entry {
+	char *name;
+	char *digest;
+};
+static Entry files[Maxfiles];
+static int nfiles;
+static char manifest[Maxmanifest+1];
+static char *stage;
+
+static char*
+join(char *dir, char *name)
+{
+	char *p = smprint("%s/%s", dir, name);
+	if(p == nil)
+		sysfatal("out of memory");
+	return p;
+}
+
+static int
+ispin(char *s)
+{
+	return strlen(s) == 64 && strspn(s, "0123456789abcdef") == 64;
+}
+
+static void
+checkhash(uchar *hash, char *pin)
+{
+	char hex[65];
+	int i;
+
+	for(i = 0; i < 32; i++)
+		sprint(hex+2*i, "%02x", hash[i]);
+	if(strcmp(hex, pin) != 0)
+		sysfatal("digest mismatch");
+}
+
+static void
+cleanup(void)
+{
+	int i;
+
+	if(stage != nil){
+		for(i = 0; i < nfiles; i++)
+			remove(join(stage, files[i].name));
+		remove(join(stage, "manifest"));
+		remove(stage);
+	}
+}
+
+static void
+loadmanifest(char *dir, char *pin)
+{
+	uchar hash[32];
+	char *p, *end, *space;
+	int fd, n, i;
+
+	fd = open(join(dir, "manifest"), OREAD);
+	if(fd < 0)
+		sysfatal("open manifest: %r");
+	n = readn(fd, manifest, sizeof manifest);
+	close(fd);
+	if(n <= 0 || n > Maxmanifest || manifest[n-1] != '\n' || memchr(manifest, 0, n) != nil)
+		sysfatal("invalid manifest length or encoding");
+	sha2_256((uchar*)manifest, n, hash, nil);
+	checkhash(hash, pin);
+	manifest[n] = 0;
+	nfiles = 0;
+	for(p = manifest; *p; p = end+1){
+		end = strchr(p, '\n');
+		*end = 0;
+		space = strchr(p, ' ');
+		if(nfiles == Maxfiles || space == nil)
+			sysfatal("invalid manifest entry");
+		*space++ = 0;
+		if(!ispin(p) || *space == 0 || strlen(space) > 63 ||
+		   strspn(space, "abcdefghijklmnopqrstuvwxyz0123456789_-") != strlen(space) ||
+		   strcmp(space, "manifest") == 0 || (nfiles == 0 && strcmp(space, "app") != 0))
+			sysfatal("invalid digest or package filename");
+		for(i = 0; i < nfiles; i++)
+			if(strcmp(files[i].name, space) == 0)
+				sysfatal("duplicate package filename");
+		files[nfiles].name = space;
+		files[nfiles++].digest = p;
+	}
+}
+
+// Hash precisely the bytes written into the private staging directory.
+static void
+payloads(char *dir, char *out)
+{
+	uchar buf[8192], hash[32];
+	DigestState st;
+	int i, in, dest, n;
+	long total = 0;
+
+	for(i = 0; i < nfiles; i++){
+		in = open(join(dir, files[i].name), OREAD);
+		if(in < 0)
+			sysfatal("open %s: %r", files[i].name);
+		dest = -1;
+		if(out != nil){
+			dest = create(join(out, files[i].name), OWRITE|OEXCL, i == 0 ? 0700 : 0600);
+			if(dest < 0)
+				sysfatal("create %s: %r", files[i].name);
+		}
+		memset(&st, 0, sizeof st);
+		while((n = read(in, buf, sizeof buf)) > 0){
+			total += n;
+			if(total > Maxbytes)
+				sysfatal("package too large");
+			sha2_256(buf, n, nil, &st);
+			if(dest >= 0 && write(dest, buf, n) != n)
+				sysfatal("write %s: %r", files[i].name);
+		}
+		if(n < 0)
+			sysfatal("read %s: %r", files[i].name);
+		close(in);
+		if(dest >= 0 && close(dest) < 0)
+			sysfatal("close payload: %r");
+		sha2_256(nil, 0, hash, &st);
+		checkhash(hash, files[i].digest);
+	}
+}
+
+void
+main(int argc, char **argv)
+{
+	char *home, *root, *pin, *final, *tmp;
+	int installing, fd, i, attempt;
+	Dir rename;
+
+	installing = argc == 4 && strcmp(argv[1], "install") == 0;
+	if(!installing && !(argc == 3 && strcmp(argv[1], "path") == 0))
+		sysfatal("usage: ryz pkg install DIRECTORY SHA256 | ryz pkg path SHA256");
+	pin = argv[argc-1];
+	if(!ispin(pin))
+		sysfatal("expected a lowercase SHA-256 digest");
+	home = getenv("home");
+	if(home == nil || home[0] != '/')
+		sysfatal("absolute home directory required");
+	root = join(home, "ryz-packages");
+	final = join(root, pin);
+	if(installing){
+		loadmanifest(argv[2], pin);
+		if(access(root, AEXIST) < 0){
+			fd = create(root, OREAD, DMDIR|0700);
+			if(fd >= 0)
+				close(fd);
+			else if(access(root, AEXIST) < 0)
+				sysfatal("create store: %r");
+		}
+		if(access(final, AEXIST) < 0){
+			for(attempt = 0; ; attempt++){
+				tmp = smprint("%s/.stage-%d-%d", root, getpid(), attempt);
+				fd = create(tmp, OREAD, DMDIR|0700);
+				if(fd >= 0)
+					break;
+				if(attempt >= 128 || access(tmp, AEXIST) < 0)
+					sysfatal("create staging directory: %r");
+				free(tmp);
+			}
+			close(fd);
+			stage = tmp;
+			atexit(cleanup);
+			payloads(argv[2], stage);
+			fd = create(join(stage, "manifest"), OWRITE|OEXCL, 0600);
+			if(fd < 0)
+				sysfatal("create manifest: %r");
+			for(i = 0; i < nfiles; i++)
+				if(fprint(fd, "%s %s\n", files[i].digest, files[i].name) != 66+strlen(files[i].name))
+					sysfatal("write manifest: %r");
+			if(close(fd) < 0)
+				sysfatal("close manifest: %r");
+			nulldir(&rename);
+			rename.name = pin;
+			if(dirwstat(stage, &rename) == 0)
+				stage = nil;
+			else if(access(final, AEXIST) < 0)
+				sysfatal("publish package: %r");
+			else{
+				cleanup();
+				stage = nil;
+			}
+		}else
+			payloads(argv[2], nil);
+	}
+	loadmanifest(final, pin);
+	payloads(final, nil);
+	print("%s\n", final);
+	exits(nil);
+}

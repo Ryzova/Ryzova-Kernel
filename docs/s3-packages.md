@@ -1,0 +1,7 @@
+# S3 local packages
+
+Obtain the expected manifest SHA-256 through a trusted channel. Run `ryz pkg install DIRECTORY SHA256` to verify and install the local package. Run `ryz pkg path SHA256` to recheck the manifest and payloads and print the absolute installation directory. Both commands return a failing status on error. Keep the earlier pin to select the previous version after a failed upgrade.
+
+The UTF-8/ASCII subset accepted for a manifest is one lowercase SHA-256, one space, a filename and one newline per entry. The first entry names the application `app`. Further entries declare its local dependency files. Names use lowercase ASCII letters, digits, underscore and hyphen. The installer copies exactly those entries and sets the execute bit on the application. The format permits 32 files, a 4096-byte manifest and 64 MiB of payload in total. Installing performs no application or package-script execution.
+
+The caller owns the store under `$home/ryz-packages`. A same-directory rename publishes a complete version under its digest. An interrupted install may leave a hidden staging directory. A retry uses fresh staging, and selecting an earlier pin reopens that complete generation. Only the installer creating a stage may clean it during installation. This milestone covers process interruption on the guest filesystem. The user controls the store and its namespace. Application grants and foreign executable admission continue through their existing launchers.
