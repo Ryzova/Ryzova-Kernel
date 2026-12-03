@@ -5,6 +5,8 @@ fn ryz-help {
 	switch($"1){
 	case start stop status build test debug
 		echo ryz $1
+	case pkg
+		echo 'ryz pkg install DIRECTORY SHA256 | ryz pkg path SHA256'
 	case git
 		echo 'ryz git init|clone|add|commit|log|diff [ARGS...]'
 	case workflow target
@@ -134,7 +136,7 @@ fn ryz {
 	case help
 		switch($#*){
 		case 1
-			for(ryztopic in help start stop status env workflow target git hw hardware storage network service system build test debug run app cmd shell script) ryz-help $ryztopic
+			for(ryztopic in help start stop status env workflow target git pkg hw hardware storage network service system build test debug run app cmd shell script) ryz-help $ryztopic
 		case 2
 			ryz-help $2
 		case *
@@ -181,6 +183,9 @@ fn ryz {
 			echo 'unknown Ryzova environment:' $2 >[1=2]
 			status=usage
 		}
+	case pkg
+		shift
+		/bin/ryzpkg $*
 	case git
 		if(~ $#* 1) ryz-usage git
 		if not {

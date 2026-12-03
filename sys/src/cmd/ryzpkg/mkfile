@@ -1,0 +1,5 @@
+</$objtype/mkfile
+TARG=ryzpkg
+OFILES=ryzpkg.$O
+BIN=/$objtype/bin
+</sys/src/cmd/mkone
