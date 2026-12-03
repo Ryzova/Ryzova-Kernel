@@ -136,6 +136,8 @@ jobs:
           if-no-files-found: error
       - name: Audit installed native terminal and switch profiles in one guest boot
         run: python3 scripts/t0_terminal.py native-build-overlay.qcow2
+      - name: Clone, edit, build, test and commit with native Git
+        run: python3 scripts/s2_native_git.py native-build-overlay.qcow2
       - name: Verify H3 network adapter interchange
         run: python3 scripts/h3_network.py native-build-overlay.qcow2
       - name: Exercise PS/2 and USB keyboards in the terminal editor
