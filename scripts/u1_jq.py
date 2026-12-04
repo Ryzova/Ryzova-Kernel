@@ -252,7 +252,7 @@ def main(image):
                 log = session(image, commands, out, 'u1-jq', 360, required={2: 'U1_LOADERS_READY'})
             finally:
                 server.shutdown()
-    for marker in ['S7_DENIED', 'S9_DIAGNOSTICS_OK', *(f'S8_CASE_{i}' for i in range(1, 8))]:
+    for marker in ['Q5_SDK_MACHINE_OK', 'S7_DENIED', 'S9_DIAGNOSTICS_OK', *(f'S8_CASE_{i}' for i in range(1, 8))]:
         if not re.search(rb'(?m)^' + marker.encode() + rb'\r?$', log):
             raise ValueError('missing control protocol evidence: ' + marker)
     if not re.search(rb'(?m)^C9_ADAPTER_OK\r?$', log):

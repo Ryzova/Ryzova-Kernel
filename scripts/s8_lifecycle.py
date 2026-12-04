@@ -42,6 +42,16 @@ def commands(files, url):
         if state == 'cancelled':
             result += [f'@{{observed {idx}}} || exit readiness', f'rpc cancel {idx} || exit cancel']
         result += [f'@{{settled {idx} {state}}} || exit wait']
+        if idx == 4:
+            result += [
+                "mkdir -p /tmp/q5/project /tmp/q5/empty || exit project",
+                "@{cd /tmp/q5/project && echo '#include <stdio.h>' >main.c && echo 'int main(void){return 0;}' >>main.c && ryz env native && ryz build && cp build/native/app expected} || exit nativebuild",
+                "@{rfork n; cd /tmp/q5/project && bind /tmp/q5/empty /sys/include/ape && bind /tmp/q5/empty /amd64/include/ape || exit namespace; ryz env native; if(ryz build >diag >[2=1]) exit accepted; cat diag; grep -s 'stdio.h' diag && cmp expected build/native/app && ryz run} || exit sdk",
+                f"wrong=`{{ryz pkg path {pin}}}; test -f $wrong/app || exit packagepath",
+                "if(ryz app drive auto $wrong/app >wrong.out >[2]wrong.err) exit machine",
+                "cat wrong.err; grep -s 'unsupported PE machine 0xaa64: expected AMD64' wrong.err || exit diagnostic",
+                "echo Q5_SDK_MACHINE_OK",
+            ]
         if state == 'exited':
             expected = b'two words\n\nend\n'
             if fixture == 'built-windows':
