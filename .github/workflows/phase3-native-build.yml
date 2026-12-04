@@ -115,6 +115,8 @@ jobs:
         run: python3 scripts/phase3-native-build.py native-build-overlay.qcow2
       - name: Exercise service ownership, local mount, crash and bounded restart
         run: python3 scripts/s5_service.py native-build-overlay.qcow2
+      - name: Exercise Q6 loopback HTTP service lifecycle
+        run: python3 scripts/q6_http.py native-build-overlay.qcow2
       - name: Qualify pinned local packages and interrupted install recovery
         run: python3 scripts/s3_packages.py native-build-overlay.qcow2
       - name: Build and edit a C project from the guest terminal
@@ -185,6 +187,7 @@ jobs:
           path: |
             artifacts/phase3/busybox-report*.log
             artifacts/phase3/s3-packages-*.log
+            artifacts/phase3/q6-http-*.log
             artifacts/phase3/s5-service-*.log
             artifacts/phase3/s10-vault-*.log
             artifacts/phase3/s11-*.log
