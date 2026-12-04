@@ -46,6 +46,12 @@ def main(image):
     with tempfile.TemporaryDirectory() as work:
         subprocess.run([binary, 'ash', script, work, a, b], check=True, timeout=15)
         expected = (Path(work) / 'report').read_bytes()
+        reference_files = {name: digest((Path(work) / name).read_bytes())
+                           for name in ('first', 'second', 'report')}
+        missing = subprocess.run([binary, 'cat', 'absent'], cwd=work,
+                                 capture_output=True, timeout=15)
+        if missing.returncode != 1 or missing.stdout or not missing.stderr:
+            raise ValueError('unexpected native missing-file behavior')
     if expected != f'sum={int(a)+int(b)}\n'.encode():
         raise ValueError('incorrect Linux report')
 
@@ -71,11 +77,26 @@ def main(image):
     commands = [f'sha1sum -2 256 {STATE}/busybox {STATE}/snapshot',
                 f'/amd64/bin/compact-linux -j -R {STATE}/snapshot {STATE}/busybox cat /tmp/report >/tmp/report-read && echo REPORT_READ',
                 'sha1sum -2 256 /tmp/report-read']
-    after = session(image, commands, out, 'busybox-report-read', 150, required={1: 'REPORT_READ'})
+    for name in ('first', 'second'):
+        commands.append(f'/amd64/bin/compact-linux -j -R {STATE}/snapshot {STATE}/busybox cat /tmp/{name} >/tmp/q2-{name} && sha1sum -2 256 /tmp/q2-{name}')
+    required = {1: 'REPORT_READ'}
+    for command, marker in (
+        (f'runner=/amd64/bin/compact-linux; state={STATE}; test -f $state/snapshot', 'Q2_READY'),
+        ('! $runner -j -R $state/snapshot $state/busybox cat /tmp/absent >/tmp/q2-empty >[2]/tmp/q2-error', 'Q2_REJECTED'),
+        ('cat /tmp/q2-error && ! test -s /tmp/q2-empty', 'Q2_EMPTY'),
+        ("grep -s '^COMPACT_LINUX_RESULT status=0 exited=1 exit=1 ' /tmp/q2-error", 'Q2_EXIT'),
+        ("grep -s absent /tmp/q2-error", 'Q2_ABSENT'),
+    ):
+        required[len(commands)] = marker
+        commands.append(f'{command} && echo {marker}')
+    after = session(image, commands, out, 'busybox-report-read', 150, required=required)
     check_hash(after, STATE+'/busybox', DIGEST)
     check_hash(after, STATE+'/snapshot', snapshots[0].decode())
     check_hash(after, '/tmp/report-read', digest(expected))
-    receipt = dict(source_commit=head, busybox_sha256=DIGEST, inputs=[a,b],
+    for name in ('first', 'second'):
+        check_hash(after, '/tmp/q2-' + name, reference_files[name])
+    receipt = dict(reference_file_sha256=reference_files, native_missing_exit=missing.returncode,
+                   native_missing_stderr_sha256=digest(missing.stderr), source_commit=head, busybox_sha256=DIGEST, inputs=[a,b],
                    linux_report=expected.decode(), report_sha256=digest(expected),
                    snapshot_sha256=snapshots[0].decode(), reboot_verified=True)
     (out/'busybox-report.json').write_text(json.dumps(receipt, indent=2)+'\n')
