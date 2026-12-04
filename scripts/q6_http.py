@@ -20,6 +20,7 @@ def main(image):
     request = f'hget {url}/probe >/tmp/q6-body && cmp /tmp/q6-body /tmp/q6-expected'
     cases = [
         ('SETUP', 'ip/ipconfig -d ether /net/ether0; webfs && echo -n q6-probe >/tmp/q6-expected'),
+        ('LOOPBACK', 'ip/ipconfig loopback /dev/null 127.0.0.1 /128'),
         ('HANDLER', 'q6handler=' + quoted_handler),
         ('START', start + '; sleep 1 && test -e /proc/$listener'),
         ('REQUEST', request),
