@@ -139,7 +139,7 @@ jobs:
           name: u1-jq-reference
           path: artifacts/phase3/u1-reference/
           if-no-files-found: error
-      - name: Build and exercise the Unicode directory CLI inside Ryzova
+      - name: Qualify Q3 Windows directory source and Q5 guest project build diagnostics
         run: python3 scripts/u3_guest.py native-build-overlay.qcow2
       - uses: actions/upload-artifact@v4
         with:

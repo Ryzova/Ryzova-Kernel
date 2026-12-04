@@ -30,9 +30,15 @@ def main(image):
                     'sha1sum -2 256 main.c windows.h',
                     'pcc -DRYZOVA_APE -I. -o app main.c && echo U3_COMPILED',
                     'echo U3_BEGIN; ./app && echo U3_OK; echo U3_END']
+        # Guest project build uses the same compatibility header as the direct pcc check.
+        commands.extend([
+            """sed 's@<windows.h>@"windows.h"@' main.c >body && echo '#define RYZOVA_APE 1' >main.c && cat body >>main.c""",
+            'ryz env trans windows native && ryz build && ryz run && echo Q3_PROJECT_OK',
+            """echo 'int main(void){return Q5MissingImport();}' >main.c && ! ryz build >q5.out >[2]q5.err && grep -i -s q5missingimport q5.err && echo Q5_IMPORT_DIAGNOSED""",
+        ])
         try:
             log = session(image, commands, out, 'u3-filesystem', 180,
-                          required={4: 'U3_COMPILED', 5: 'U3_OK'})
+                          required={4: 'U3_COMPILED', 5: 'U3_OK', 7: 'Q3_PROJECT_OK', 8: 'Q5_IMPORT_DIAGNOSED'})
         finally:
             server.shutdown()
     for name, path in [('main.c', bundle / 'main.c'), ('windows.h', headers / 'windows.h')]:

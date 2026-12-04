@@ -176,6 +176,7 @@ def reference(arch, out):
         (out/f'{label}.txt').write_bytes(output)
         tool_hashes[label] = sha256(output)
     save_json(out/'reference.json', dict(schema='compact-macos-m92-sqlite-reference/v1',
+              reference_os_version=platform.mac_ver()[0], reference_machine=platform.machine(),
               source_commit=source_head(), architecture=arch, archive_sha3_256=expected,
               image_sha256=sha256(image), image_bytes=len(image), cases=results,
               file_reference=file_reference(binary),
