@@ -122,10 +122,16 @@ def main(image):
                             "&& cmp t8-original-prompt t8-restored-prompt && echo T8_RC_RESTORED")
             commands.append('cd /tmp/devloop')
             for target in triples:
-                required[len(commands)] = f'T6_INFO_{target}'
-                commands.append(f"ryz env trans windows {target} && ryz status >toolinfo && cat toolinfo "
-                                f"&& grep '^architecture x86_64$' toolinfo && grep '^triple {triples[target]}$' toolinfo "
-                                f"&& grep '^toolchain Zig ' toolinfo && grep '^sdk ' toolinfo && echo T6_INFO_{target}")
+                for label, check in (
+                    ('STATUS', f'ryz env trans windows {target} && ryz status >toolinfo && cat toolinfo'),
+                    ('ARCH', "grep '^architecture x86_64$' toolinfo"),
+                    ('TRIPLE', f"grep '^triple {triples[target]}$' toolinfo"),
+                    ('COMPILER', "grep '^toolchain Zig ' toolinfo"),
+                    ('INFO', "grep '^sdk ' toolinfo"),
+                ):
+                    marker = f'T6_{label}_{target}'
+                    required[len(commands)] = marker
+                    commands.append(f'{check} && echo {marker}')
                 required[len(commands)] = f'RYZ_BUILD_OK_{target}'
                 commands.append(f'ryz build && echo RYZ_BUILD_OK_{target}')
                 commands.append(f'sha1sum -2 256 build/{target}/app')
