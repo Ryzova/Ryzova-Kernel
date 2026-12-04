@@ -79,8 +79,17 @@ def main(image):
                 'sha1sum -2 256 /tmp/report-read']
     for name in ('first', 'second'):
         commands.append(f'/amd64/bin/compact-linux -j -R {STATE}/snapshot {STATE}/busybox cat /tmp/{name} >/tmp/q2-{name} && sha1sum -2 256 /tmp/q2-{name}')
-    commands.append(f'/amd64/bin/compact-linux -j -R {STATE}/snapshot {STATE}/busybox cat /tmp/absent >/tmp/q2-empty >[2]/tmp/q2-error; qs=$status; ! ~ $"qs \'\' && ! test -s /tmp/q2-empty && grep -s \'^COMPACT_LINUX_RESULT status=0 exited=1 exit=1 \' /tmp/q2-error && grep -s absent /tmp/q2-error && echo Q2_ABSENT')
-    after = session(image, commands, out, 'busybox-report-read', 150, required={1: 'REPORT_READ', len(commands)-1: 'Q2_ABSENT'})
+    required = {1: 'REPORT_READ'}
+    for command, marker in (
+        (f'runner=/amd64/bin/compact-linux; state={STATE}; test -f $state/snapshot', 'Q2_READY'),
+        ('! $runner -j -R $state/snapshot $state/busybox cat /tmp/absent >/tmp/q2-empty >[2]/tmp/q2-error', 'Q2_REJECTED'),
+        ('cat /tmp/q2-error && ! test -s /tmp/q2-empty', 'Q2_EMPTY'),
+        ("grep -s '^COMPACT_LINUX_RESULT status=0 exited=1 exit=1 ' /tmp/q2-error", 'Q2_EXIT'),
+        ("grep -s absent /tmp/q2-error", 'Q2_ABSENT'),
+    ):
+        required[len(commands)] = marker
+        commands.append(f'{command} && echo {marker}')
+    after = session(image, commands, out, 'busybox-report-read', 150, required=required)
     check_hash(after, STATE+'/busybox', DIGEST)
     check_hash(after, STATE+'/snapshot', snapshots[0].decode())
     check_hash(after, '/tmp/report-read', digest(expected))
