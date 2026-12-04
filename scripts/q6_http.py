@@ -12,7 +12,7 @@ def main(image):
     # The handler accepts one resource. Its arguments survive the switch to none.
     handler = (
         "read | grep -s '^GET /probe HTTP/' && "
-        "printf 'HTTP/1.0 200 OK\\r\\nContent-Length: 8\\r\\n\\r\\nq6-probe'"
+        """awk 'BEGIN {printf "HTTP/1.0 200 OK\\r\\nContent-Length: 8\\r\\n\\r\\nq6-probe"}' </dev/null"""
     )
     start = (
         f"aux/listen1 -q {address} /bin/rc -c "
@@ -21,14 +21,14 @@ def main(image):
     stop = 'echo kill >/proc/$listener/note && sleep 1 && ! test -e /proc/$listener'
     request = f'hget {url}/probe >/tmp/q6-body && cmp /tmp/q6-body /tmp/q6-expected'
     cases = [
-        ('SETUP', 'ip/ipconfig -d ether /net/ether0; webfs && printf q6-probe >/tmp/q6-expected'),
+        ('SETUP', 'ip/ipconfig -d ether /net/ether0; webfs && echo -n q6-probe >/tmp/q6-expected'),
         ('START', start + '; sleep 1 && test -e /proc/$listener'),
         ('REQUEST', request),
         ('STOP', stop),
         ('CLOSED', f'! hget {url}/after-stop >/tmp/q6-closed >[2]/tmp/q6-error && '
                    'grep -si refused /tmp/q6-error && test ! -s /tmp/q6-closed'),
         ('RESTART', start + '; sleep 1 && ' + request),
-        ('INTEGRITY', stop + ' && printf q6-probe | cmp /fd/0 /tmp/q6-expected'),
+        ('INTEGRITY', stop + ' && echo -n q6-probe | cmp /fd/0 /tmp/q6-expected'),
     ]
     session(image, [cmd + ' && echo Q6_HTTP_' + name for name, cmd in cases],
             Path('artifacts/phase3').resolve(), 'q6-http', 180,
