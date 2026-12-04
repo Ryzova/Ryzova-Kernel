@@ -14,14 +14,13 @@ def main(image):
         "read | grep -s '^GET /probe HTTP/' && "
         """awk 'BEGIN {printf "HTTP/1.0 200 OK\\r\\nContent-Length: 8\\r\\n\\r\\nq6-probe"}' </dev/null"""
     )
-    start = (
-        f"aux/listen1 -q {address} /bin/rc -c "
-        + "'" + handler.replace("'", "''") + "' & listener=$apid"
-    )
+    quoted_handler = "'" + handler.replace("'", "''") + "'"
+    start = f'aux/listen1 {address} /bin/rc -c $q6handler & listener=$apid'
     stop = 'echo kill >/proc/$listener/note && sleep 1 && ! test -e /proc/$listener'
     request = f'hget {url}/probe >/tmp/q6-body && cmp /tmp/q6-body /tmp/q6-expected'
     cases = [
         ('SETUP', 'ip/ipconfig -d ether /net/ether0; webfs && echo -n q6-probe >/tmp/q6-expected'),
+        ('HANDLER', 'q6handler=' + quoted_handler),
         ('START', start + '; sleep 1 && test -e /proc/$listener'),
         ('REQUEST', request),
         ('STOP', stop),
