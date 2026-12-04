@@ -1,33 +1,78 @@
 # Ryzova Kernel
 
-[Compact architecture and C-Series qualification](docs/compact-c0.md) · [C10 clean-build qualification](docs/compact-c10.md)
-
-[One-minute terminal demo and qualification evidence](docs/terminal/T8-demo.md)
-
-[T5 application execution and grants](docs/terminal/T5.md)
-
-[T4 workflow commands and scripts](docs/t4-command-language.md)
-
-[Terminal architecture, verified workloads and T0 boot inventory](docs/terminal/T0.md)
-
-[![Status: experimental](https://img.shields.io/badge/status-experimental-orange)](docs/RELEASE-NOTES-DRAFT.md) [![9front-derived](https://img.shields.io/badge/base-9front%20%2F%20Plan%209-blue)](https://9front.org/) [![Ryzova code policy: GPLv3](https://img.shields.io/badge/Ryzova%20code%20policy-GPLv3--only-blue)](LICENSE.md) [![Public kernel binary: not released](https://img.shields.io/badge/kernel%20binary-not%20released-lightgrey)](ryzova/release/amd64-preview-candidate.json)
-
 **A New Life for a Forgotten Vision**
 
-Ryzova Kernel is an **experimental, terminal-first kernel and developer environment derived from 9front/Plan 9**. It boots on emulated AMD64 hardware and uses Plan 9 namespaces and 9P to expose local and remote resources. Its Compact runtimes support selected Linux ELF, Windows PE and macOS Mach-O workloads. The long-term goal is to let developers use one workspace across operating systems and hardware families.
+[![Status: experimental](https://img.shields.io/badge/status-experimental-orange)](docs/RELEASE-NOTES-DRAFT.md) [![9front-derived](https://img.shields.io/badge/base-9front%20%2F%20Plan%209-blue)](https://9front.org/) [![S-Series: complete](https://img.shields.io/badge/S--Series-complete-green)](https://github.com/Ryzova/Ryzova-Kernel/pull/189) [![Q-Series: in progress](https://img.shields.io/badge/Q--Series-in%20progress-blue)](docs/Q0-QUALIFICATION.md) [![Ryzova code policy: GPLv3](https://img.shields.io/badge/Ryzova%20code%20policy-GPLv3--only-blue)](LICENSE.md)
 
-## What runs today
+Ryzova Kernel is an **experimental, terminal-first operating system and developer platform derived from 9front/Plan 9**, developed in Sri Lanka. It explores a single computing workspace across operating system environments, using Plan 9 namespaces, 9P and Ryzova's own bounded Compact application runtimes.
 
-The AMD64 QEMU qualification includes these workflows:
+Why should the operating system you use determine what you can create?
 
-- **Use Macintosh commands to build for Windows.** The guest selects the Windows target, requests a portable C build from the CI Zig adapter, then runs and tests the returned PE with Compact Windows. Changing the source changes the verified output. Ending the session restores the original rc prompt, directory and profile. [Same-boot qualification](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/46346182198)
-- **Recover in one terminal session.** A compiler error preserves the prior native executable. A valid Windows run follows a rejected ELF. Linux jq reads a host file after an explicit read grant. [Recovery and permission checks](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/46347867972)
+The project began with the difficulty of developing across Windows, Linux and macOS from one PC. The aim is not to replace every operating system, but to reduce the barriers between them and build an extensible foundation for independent systems developers.
 
-- **Edit, build and run C inside Ryzova.** In a freshly booted guest, a developer can edit `main.c` with `ed`, compile it with the guest's APE `pcc` through `ryz build`, and execute it with `ryz run`. The test changes the source, rebuilds it and checks the new output. [Terminal commands and qualification](docs/TERMINAL-V1-QUALIFICATION.md)
-- **Build a macOS CLI from the same project.** In the same session, `ryz env trans windows macos` selects a Windows workflow and macOS target. For the tested single-source C project, a host-side Zig compiler adapter returns an x86-64 Mach-O executable to the guest. CI checks its digest and runs those exact bytes on a macOS runner. [Guest build and macOS execution log](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/46135537815)
-- **Use the same terminal operations across emulated devices.** QEMU tests verify a file checksum after reboot on both VirtIO SCSI and VirtIO Block, fetch the same data through VirtIO Ethernet and Intel e1000, and save keyboard-entered text with both PS/2 and USB keyboards. [Hardware test run](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/46107589011/job/140943161042)
+**This is a working integrated prototype, not just an architectural proposal.** A source-built AMD64 guest has passed integrated development, application execution, service management and recovery tests in QEMU. Terminal OS V1 qualification is underway. General foreign application compatibility, physical hardware certification and public binary release are not established.
 
-The project remains experimental. General application compatibility, physical-PC qualification, a desktop distribution and a public kernel binary remain open milestones.
+[Qualification roadmap](docs/Q0-QUALIFICATION.md) · [Integrated architecture](docs/s4-s10-integrated.md) · [Terminal V1 acceptance](docs/TERMINAL-V1-QUALIFICATION.md) · [Build instructions](docs/BUILD.md)
+
+## Current development status
+
+*Snapshot: December 4, 2026. Merged engineering evidence, not a release announcement.*
+
+| Milestone | Status | Evidence |
+| --- | --- | --- |
+| H / U / T | Experimental hardware, universal environment and terminal foundations | [T8 terminal demonstration](docs/terminal/T8-demo.md) |
+| C0–C10 | Compact architecture qualification complete within named profiles | [C10](docs/compact-c10.md) · [PR #183](https://github.com/Ryzova/Ryzova-Kernel/pull/183) |
+| S0–S12 | Integrated terminal, developer tools, services and recovery milestones merged | [PR #189](https://github.com/Ryzova/Ryzova-Kernel/pull/189) · 34/34 triggered workflows passed |
+| Q0–Q5 | Qualification roadmap, fresh terminal, application and developer-profile changes merged | [Q0](docs/Q0-QUALIFICATION.md) · [Q1](https://github.com/Ryzova/Ryzova-Kernel/pull/191) · [Q2](https://github.com/Ryzova/Ryzova-Kernel/pull/192) · [Q3–Q5](docs/Q3-Q5-EVIDENCE.md) |
+| Q6 | Service/resource qualification in progress | [Draft PR #195](https://github.com/Ryzova/Ryzova-Kernel/pull/195) |
+| Q7–Q12 | Remaining security, recovery, measurement, stability, reproducibility and final RC qualification | [Roadmap](docs/Q0-QUALIFICATION.md) |
+
+The merged Q5 source reference is [`b70153f`](https://github.com/Ryzova/Ryzova-Kernel/commit/b70153f9ca5b536dd2005914d4c90636d266f7fd). Its PR #194 passed 29/29 triggered workflows. Workflow counts vary with triggers; a passing PR is not a claim that every repository workflow ran. Final candidate-wide replay remains open.
+
+## What works today
+
+| Capability | Demonstrated scope |
+| --- | --- |
+| Universal Terminal | Familiar supported Windows, Linux and Macintosh command workflows, shared workspace, independent workflow/build-target selection and return to native rc |
+| Compact application execution | Selected ELF, PE and Mach-O CLI binaries through bounded user-space interpreters and runtime adapters |
+| Developer workflow | Native Git from a controlled local origin, native APE C compiler, edit/build/test/fix/commit, controlled host compiler adapters for cross-target fixtures |
+| Package management | Manifest-pinned local packages, dependency validation, offline use, interrupted installation and retry |
+| Resources and services | Managed local mounts, independent service processes, authenticated 9P/TLS remote export, revocation and explicit remount |
+| Application control | Owner-authorized versioned 9P requests, automatic Compact selection for supported packages, status, output and cancellation |
+| Diagnostics | Bounded lifecycle diagnostics, actionable failure information and recovery recommendations |
+| Recovery | Signed component snapshots, independent rescue disk, interrupted restore/retry and verification of restored kernel and terminal dispatcher |
+
+### Application compatibility examples
+
+- **Linux:** pinned jq and selected BusyBox shell/file workloads, including persistence checks across reboot. [Q2](https://github.com/Ryzova/Ryzova-Kernel/pull/192)
+- **Windows:** pinned jq 1.8.1 PE, valid/invalid input and stream/exit comparisons against Windows references. [Q3–Q5 evidence](docs/Q3-Q5-EVIDENCE.md)
+- **macOS:** pinned Mach-O jq and selected SQLite 3.54.1 in-memory SQL, with recorded reference provenance. [Q3–Q5 evidence](docs/Q3-Q5-EVIDENCE.md)
+- **Build diagnostics:** missing native SDK headers and wrong-architecture installed PE are distinguished while preserving an existing usable build/package. [Q5](https://github.com/Ryzova/Ryzova-Kernel/pull/194)
+
+These are specific binary, input, architecture, grant and launcher profiles. They are not promises of full Linux, Windows or macOS compatibility.
+
+### Integrated development and recovery
+
+The S12 native guest test clones a local Git project, introduces a failing test, fixes and rebuilds it, packages and installs the application, launches it, diagnoses a failure and exercises recovery. The workflow passes again after reboot. The Linux-target build uses a controlled host cross-compiler, not an unrestricted native guest cross-toolchain.
+
+S11 boots separate rescue media and restores a signed kernel and terminal dispatcher after an interrupted operation. It verifies both component hashes and a user-file canary after reboot, and rejects unauthorized rollback attempts. This is a paired-disk QEMU recovery profile with intact bootloader and filesystems, not arbitrary whole-disk repair.
+
+[Integrated native QEMU run](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/47121144121) · [S11/S12 test harness](scripts/s11_s12.py)
+
+## Try the terminal workflow
+
+The following is a native guest example for an ANSI C project containing `main.c`, in a configured Ryzova development environment:
+
+```rc
+. /rc/lib/ryz-env
+ryz env native
+ryz build
+ryz run
+```
+
+The native build uses APE `pcc`. A separate workflow/target can be selected with `ryz env trans windows macos`, but a compatible trusted compiler adapter is required for that cross-target build. Foreign execution still depends on the supported Compact profile.
+
+See [T8 demo](docs/terminal/T8-demo.md), [command language](docs/t4-command-language.md), [application grants](docs/terminal/T5.md) and [Terminal V1 qualification](docs/TERMINAL-V1-QUALIFICATION.md). There is no authorized public kernel binary download yet.
 
 ## More than an upstream 9front rebuild
 
@@ -54,7 +99,8 @@ The following workstreams are distinct and should not be conflated:
 | **Compact macOS** | Bounded Intel and ARM64 Mach-O interpretation on the **AMD64 Ryzova QEMU guest**, including pinned upstream jq 1.8.1 workloads and selected SQLite 3.54.1 CLI/in-memory SQL tests | macOS itself, general app/Framework compatibility, native ARM64 Ryzova kernel boot, persistent SQLite/GUI workloads |
 | **9P and remote resources** | Research services, guarded read-only 9P, native guest TLS test paths, authenticated gateway/peer experiments and isolated Linux-network-namespace transport tests | Production end-to-end identity/PKI, remote physical RAM expansion, additional local CPU cores, general distributed process migration |
 | **Drivers and hardware** | AMD64 source inventory, selected QEMU driver checks, safety gates and ARM64 server/cross-build research | Certified physical devices, operational ARM64 kernel boot/I/O/SMP, production driver qualification |
-| **Release** | Source code and CI evidence | Signed/cleared public kernel image, independent hardware/security/legal approval |
+| **Integrated terminal system** | Native developer workflow, local package management, service/control protocol, bounded diagnostics and signed recovery of two system components | General-purpose package ecosystem, full root filesystem recovery, unrestricted compiler/SDK availability |
+| **Release** | S-Series integrated prototype; Q-Series qualification underway | Signed/cleared public kernel image, independent hardware/security/legal approval |
 
 **Important distinction:** A compatible executable can run through a constrained interpreter in a Ryzova/9front user-space process without becoming a native Linux/Windows/macOS kernel process. The scope of each verified workload is defined by its own evidence and capability limits.
 
@@ -115,7 +161,7 @@ Read [build evidence](docs/BUILD.md), [native 9P/TLS security limits](docs/PHASE
 - **Native AMD64 build:** on a supported 9front environment with the required native toolchain, follow [`docs/BUILD.md`](docs/BUILD.md) and `sys/src/9/pc64/mkfile`; the native build uses `mk`, **not GNU Make**.
 - **Reproducible QEMU evidence:** inspect [`.github/workflows/phase3-native-build.yml`](.github/workflows/phase3-native-build.yml) and [`scripts/phase3-native-build.py`](scripts/phase3-native-build.py). Additional selected Windows/macOS and Linux checks use their own workflows and test harnesses.
 - **Compatibility acceptance:** start with the environment-specific docs, exact pinned reference binaries, native logs, negative tests and recorded PR-head workflow results; do not substitute a local host success for native evidence.
-- **CI:** [GitHub Actions](https://github.com/RyzovaTech/Ryzova-Kernel/actions). At the source snapshot cited above, 28 push-triggered workflow runs for that exact `main` SHA reported success. This is **CI evidence for those jobs**, not physical-hardware or public-release certification.
+- **CI:** [GitHub Actions](https://github.com/Ryzova/Ryzova-Kernel/actions). See the milestone-specific PRs and qualification reports above. The Q12 release candidate must account for applicable, executed, skipped and failed jobs and preserve reproducible raw evidence.
 
 ## Source provenance and branches
 
@@ -142,6 +188,28 @@ Review the actual file headers and provenance before redistribution. See [licens
 
 An **official public Ryzova Kernel binary has not been authorized or published**. The [release candidate manifest](ryzova/release/amd64-preview-candidate.json) explicitly keeps `published: false` and approval fields unset. The [release notes](docs/RELEASE-NOTES-DRAFT.md) are a draft, **not** a release announcement.
 
-Key remaining work includes completing finite named-application acceptance, broader adversarial/security and long-duration tests, physical AMD64 qualification, operational ARM64 build/boot/I/O evidence, documented driver/device coverage, independent reproducibility, complete artifact-scoped redistribution review, and explicit maintainer release approval.
+The immediate priority is the [Q-Series roadmap](docs/Q0-QUALIFICATION.md): complete service/resource qualification, security and recovery tests, measured performance, 24-hour QEMU stability testing, reproducible builds, clean-install checks and final integrated candidate replay. Physical AMD64 testing is required for claims about a physical configuration; operational ARM64 build/boot/I/O and broader device coverage remain separate engineering goals. Public distribution requires artifact-scoped redistribution review and explicit founder approval. GUI development is a future direction, not part of the current terminal release.
 
 **Experimental progress is real; general cross-platform compatibility and production readiness are not yet established.** Contributions and independently reproducible test reports are welcome under the project's [contribution rules](CONTRIBUTING.md).
+
+## Get involved
+
+Ryzova Kernel welcomes systems developers, researchers and independent testers who are interested in:
+
+- Plan 9/9front, namespaces and 9P.
+- Executable loaders, instruction interpreters and ABI/runtime adaptation.
+- Device drivers, AMD64/ARM64 systems and hardware qualification.
+- Native development tools, security, reproducible tests and recovery.
+- Documentation and independent reproduction of reported results.
+
+Start with the [contribution guide](CONTRIBUTING.md), the [qualification roadmap](docs/Q0-QUALIFICATION.md) and the [issue tracker](https://github.com/Ryzova/Ryzova-Kernel/issues). Report the exact revision, environment and observed behavior when sharing results. For security-sensitive issues, follow [SECURITY.md](SECURITY.md).
+
+### Support the research
+
+Research grants, sponsorships, hardware donations, testing infrastructure and technical mentorship are welcome topics for discussion. Support sought here is specifically for **Ryzova Kernel**, not the wider Ryzova product ecosystem. No equity offer, funding commitment or public binary release is implied.
+
+For collaboration or project-support inquiries, see [Ryzova](https://ryzova.com/) or use the repository's public issue tracker for non-sensitive project discussions.
+
+**Born in Sri Lanka. Built for the world.**
+
+*RYZOVA — Rise over Horizon.*
