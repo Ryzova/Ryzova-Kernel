@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Inventory the installed AMD64 guest and exercise the existing rc integration."""
+import hashlib
 import json
+import subprocess
 from pathlib import Path
 import sys
 
@@ -20,6 +22,18 @@ def main(image):
     # A separate login rc must discover ryz without any inherited function.
     commands.insert(0, "fn ryz; mkdir /tmp/s1-home && home=/tmp/s1-home /bin/rc -l -c 'ryz help workflow && echo S1_LOGIN'")
     required = {0: 'S1_LOGIN', 1: 'T0_RC_OK'}
+    # Exercise the interactive login before the inventory test reloads ryz.
+    login = [
+        ('LOGIN', "qdir=`{pwd}; echo $prompt >/tmp/q1-prompt; ryz start && ~ `{ryz workflow} native"),
+        ('SELECT', 'mkdir /tmp/q1-work && cd /tmp/q1-work && ryz workflow windows && ryz target linux'),
+        ('WORDS', """echo 'left  two words' >expected && ryz cmd 'echo left "" "two words" >shared' && cmp shared expected"""),
+        ('SHARE', "ryz workflow macintosh && ~ `{ryz target} linux && ryz cmd 'cat shared' >seen && cmp seen expected"),
+        ('ERROR', "ryz target unknown >bad.out >[2]bad.err; qstatus=$status; ~ $qstatus usage && ! test -s bad.out && test -s bad.err && ~ `{ryz workflow} macos && ~ `{ryz target} linux"),
+        ('RESTORE', 'ryz stop && ~ `{pwd} $qdir && echo $prompt >/tmp/q1-after && cmp /tmp/q1-prompt /tmp/q1-after && ~ $#ryzsession 0'),
+    ]
+    commands = [cmd + ' && echo Q1_' + name for name, cmd in login] + commands
+    required = {**{i: 'Q1_' + name for i, (name, _) in enumerate(login)},
+                **{i + len(login): marker for i, marker in required.items()}}
     probes = [(name, 'test -x /bin/' + name) for name in tools]
     probes += [(name, 'test -e ' + name) for name in interfaces]
     for i, (_, probe) in enumerate(probes):
@@ -155,6 +169,8 @@ def main(image):
         inventory[name] = yes
     print('T0 inventory:', json.dumps(inventory, sort_keys=True))
     (out / 't0-terminal.json').write_text(json.dumps({
+        'source_checkout': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+        'serial_sha256': hashlib.sha256(log).hexdigest(),
         'architecture': 'amd64', 'executable_in_bin': {k: inventory[k] for k in tools},
         'namespace_path_present': {k: inventory[k] for k in interfaces},
         'single_boot_session': list(required.values()),

@@ -1,6 +1,6 @@
 # Terminal OS V1 qualification architecture
 
-Founder review draft, 4 December 2026. Q0 audits the inherited evidence. Q1–Q12 are proposed tests. The release unit is an exact source tree, its private source-built AMD64 guest, its named application profiles and its recorded dependencies.
+Founder-approved roadmap, 4 December 2026. Q0 audits the inherited evidence. Q1–Q12 are proposed tests. The release unit is an exact source tree, its private source-built AMD64 guest, its named application profiles and its recorded dependencies.
 
 ## Baseline and chain of custody
 
@@ -70,4 +70,6 @@ For Q10, use [the physical PC procedure](HARDWARE-LAB-FIRST-PC.md). The founder 
 
 For Q11 retain Plan 9 and 9front attribution, file-level notices, third-party exceptions including fonts and Ghostscript, build-input provenance and an include/exclude decision for each distributable component. The private candidate may be evaluated independently of publication. Public kernel distribution requires scoped rights clearance and explicit founder approval.
 
-Requested founder decisions are the supported AMD64 workload profiles, the initial physical machine and whether physical operation is a V1 requirement, and the proposed benchmark sampling and soak duration. Q0 ends at this review. GUI and G-Series are outside the roadmap.
+The founder approved AMD64-first, evidence-scoped CLI profiles with jq, BusyBox and in-memory SQLite as the initial workloads. Add real CLI applications when their requirements fit a supported Compact profile. The founder’s PC is the first physical target. A private QEMU RC can close independently. Physical support requires the founder kit, hardware requirements, verified checksums, safe boot and recovery instructions, and protection of existing Windows partitions and user data.
+
+Five cold boots, 30 warm iterations per workload and a continuous 24-hour QEMU soak are minimums. Cold reboot and post-soak data verification are required. Register budgets before candidate measurements, record resource leaks and retain negative results. Inventory all 66 inherited workflow definitions at Q12. Q5 fixtures may begin early for Q3. Close Q5 after Q2–Q4 references.
