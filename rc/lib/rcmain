@@ -25,8 +25,8 @@ if(! ~ $#cflag 0){
 	eval $cflag
 }
 if not if(flag i){
+	if(/bin/test -r /rc/lib/ryz-env) . /rc/lib/ryz-env
 	if(flag l){
-		if(/bin/test -r /rc/lib/ryz-env) . /rc/lib/ryz-env
 		if(/bin/test -r /rc/lib/rcmain.local) . /rc/lib/rcmain.local
 		if(/bin/test -r $home/lib/profile) . $home/lib/profile
 	}
