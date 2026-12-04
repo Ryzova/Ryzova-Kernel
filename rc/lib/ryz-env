@@ -5,6 +5,8 @@ fn ryz-help {
 	switch($"1){
 	case start stop status build test debug
 		echo ryz $1
+	case recovery
+		echo 'ryz recovery start | request v1 recover-terminal ID | request v1 recover-app ID PIN'
 	case control
 		echo 'ryz control start | ryz control request v1 OP ID [FIELDS...]'
 	case vault
@@ -143,7 +145,7 @@ fn ryz {
 	case help
 		switch($#*){
 		case 1
-			for(ryztopic in help start stop status env workflow target git pkg vault control hw hardware storage network service resource system build test debug run app cmd shell script) ryz-help $ryztopic
+			for(ryztopic in help start stop status env workflow target git pkg vault control recovery hw hardware storage network service resource system build test debug run app cmd shell script) ryz-help $ryztopic
 		case 2
 			ryz-help $2
 		case *
@@ -190,6 +192,14 @@ fn ryz {
 			echo 'unknown Ryzova environment:' $2 >[1=2]
 			status=usage
 		}
+	case recovery
+		if(~ $#* 2 && ~ $2 start) /bin/ryzctl rescue-start
+		if not if(~ $2 request){
+			shift
+			shift
+			/bin/ryzctl rescue-request $*
+		}
+		if not ryz-usage recovery
 	case control
 		shift
 		/bin/ryzctl $*

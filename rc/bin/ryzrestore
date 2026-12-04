@@ -1,0 +1,42 @@
+#!/bin/rc
+# SPDX-License-Identifier: GPL-3.0-only
+# Private recovery-media operation for the documented two-component profile.
+rfork ne
+if(! ~ $#* 2 || ! ~ $1 prepare apply resume) exit usage
+p=$2
+policy=/adm/ryz/recovery
+v=/adm/ryz/vault
+if(! test -r $policy/authorized || ! ~ `{cat $policy/authorized} $p) exit unauthorized
+if(! test -s $policy/target-id) exit unpaired
+dir=`{/bin/ryzpkg vault-check $p}
+if(! ~ $#dir 1 || ! ~ $dir $v/$p) exit signature
+if(! test -f $dir/system || ! test -f $dir/terminal || ! ~ `{wc -l <$dir/manifest} 2) exit profile
+if(! test -f /dev/sd01/fs || ! test -f /dev/sd01/9fat) exit target
+if(test -e /srv/ryz-target) exit busy
+# Attach only the secondary disk. Its system and boot partitions must both match.
+mkdir -p /tmp/ryz-target-root /tmp/ryz-target-fat || exit mountpoint
+root=/tmp/ryz-target-root
+fat=/tmp/ryz-target-fat
+hjfs -n ryz-target -f /dev/sd01/fs || exit filesystem
+fn sigexit {
+	if(test -e /srv/ryz-target.cmd) echo halt >>/srv/ryz-target.cmd
+}
+mount -c /srv/ryz-target $root || exit mount
+if(! test -e /srv/dos) dossrv || exit dos
+mount -c /srv/dos $fat /dev/sd01/9fat || exit fat
+cmp $policy/target-id $root/adm/ryz/target-id && cmp $policy/target-id $fat/ryztgt || exit unpaired
+grep -s '^bootfile=9pc64' $fat/plan9.ini || exit bootprofile
+# The signed source is kept on separate media. Restaging is always safe after a cut.
+if(~ $1 resume){
+	cmp $dir/terminal $root/rc/lib/ryz-s11-new && cmp $dir/system $fat/ryznew || exit interrupted-stage
+}
+cp $dir/terminal $root/rc/lib/ryz-s11-new && cmp $dir/terminal $root/rc/lib/ryz-s11-new || exit stage
+cp $dir/system $fat/ryznew && cmp $dir/system $fat/ryznew || exit stage
+if(~ $1 apply resume){
+	cp $root/rc/lib/ryz-s11-new $root/rc/lib/ryz-env && cmp $dir/terminal $root/rc/lib/ryz-env || exit terminal
+	cp $fat/ryznew $fat/9pc64 && cmp $dir/system $fat/9pc64 || exit kernel
+	rm $root/rc/lib/ryz-s11-new $fat/ryznew || exit cleanup
+}
+echo sync >>/srv/ryz-target.cmd || exit sync
+unmount $fat && unmount $root || exit unmount
+exit ''
