@@ -82,6 +82,9 @@ def main(image):
     required = {1: 'REPORT_READ'}
     for command, marker in (
         (f'runner=/amd64/bin/compact-linux; state={STATE}; test -f $state/snapshot', 'Q2_READY'),
+        ('! $runner -j $state/busybox cat /tmp/report >/tmp/q7-empty >[2]/tmp/q7-error', 'Q7_UNGRANTED'),
+        ("test ! -s /tmp/q7-empty && grep -s '^COMPACT_LINUX_RESULT status=0 exited=1 exit=1 ' /tmp/q7-error && grep -s /tmp/report /tmp/q7-error", 'Q7_DENIAL'),
+        ('$runner -j -R $state/snapshot $state/busybox cat /tmp/report >/tmp/q7-restored && cmp /tmp/report-read /tmp/q7-restored', 'Q7_REGRANTED'),
         ('! $runner -j -R $state/snapshot $state/busybox cat /tmp/absent >/tmp/q2-empty >[2]/tmp/q2-error', 'Q2_REJECTED'),
         ('cat /tmp/q2-error && ! test -s /tmp/q2-empty', 'Q2_EMPTY'),
         ("grep -s '^COMPACT_LINUX_RESULT status=0 exited=1 exit=1 ' /tmp/q2-error", 'Q2_EXIT'),
