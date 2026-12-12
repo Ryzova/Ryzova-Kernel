@@ -143,6 +143,7 @@ jobs:
             qemu-img --version
             python3 --version
             nproc
+            LC_ALL=C lscpu
             cat /proc/loadavg
             grep -E '^(MemTotal|MemAvailable):' /proc/meminfo
           } > artifacts/phase3/q9/host-context.txt
