@@ -1,0 +1,2545 @@
+{
+  "run_id": 48988200354,
+  "job_id": 150676465174,
+  "pr_head": "bac99a6c95a7ead77a6d54caec1729efddda1342",
+  "boots": [
+    {
+      "image_sha256": "a1883fa580d22278283a011098ff8f59ef6563a250817f60c89b5a2a093390be",
+      "revision": "a965faa75d72b22b8ab0d6a0f8b55363044ec035",
+      "trial": 0,
+      "passed": true,
+      "loadavg": [
+        1.81005859375,
+        1.1552734375,
+        0.6591796875
+      ],
+      "tree": "39a6d3aa821b1913069e8954a205fe82f8bae55c",
+      "parents": [
+        "0907e788a01dc78a567ab2882c8089854e82f71a",
+        "bac99a6c95a7ead77a6d54caec1729efddda1342"
+      ],
+      "run_id": "48988200354",
+      "run_attempt": "1",
+      "budget_sha256": "75813e11e85523660c471f5a3e4c7ce3d29c328ed893fcb95db823c3e0f5ff4d",
+      "qemu": "QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)",
+      "host_kernel": "7.0.0-1020-azure",
+      "host_cpus": 4,
+      "launch_ns": 608754714167,
+      "prompt_ns": 621181552836,
+      "host_at_prompt": {
+        "user_ticks": 1290,
+        "system_ticks": 66,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 0,
+        "VmRSS_bytes": 136601600,
+        "VmHWM_bytes": 136601600
+      },
+      "elapsed_ns": 12426838669
+    },
+    {
+      "image_sha256": "a1883fa580d22278283a011098ff8f59ef6563a250817f60c89b5a2a093390be",
+      "revision": "a965faa75d72b22b8ab0d6a0f8b55363044ec035",
+      "trial": 1,
+      "passed": true,
+      "loadavg": [
+        1.6923828125,
+        1.16357421875,
+        0.669921875
+      ],
+      "tree": "39a6d3aa821b1913069e8954a205fe82f8bae55c",
+      "parents": [
+        "0907e788a01dc78a567ab2882c8089854e82f71a",
+        "bac99a6c95a7ead77a6d54caec1729efddda1342"
+      ],
+      "run_id": "48988200354",
+      "run_attempt": "1",
+      "budget_sha256": "75813e11e85523660c471f5a3e4c7ce3d29c328ed893fcb95db823c3e0f5ff4d",
+      "qemu": "QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)",
+      "host_kernel": "7.0.0-1020-azure",
+      "host_cpus": 4,
+      "launch_ns": 621242161576,
+      "prompt_ns": 633682116569,
+      "host_at_prompt": {
+        "user_ticks": 1279,
+        "system_ticks": 84,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 0,
+        "VmRSS_bytes": 138649600,
+        "VmHWM_bytes": 138649600
+      },
+      "elapsed_ns": 12439954993
+    },
+    {
+      "image_sha256": "a1883fa580d22278283a011098ff8f59ef6563a250817f60c89b5a2a093390be",
+      "revision": "a965faa75d72b22b8ab0d6a0f8b55363044ec035",
+      "trial": 2,
+      "passed": true,
+      "loadavg": [
+        1.666015625,
+        1.1748046875,
+        0.67919921875
+      ],
+      "tree": "39a6d3aa821b1913069e8954a205fe82f8bae55c",
+      "parents": [
+        "0907e788a01dc78a567ab2882c8089854e82f71a",
+        "bac99a6c95a7ead77a6d54caec1729efddda1342"
+      ],
+      "run_id": "48988200354",
+      "run_attempt": "1",
+      "budget_sha256": "75813e11e85523660c471f5a3e4c7ce3d29c328ed893fcb95db823c3e0f5ff4d",
+      "qemu": "QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)",
+      "host_kernel": "7.0.0-1020-azure",
+      "host_cpus": 4,
+      "launch_ns": 633757762117,
+      "prompt_ns": 647194660187,
+      "host_at_prompt": {
+        "user_ticks": 1259,
+        "system_ticks": 75,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 0,
+        "VmRSS_bytes": 139116544,
+        "VmHWM_bytes": 139116544
+      },
+      "elapsed_ns": 13436898070
+    },
+    {
+      "image_sha256": "a1883fa580d22278283a011098ff8f59ef6563a250817f60c89b5a2a093390be",
+      "revision": "a965faa75d72b22b8ab0d6a0f8b55363044ec035",
+      "trial": 3,
+      "passed": true,
+      "loadavg": [
+        1.51171875,
+        1.166015625,
+        0.6845703125
+      ],
+      "tree": "39a6d3aa821b1913069e8954a205fe82f8bae55c",
+      "parents": [
+        "0907e788a01dc78a567ab2882c8089854e82f71a",
+        "bac99a6c95a7ead77a6d54caec1729efddda1342"
+      ],
+      "run_id": "48988200354",
+      "run_attempt": "1",
+      "budget_sha256": "75813e11e85523660c471f5a3e4c7ce3d29c328ed893fcb95db823c3e0f5ff4d",
+      "qemu": "QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)",
+      "host_kernel": "7.0.0-1020-azure",
+      "host_cpus": 4,
+      "launch_ns": 647259430419,
+      "prompt_ns": 659689841465,
+      "host_at_prompt": {
+        "user_ticks": 1294,
+        "system_ticks": 73,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 0,
+        "VmRSS_bytes": 138739712,
+        "VmHWM_bytes": 138739712
+      },
+      "elapsed_ns": 12430411046
+    },
+    {
+      "image_sha256": "a1883fa580d22278283a011098ff8f59ef6563a250817f60c89b5a2a093390be",
+      "revision": "a965faa75d72b22b8ab0d6a0f8b55363044ec035",
+      "trial": 4,
+      "passed": true,
+      "loadavg": [
+        1.51318359375,
+        1.17724609375,
+        0.69384765625
+      ],
+      "tree": "39a6d3aa821b1913069e8954a205fe82f8bae55c",
+      "parents": [
+        "0907e788a01dc78a567ab2882c8089854e82f71a",
+        "bac99a6c95a7ead77a6d54caec1729efddda1342"
+      ],
+      "run_id": "48988200354",
+      "run_attempt": "1",
+      "budget_sha256": "75813e11e85523660c471f5a3e4c7ce3d29c328ed893fcb95db823c3e0f5ff4d",
+      "qemu": "QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)",
+      "host_kernel": "7.0.0-1020-azure",
+      "host_cpus": 4,
+      "launch_ns": 659749071134,
+      "prompt_ns": 672167341241,
+      "host_at_prompt": {
+        "user_ticks": 1289,
+        "system_ticks": 74,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 0,
+        "VmRSS_bytes": 138588160,
+        "VmHWM_bytes": 138588160
+      },
+      "elapsed_ns": 12418270107
+    }
+  ],
+  "samples": [
+    {
+      "profile": "linux",
+      "stage": 40,
+      "started_ns": 880393435828,
+      "elapsed_ns": 6950119273,
+      "cpu_seconds": 6.98,
+      "before": {
+        "user_ticks": 19608,
+        "system_ticks": 245,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10166272,
+        "VmRSS_bytes": 223260672,
+        "VmHWM_bytes": 223260672
+      },
+      "after": {
+        "user_ticks": 20300,
+        "system_ticks": 251,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10244096,
+        "VmRSS_bytes": 223330304,
+        "VmHWM_bytes": 223330304
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 41,
+      "started_ns": 887546716173,
+      "elapsed_ns": 5974505549,
+      "cpu_seconds": 6,
+      "before": {
+        "user_ticks": 20300,
+        "system_ticks": 251,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10244096,
+        "VmRSS_bytes": 223330304,
+        "VmHWM_bytes": 223330304
+      },
+      "after": {
+        "user_ticks": 20895,
+        "system_ticks": 256,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10244096,
+        "VmRSS_bytes": 223330304,
+        "VmHWM_bytes": 223330304
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 42,
+      "started_ns": 893724293078,
+      "elapsed_ns": 6704861555,
+      "cpu_seconds": 6.74,
+      "before": {
+        "user_ticks": 20896,
+        "system_ticks": 256,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10244096,
+        "VmRSS_bytes": 223330304,
+        "VmHWM_bytes": 223330304
+      },
+      "after": {
+        "user_ticks": 21564,
+        "system_ticks": 262,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10256384,
+        "VmRSS_bytes": 223330304,
+        "VmHWM_bytes": 223330304
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 44,
+      "started_ns": 900940894974,
+      "elapsed_ns": 7096047554,
+      "cpu_seconds": 7.16,
+      "before": {
+        "user_ticks": 21567,
+        "system_ticks": 262,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10256384,
+        "VmRSS_bytes": 223330304,
+        "VmHWM_bytes": 223330304
+      },
+      "after": {
+        "user_ticks": 22279,
+        "system_ticks": 266,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10260480,
+        "VmRSS_bytes": 223330304,
+        "VmHWM_bytes": 223330304
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 45,
+      "started_ns": 908242368667,
+      "elapsed_ns": 5991012524,
+      "cpu_seconds": 6.01,
+      "before": {
+        "user_ticks": 22279,
+        "system_ticks": 266,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10260480,
+        "VmRSS_bytes": 223330304,
+        "VmHWM_bytes": 223330304
+      },
+      "after": {
+        "user_ticks": 22876,
+        "system_ticks": 270,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10260480,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 46,
+      "started_ns": 914436761041,
+      "elapsed_ns": 6748124607,
+      "cpu_seconds": 6.79,
+      "before": {
+        "user_ticks": 22876,
+        "system_ticks": 271,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10260480,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "after": {
+        "user_ticks": 23552,
+        "system_ticks": 274,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10272768,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 48,
+      "started_ns": 921683201296,
+      "elapsed_ns": 6950966320,
+      "cpu_seconds": 6.99,
+      "before": {
+        "user_ticks": 23555,
+        "system_ticks": 274,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10272768,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "after": {
+        "user_ticks": 24248,
+        "system_ticks": 280,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10350592,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 49,
+      "started_ns": 928837301599,
+      "elapsed_ns": 6019752025,
+      "cpu_seconds": 6.05,
+      "before": {
+        "user_ticks": 24248,
+        "system_ticks": 280,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10350592,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "after": {
+        "user_ticks": 24849,
+        "system_ticks": 284,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10358784,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 50,
+      "started_ns": 935062518316,
+      "elapsed_ns": 6719200607,
+      "cpu_seconds": 6.76,
+      "before": {
+        "user_ticks": 24849,
+        "system_ticks": 285,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10358784,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "after": {
+        "user_ticks": 25519,
+        "system_ticks": 291,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10358784,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 52,
+      "started_ns": 942296675855,
+      "elapsed_ns": 7003946905,
+      "cpu_seconds": 7.05,
+      "before": {
+        "user_ticks": 25522,
+        "system_ticks": 292,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10358784,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "after": {
+        "user_ticks": 26223,
+        "system_ticks": 296,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10366976,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 53,
+      "started_ns": 949503895619,
+      "elapsed_ns": 5973905179,
+      "cpu_seconds": 6.02,
+      "before": {
+        "user_ticks": 26223,
+        "system_ticks": 296,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10366976,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "after": {
+        "user_ticks": 26821,
+        "system_ticks": 300,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10375168,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 54,
+      "started_ns": 955681062538,
+      "elapsed_ns": 6694418262,
+      "cpu_seconds": 6.74,
+      "before": {
+        "user_ticks": 26821,
+        "system_ticks": 300,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10375168,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "after": {
+        "user_ticks": 27488,
+        "system_ticks": 307,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10375168,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 56,
+      "started_ns": 962886462908,
+      "elapsed_ns": 6976333213,
+      "cpu_seconds": 7.02,
+      "before": {
+        "user_ticks": 27491,
+        "system_ticks": 308,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10375168,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "after": {
+        "user_ticks": 28188,
+        "system_ticks": 313,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10457088,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 57,
+      "started_ns": 970066090574,
+      "elapsed_ns": 5971652839,
+      "cpu_seconds": 6,
+      "before": {
+        "user_ticks": 28188,
+        "system_ticks": 313,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10457088,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "after": {
+        "user_ticks": 28784,
+        "system_ticks": 317,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10465280,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 58,
+      "started_ns": 976243454046,
+      "elapsed_ns": 6698035883,
+      "cpu_seconds": 6.74,
+      "before": {
+        "user_ticks": 28784,
+        "system_ticks": 317,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10465280,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "after": {
+        "user_ticks": 29451,
+        "system_ticks": 324,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10465280,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 60,
+      "started_ns": 983433753200,
+      "elapsed_ns": 6930725420,
+      "cpu_seconds": 7.01,
+      "before": {
+        "user_ticks": 29454,
+        "system_ticks": 325,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10465280,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "after": {
+        "user_ticks": 30150,
+        "system_ticks": 330,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10473472,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 61,
+      "started_ns": 990570577578,
+      "elapsed_ns": 6024951492,
+      "cpu_seconds": 6.06,
+      "before": {
+        "user_ticks": 30151,
+        "system_ticks": 330,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10473472,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "after": {
+        "user_ticks": 30754,
+        "system_ticks": 333,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10481664,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 62,
+      "started_ns": 996801242521,
+      "elapsed_ns": 6700752604,
+      "cpu_seconds": 6.73,
+      "before": {
+        "user_ticks": 30754,
+        "system_ticks": 333,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10481664,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "after": {
+        "user_ticks": 31422,
+        "system_ticks": 338,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10481664,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 64,
+      "started_ns": 1004005151120,
+      "elapsed_ns": 6996676637,
+      "cpu_seconds": 7.04,
+      "before": {
+        "user_ticks": 31425,
+        "system_ticks": 338,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10481664,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "after": {
+        "user_ticks": 32125,
+        "system_ticks": 342,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10563584,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 65,
+      "started_ns": 1011205291727,
+      "elapsed_ns": 5946144396,
+      "cpu_seconds": 5.97,
+      "before": {
+        "user_ticks": 32125,
+        "system_ticks": 343,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10563584,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "after": {
+        "user_ticks": 32718,
+        "system_ticks": 347,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10571776,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 66,
+      "started_ns": 1017354982623,
+      "elapsed_ns": 6692491025,
+      "cpu_seconds": 6.73,
+      "before": {
+        "user_ticks": 32718,
+        "system_ticks": 347,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10571776,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "after": {
+        "user_ticks": 33388,
+        "system_ticks": 350,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10571776,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 68,
+      "started_ns": 1024552243295,
+      "elapsed_ns": 6955434348,
+      "cpu_seconds": 7,
+      "before": {
+        "user_ticks": 33391,
+        "system_ticks": 351,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10571776,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "after": {
+        "user_ticks": 34087,
+        "system_ticks": 355,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10579968,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 69,
+      "started_ns": 1031711311238,
+      "elapsed_ns": 5975485595,
+      "cpu_seconds": 6,
+      "before": {
+        "user_ticks": 34087,
+        "system_ticks": 355,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10579968,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "after": {
+        "user_ticks": 34683,
+        "system_ticks": 359,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10588160,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 70,
+      "started_ns": 1037890264314,
+      "elapsed_ns": 6697115854,
+      "cpu_seconds": 6.73,
+      "before": {
+        "user_ticks": 34683,
+        "system_ticks": 359,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10588160,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "after": {
+        "user_ticks": 35353,
+        "system_ticks": 362,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10588160,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 72,
+      "started_ns": 1045097597306,
+      "elapsed_ns": 6950582866,
+      "cpu_seconds": 7.03,
+      "before": {
+        "user_ticks": 35356,
+        "system_ticks": 363,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10670080,
+        "VmRSS_bytes": 223342592,
+        "VmHWM_bytes": 223342592
+      },
+      "after": {
+        "user_ticks": 36052,
+        "system_ticks": 370,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10670080,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 73,
+      "started_ns": 1052251599545,
+      "elapsed_ns": 5969644571,
+      "cpu_seconds": 5.99,
+      "before": {
+        "user_ticks": 36052,
+        "system_ticks": 370,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10670080,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 36648,
+        "system_ticks": 373,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10678272,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 74,
+      "started_ns": 1058424748658,
+      "elapsed_ns": 6699881491,
+      "cpu_seconds": 6.75,
+      "before": {
+        "user_ticks": 36648,
+        "system_ticks": 374,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10678272,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 37321,
+        "system_ticks": 376,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10682368,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 76,
+      "started_ns": 1065622947890,
+      "elapsed_ns": 6956232250,
+      "cpu_seconds": 6.99,
+      "before": {
+        "user_ticks": 37324,
+        "system_ticks": 376,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10682368,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 38017,
+        "system_ticks": 382,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10682368,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 77,
+      "started_ns": 1072782662681,
+      "elapsed_ns": 5957573887,
+      "cpu_seconds": 5.99,
+      "before": {
+        "user_ticks": 38018,
+        "system_ticks": 382,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10682368,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 38614,
+        "system_ticks": 385,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10694656,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 78,
+      "started_ns": 1078943851712,
+      "elapsed_ns": 6707396108,
+      "cpu_seconds": 6.75,
+      "before": {
+        "user_ticks": 38615,
+        "system_ticks": 385,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10694656,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 39284,
+        "system_ticks": 391,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10772480,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 80,
+      "started_ns": 1086150044022,
+      "elapsed_ns": 6974577877,
+      "cpu_seconds": 7,
+      "before": {
+        "user_ticks": 39287,
+        "system_ticks": 392,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10772480,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 39982,
+        "system_ticks": 397,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10772480,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 81,
+      "started_ns": 1093328026120,
+      "elapsed_ns": 5957073748,
+      "cpu_seconds": 6,
+      "before": {
+        "user_ticks": 39983,
+        "system_ticks": 397,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10772480,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 40579,
+        "system_ticks": 401,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10784768,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 82,
+      "started_ns": 1099488726275,
+      "elapsed_ns": 6675570494,
+      "cpu_seconds": 6.73,
+      "before": {
+        "user_ticks": 40579,
+        "system_ticks": 401,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10784768,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 41247,
+        "system_ticks": 406,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10788864,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 84,
+      "started_ns": 1106677191256,
+      "elapsed_ns": 6973066629,
+      "cpu_seconds": 7.05,
+      "before": {
+        "user_ticks": 41250,
+        "system_ticks": 406,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10788864,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 41951,
+        "system_ticks": 410,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10788864,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 85,
+      "started_ns": 1113856306796,
+      "elapsed_ns": 6020543263,
+      "cpu_seconds": 6.05,
+      "before": {
+        "user_ticks": 41951,
+        "system_ticks": 410,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10788864,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 42551,
+        "system_ticks": 415,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10801152,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 86,
+      "started_ns": 1120080504313,
+      "elapsed_ns": 6645092810,
+      "cpu_seconds": 6.68,
+      "before": {
+        "user_ticks": 42551,
+        "system_ticks": 415,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10801152,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 43215,
+        "system_ticks": 419,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10878976,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 88,
+      "started_ns": 1127221045858,
+      "elapsed_ns": 6995119430,
+      "cpu_seconds": 7.05,
+      "before": {
+        "user_ticks": 43217,
+        "system_ticks": 420,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10878976,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 43920,
+        "system_ticks": 422,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10878976,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 89,
+      "started_ns": 1134419892884,
+      "elapsed_ns": 5978503948,
+      "cpu_seconds": 6.01,
+      "before": {
+        "user_ticks": 43920,
+        "system_ticks": 422,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10878976,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 44516,
+        "system_ticks": 427,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10891264,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 90,
+      "started_ns": 1140602060927,
+      "elapsed_ns": 6690332374,
+      "cpu_seconds": 6.74,
+      "before": {
+        "user_ticks": 44516,
+        "system_ticks": 427,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10891264,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 45187,
+        "system_ticks": 430,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10895360,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 92,
+      "started_ns": 1147791851754,
+      "elapsed_ns": 6926241362,
+      "cpu_seconds": 6.96,
+      "before": {
+        "user_ticks": 45190,
+        "system_ticks": 431,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10895360,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 45884,
+        "system_ticks": 433,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10903552,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 93,
+      "started_ns": 1154921797578,
+      "elapsed_ns": 5986032981,
+      "cpu_seconds": 6,
+      "before": {
+        "user_ticks": 45885,
+        "system_ticks": 433,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10903552,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 46479,
+        "system_ticks": 439,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10903552,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 94,
+      "started_ns": 1161111544364,
+      "elapsed_ns": 6662848801,
+      "cpu_seconds": 6.7,
+      "before": {
+        "user_ticks": 46480,
+        "system_ticks": 439,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10903552,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 47144,
+        "system_ticks": 445,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10985472,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 96,
+      "started_ns": 1168272536682,
+      "elapsed_ns": 7042630991,
+      "cpu_seconds": 7.11,
+      "before": {
+        "user_ticks": 47147,
+        "system_ticks": 446,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10985472,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 47854,
+        "system_ticks": 450,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10989568,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 97,
+      "started_ns": 1175518846629,
+      "elapsed_ns": 5970152214,
+      "cpu_seconds": 5.99,
+      "before": {
+        "user_ticks": 47854,
+        "system_ticks": 450,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10989568,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 48450,
+        "system_ticks": 453,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10989568,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 98,
+      "started_ns": 1181692798905,
+      "elapsed_ns": 6711176067,
+      "cpu_seconds": 6.75,
+      "before": {
+        "user_ticks": 48450,
+        "system_ticks": 454,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 10989568,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 49120,
+        "system_ticks": 459,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11001856,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 100,
+      "started_ns": 1188909585299,
+      "elapsed_ns": 6938030604,
+      "cpu_seconds": 7,
+      "before": {
+        "user_ticks": 49122,
+        "system_ticks": 460,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11001856,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 49817,
+        "system_ticks": 465,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11005952,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 101,
+      "started_ns": 1196054508432,
+      "elapsed_ns": 5984020809,
+      "cpu_seconds": 6.02,
+      "before": {
+        "user_ticks": 49817,
+        "system_ticks": 465,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11005952,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 50415,
+        "system_ticks": 469,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11005952,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 102,
+      "started_ns": 1202245363251,
+      "elapsed_ns": 6678023223,
+      "cpu_seconds": 6.73,
+      "before": {
+        "user_ticks": 50415,
+        "system_ticks": 469,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11005952,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 51086,
+        "system_ticks": 471,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11091968,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 104,
+      "started_ns": 1209435635939,
+      "elapsed_ns": 6964288385,
+      "cpu_seconds": 7,
+      "before": {
+        "user_ticks": 51089,
+        "system_ticks": 472,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11091968,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 51781,
+        "system_ticks": 480,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11096064,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 105,
+      "started_ns": 1216604484273,
+      "elapsed_ns": 6015567759,
+      "cpu_seconds": 6.05,
+      "before": {
+        "user_ticks": 51782,
+        "system_ticks": 480,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11096064,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 52372,
+        "system_ticks": 495,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11096064,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 106,
+      "started_ns": 1222823929132,
+      "elapsed_ns": 6614440819,
+      "cpu_seconds": 6.66,
+      "before": {
+        "user_ticks": 52372,
+        "system_ticks": 495,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11096064,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 53035,
+        "system_ticks": 498,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11108352,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 108,
+      "started_ns": 1229937486693,
+      "elapsed_ns": 6946560976,
+      "cpu_seconds": 7.03,
+      "before": {
+        "user_ticks": 53038,
+        "system_ticks": 498,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11108352,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 53737,
+        "system_ticks": 502,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11112448,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 109,
+      "started_ns": 1237087947751,
+      "elapsed_ns": 5993414840,
+      "cpu_seconds": 6,
+      "before": {
+        "user_ticks": 53738,
+        "system_ticks": 502,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11112448,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 54334,
+        "system_ticks": 506,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11112448,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 110,
+      "started_ns": 1243287973751,
+      "elapsed_ns": 6865630904,
+      "cpu_seconds": 6.93,
+      "before": {
+        "user_ticks": 54334,
+        "system_ticks": 506,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11112448,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 55020,
+        "system_ticks": 513,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11198464,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 112,
+      "started_ns": 1250660922372,
+      "elapsed_ns": 6960726535,
+      "cpu_seconds": 7,
+      "before": {
+        "user_ticks": 55023,
+        "system_ticks": 514,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11198464,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 55720,
+        "system_ticks": 517,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11202560,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 113,
+      "started_ns": 1257825624311,
+      "elapsed_ns": 5980178426,
+      "cpu_seconds": 6,
+      "before": {
+        "user_ticks": 55721,
+        "system_ticks": 517,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11202560,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 56319,
+        "system_ticks": 519,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11202560,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 114,
+      "started_ns": 1264009723738,
+      "elapsed_ns": 6736042021,
+      "cpu_seconds": 6.79,
+      "before": {
+        "user_ticks": 56319,
+        "system_ticks": 519,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11202560,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 56995,
+        "system_ticks": 522,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11214848,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 116,
+      "started_ns": 1271253749984,
+      "elapsed_ns": 6959985795,
+      "cpu_seconds": 6.99,
+      "before": {
+        "user_ticks": 56998,
+        "system_ticks": 523,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11214848,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 57690,
+        "system_ticks": 530,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11218944,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 117,
+      "started_ns": 1278417862174,
+      "elapsed_ns": 5975325127,
+      "cpu_seconds": 5.99,
+      "before": {
+        "user_ticks": 57690,
+        "system_ticks": 530,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11218944,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 58284,
+        "system_ticks": 535,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11218944,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 118,
+      "started_ns": 1284597202057,
+      "elapsed_ns": 6690615372,
+      "cpu_seconds": 6.74,
+      "before": {
+        "user_ticks": 58284,
+        "system_ticks": 536,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11218944,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 58945,
+        "system_ticks": 549,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11304960,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 120,
+      "started_ns": 1291803075117,
+      "elapsed_ns": 6945814973,
+      "cpu_seconds": 7.02,
+      "before": {
+        "user_ticks": 58948,
+        "system_ticks": 550,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11304960,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 59644,
+        "system_ticks": 556,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11309056,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 121,
+      "started_ns": 1298956084600,
+      "elapsed_ns": 5968657375,
+      "cpu_seconds": 6,
+      "before": {
+        "user_ticks": 59644,
+        "system_ticks": 556,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11309056,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 60241,
+        "system_ticks": 559,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11317248,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 122,
+      "started_ns": 1305128735420,
+      "elapsed_ns": 6747048614,
+      "cpu_seconds": 6.8,
+      "before": {
+        "user_ticks": 60241,
+        "system_ticks": 559,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11317248,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 60916,
+        "system_ticks": 564,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11317248,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 124,
+      "started_ns": 1312370871163,
+      "elapsed_ns": 6922126815,
+      "cpu_seconds": 6.95,
+      "before": {
+        "user_ticks": 60919,
+        "system_ticks": 564,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11317248,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 61608,
+        "system_ticks": 570,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11325440,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 125,
+      "started_ns": 1319497172445,
+      "elapsed_ns": 5972734321,
+      "cpu_seconds": 6,
+      "before": {
+        "user_ticks": 61609,
+        "system_ticks": 570,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11325440,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 62203,
+        "system_ticks": 576,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11407360,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 126,
+      "started_ns": 1325674449611,
+      "elapsed_ns": 6707048650,
+      "cpu_seconds": 6.75,
+      "before": {
+        "user_ticks": 62204,
+        "system_ticks": 576,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11407360,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 62874,
+        "system_ticks": 581,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11407360,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 128,
+      "started_ns": 1332895296734,
+      "elapsed_ns": 6972266948,
+      "cpu_seconds": 7.02,
+      "before": {
+        "user_ticks": 62877,
+        "system_ticks": 581,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11407360,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 63575,
+        "system_ticks": 585,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11415552,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 129,
+      "started_ns": 1340071548773,
+      "elapsed_ns": 6023646738,
+      "cpu_seconds": 6.03,
+      "before": {
+        "user_ticks": 63576,
+        "system_ticks": 585,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11415552,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 64177,
+        "system_ticks": 587,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11423744,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 130,
+      "started_ns": 1346299369334,
+      "elapsed_ns": 6648016114,
+      "cpu_seconds": 6.68,
+      "before": {
+        "user_ticks": 64177,
+        "system_ticks": 588,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11423744,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 64842,
+        "system_ticks": 591,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11423744,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 132,
+      "started_ns": 1353443488745,
+      "elapsed_ns": 6971334000,
+      "cpu_seconds": 7.05,
+      "before": {
+        "user_ticks": 64845,
+        "system_ticks": 591,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11423744,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 65544,
+        "system_ticks": 597,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11431936,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 133,
+      "started_ns": 1360618946581,
+      "elapsed_ns": 6010074945,
+      "cpu_seconds": 6.04,
+      "before": {
+        "user_ticks": 65545,
+        "system_ticks": 597,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11431936,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 66145,
+        "system_ticks": 601,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11583488,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 134,
+      "started_ns": 1366833191888,
+      "elapsed_ns": 6690503632,
+      "cpu_seconds": 6.74,
+      "before": {
+        "user_ticks": 66145,
+        "system_ticks": 601,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11583488,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 66813,
+        "system_ticks": 607,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11583488,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 136,
+      "started_ns": 1374035204814,
+      "elapsed_ns": 6988048159,
+      "cpu_seconds": 7.03,
+      "before": {
+        "user_ticks": 66814,
+        "system_ticks": 609,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11583488,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 67510,
+        "system_ticks": 616,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11591680,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 137,
+      "started_ns": 1381227428685,
+      "elapsed_ns": 5996867846,
+      "cpu_seconds": 6.01,
+      "before": {
+        "user_ticks": 67510,
+        "system_ticks": 616,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11591680,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 68106,
+        "system_ticks": 621,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11599872,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 138,
+      "started_ns": 1387428504753,
+      "elapsed_ns": 6690319921,
+      "cpu_seconds": 6.74,
+      "before": {
+        "user_ticks": 68106,
+        "system_ticks": 621,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11599872,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 68777,
+        "system_ticks": 624,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11599872,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 140,
+      "started_ns": 1394626958967,
+      "elapsed_ns": 6935606152,
+      "cpu_seconds": 6.96,
+      "before": {
+        "user_ticks": 68780,
+        "system_ticks": 625,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11599872,
+        "VmRSS_bytes": 223404032,
+        "VmHWM_bytes": 223404032
+      },
+      "after": {
+        "user_ticks": 69474,
+        "system_ticks": 627,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11608064,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 141,
+      "started_ns": 1401766828544,
+      "elapsed_ns": 5987020052,
+      "cpu_seconds": 6,
+      "before": {
+        "user_ticks": 69475,
+        "system_ticks": 627,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11608064,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "after": {
+        "user_ticks": 70073,
+        "system_ticks": 629,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11689984,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 142,
+      "started_ns": 1407958166182,
+      "elapsed_ns": 6713157588,
+      "cpu_seconds": 6.75,
+      "before": {
+        "user_ticks": 70073,
+        "system_ticks": 629,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11689984,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "after": {
+        "user_ticks": 70744,
+        "system_ticks": 633,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11689984,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 144,
+      "started_ns": 1415175672310,
+      "elapsed_ns": 6961926670,
+      "cpu_seconds": 7.03,
+      "before": {
+        "user_ticks": 70748,
+        "system_ticks": 634,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11698176,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "after": {
+        "user_ticks": 71447,
+        "system_ticks": 638,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11698176,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 145,
+      "started_ns": 1422342041165,
+      "elapsed_ns": 5973827286,
+      "cpu_seconds": 5.98,
+      "before": {
+        "user_ticks": 71448,
+        "system_ticks": 639,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11698176,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "after": {
+        "user_ticks": 72042,
+        "system_ticks": 643,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11706368,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 146,
+      "started_ns": 1428520257222,
+      "elapsed_ns": 6707586773,
+      "cpu_seconds": 6.74,
+      "before": {
+        "user_ticks": 72043,
+        "system_ticks": 643,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11706368,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "after": {
+        "user_ticks": 72711,
+        "system_ticks": 649,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11710464,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 148,
+      "started_ns": 1435724069762,
+      "elapsed_ns": 6972146655,
+      "cpu_seconds": 7.02,
+      "before": {
+        "user_ticks": 72714,
+        "system_ticks": 650,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11710464,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "after": {
+        "user_ticks": 73411,
+        "system_ticks": 655,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11710464,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 149,
+      "started_ns": 1442900320651,
+      "elapsed_ns": 6012470052,
+      "cpu_seconds": 6.04,
+      "before": {
+        "user_ticks": 73411,
+        "system_ticks": 655,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11710464,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "after": {
+        "user_ticks": 74012,
+        "system_ticks": 658,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11796480,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 150,
+      "started_ns": 1449117202662,
+      "elapsed_ns": 6691978377,
+      "cpu_seconds": 6.74,
+      "before": {
+        "user_ticks": 74013,
+        "system_ticks": 659,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11796480,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "after": {
+        "user_ticks": 74684,
+        "system_ticks": 662,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11800576,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 152,
+      "started_ns": 1456314290736,
+      "elapsed_ns": 6996578572,
+      "cpu_seconds": 7.04,
+      "before": {
+        "user_ticks": 74687,
+        "system_ticks": 662,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11800576,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "after": {
+        "user_ticks": 75389,
+        "system_ticks": 664,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11800576,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 153,
+      "started_ns": 1463515280058,
+      "elapsed_ns": 5976528018,
+      "cpu_seconds": 6.01,
+      "before": {
+        "user_ticks": 75390,
+        "system_ticks": 664,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11800576,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "after": {
+        "user_ticks": 75988,
+        "system_ticks": 667,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11812864,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 154,
+      "started_ns": 1469696210009,
+      "elapsed_ns": 6668088316,
+      "cpu_seconds": 6.71,
+      "before": {
+        "user_ticks": 75988,
+        "system_ticks": 667,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11812864,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "after": {
+        "user_ticks": 76657,
+        "system_ticks": 669,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11816960,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "passed": true
+    },
+    {
+      "profile": "linux",
+      "stage": 156,
+      "started_ns": 1476863859160,
+      "elapsed_ns": 6988049778,
+      "cpu_seconds": 7.06,
+      "before": {
+        "user_ticks": 76661,
+        "system_ticks": 669,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11816960,
+        "VmRSS_bytes": 223428608,
+        "VmHWM_bytes": 223428608
+      },
+      "after": {
+        "user_ticks": 77363,
+        "system_ticks": 673,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11816960,
+        "VmRSS_bytes": 223490048,
+        "VmHWM_bytes": 223490048
+      },
+      "passed": true
+    },
+    {
+      "profile": "windows",
+      "stage": 157,
+      "started_ns": 1484057611942,
+      "elapsed_ns": 6038098900,
+      "cpu_seconds": 6.06,
+      "before": {
+        "user_ticks": 77364,
+        "system_ticks": 673,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11816960,
+        "VmRSS_bytes": 223490048,
+        "VmHWM_bytes": 223490048
+      },
+      "after": {
+        "user_ticks": 77965,
+        "system_ticks": 678,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11902976,
+        "VmRSS_bytes": 223490048,
+        "VmHWM_bytes": 223490048
+      },
+      "passed": true
+    },
+    {
+      "profile": "macos",
+      "stage": 158,
+      "started_ns": 1490304575517,
+      "elapsed_ns": 6708742002,
+      "cpu_seconds": 6.74,
+      "before": {
+        "user_ticks": 77965,
+        "system_ticks": 678,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11902976,
+        "VmRSS_bytes": 223490048,
+        "VmHWM_bytes": 223490048
+      },
+      "after": {
+        "user_ticks": 78633,
+        "system_ticks": 684,
+        "ticks_per_second": 100,
+        "read_bytes": 0,
+        "write_bytes": 11907072,
+        "VmRSS_bytes": 223490048,
+        "VmHWM_bytes": 223490048
+      },
+      "passed": true
+    }
+  ],
+  "summary": [
+    {
+      "profile": "linux",
+      "count": 30,
+      "median_ns": 6963107527.5,
+      "p95_ns": 7042630991,
+      "range_ns": 173920739,
+      "max_cpu_s": 7.16
+    },
+    {
+      "profile": "windows",
+      "count": 30,
+      "median_ns": 5979341187,
+      "p95_ns": 6024951492,
+      "range_ns": 91954504,
+      "max_cpu_s": 6.06
+    },
+    {
+      "profile": "macos",
+      "count": 30,
+      "median_ns": 6697575868.5,
+      "p95_ns": 6748124607,
+      "range_ns": 251190085,
+      "max_cpu_s": 6.93
+    }
+  ]
+}
