@@ -236,7 +236,54 @@ class WarmMonitor:
             raise ValueError('Q9 host resource budget exceeded')
 
 
+def guest_probes(commands, required, trial_labels):
+    # Start after the last untimed warm-up. Keep serial output out of timed trials.
+    commands = list(commands)
+    required = dict(required)
+    warm = max(stage for stage, name in trial_labels.items() if name.startswith('warmup-'))
+    commands[warm] += (
+        '; rm -f /tmp/q9-stop; '
+        'fn q9idle {cat /dev/swap; ps; cat /proc/$pid/fd}; '
+        'sleep 2; q9idle >/tmp/q9-before; '
+        '@{while(! test -e /tmp/q9-stop){cat /dev/time; echo; cat /dev/swap /dev/sysstat; sleep 1}} '
+        '>/tmp/q9-series </dev/null & q9worker=$apid'
+    )
+    required[len(commands)] = 'Q9_GUEST_END'
+    commands.append(
+        'echo stop >/tmp/q9-stop; wait $q9worker; sleep 2; q9idle >/tmp/q9-after; '
+        'echo Q9_GUEST_BEGIN; cat /tmp/q9-before; echo Q9_SERIES; '
+        'cat /tmp/q9-series; echo Q9_IDLE_END; cat /tmp/q9-after; echo Q9_GUEST_END'
+    )
+    return commands, required
+
+
+def check_guest_probes(raw, path):
+    data = bytes(raw).replace(b'\r', b'')
+    if b'\nQ9_GUEST_BEGIN\n' not in data or b'\nQ9_GUEST_END\n' not in data:
+        raise ValueError('incomplete guest telemetry')
+    body = data.split(b'\nQ9_GUEST_BEGIN\n')[-1].split(b'\nQ9_GUEST_END\n')[0]
+    path.write_bytes(body)
+    before, rest = body.split(b'\nQ9_SERIES\n')
+    series, after = rest.split(b'\nQ9_IDLE_END\n')
+    pages = re.findall(rb'(?m)^(\d+)/\d+ user$', series)
+    cpus = re.findall(rb'(?m)^ *(\d+)(?: +\d+){9} *$', series)
+    if len(pages) < 2 or cpus != [b'0', b'1'] * len(pages):
+        raise ValueError('missing guest memory or per-CPU samples')
+
+    def used(snapshot):
+        size = int(re.search(rb'(?m)^(\d+) pagesize$', snapshot)[1])
+        return size * int(re.search(rb'(?m)^(\d+)/\d+ user$', snapshot)[1])
+
+    growth = used(after) - used(before)
+    print(json.dumps(dict(guest_samples=len(pages), cpu_rows=len(cpus),
+                          idle_growth_bytes=growth)), flush=True)
+    if growth > 32 * 1024**2:
+        raise ValueError('Q9 guest idle memory growth exceeded 32 MiB')
+
+
 def session(image,commands,out,label,timeout,required=None,resource=None,hardcut=False,fault_config=None,boot_controller='scsi',net_model='virtio-net-pci',keyboard=None,key_stages=None,boot_sample=None,trial_labels=None):
+    if trial_labels:
+        commands, required = guest_probes(commands, required, trial_labels)
     raw=bytearray();socketdir=tempfile.TemporaryDirectory(prefix='cw6-');ser=Path(socketdir.name)/'serial'
     cmd=['qemu-system-x86_64','-machine','pc,accel=tcg','-cpu','qemu64','-m','2048','-smp','2','-device','virtio-scsi-pci,id=scsi',
          '-drive',f'if=none,id=vd0,file={image},format=qcow2','-device','scsi-hd,drive=vd0,scsi-id=0','-device',f'{net_model},netdev=n0','-netdev','user,id=n0',
@@ -357,6 +404,7 @@ def session(image,commands,out,label,timeout,required=None,resource=None,hardcut
             client.close();socketdir.cleanup()
     if monitor_q9 and completed:
         monitor_q9.finish()
+        check_guest_probes(raw, out / (label + '-guest.log'))
     if not completed:raise RuntimeError(f'{label} QEMU stage incomplete: {stage}; tail: '+bytes(raw[-6000:]).decode('utf-8','replace'))
     return bytes(raw)
 
