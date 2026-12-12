@@ -10,7 +10,7 @@
 #define ZF 64U
 #define SF 128U
 #define OF 2048U
-typedef struct Decode { CwMachine *m; uint64_t start,cur; unsigned int rex,prefix,gs,addr32,locked; int error; } Decode;
+typedef struct Decode { CwMachine *m; const unsigned char *code; uint64_t start,cur; unsigned int rex,prefix,gs,addr32,locked; int error; } Decode;
 typedef struct Operand { int reg,high,rip;uint64_t at; } Operand;
 static uint64_t mask(unsigned int n) { return n==8?UINT64_MAX:(UINT64_C(1)<<(8*n))-1; }
 static uint64_t guest_read(Decode *d,uint64_t at,unsigned int n,unsigned int rights) {
@@ -33,15 +33,15 @@ static void writen(Decode *d,uint64_t at,unsigned int n,uint64_t v) {
 static uint64_t fetch(Decode *d,unsigned int n) {
     uint64_t v;
     if(d->cur-d->start+n>15){d->error=CW_OPCODE;return 0;}
-    /* Opcodes, prefixes and ModRM bytes need only one checked byte. */
-    if(n==1 && !d->error){
-        const unsigned char *byte=cw_memory(d->m,d->cur,1,CW_X);
-        d->cur++;
-        if(byte)return *byte;
-        d->error=CW_MEMORY;
-        return 0;
+    if(d->code && !d->error){
+        const unsigned char *bytes=d->code+(size_t)(d->cur-d->start);
+        unsigned int i;
+        v=bytes[0];
+        for(i=1;i<n;i++)v|=(uint64_t)bytes[i]<<(8*i);
+    }else{
+        /* Near section boundaries check only the bytes actually requested. */
+        v=guest_read(d,d->cur,n,CW_X);
     }
-    v=guest_read(d,d->cur,n,CW_X);
     d->cur+=n;
     return v;
 }
@@ -426,6 +426,9 @@ static int tick(CwMachine *m,int windows_bootstrap) {
     Decode d;Operand o,q;unsigned int op,n,reg=0,group=0,prefixes=0;
     uint64_t a,b,v,target=0;int jump=0;
     d.rex=d.prefix=d.gs=d.addr32=d.locked=0;d.error=0;d.m=m;d.start=d.cur=m->ip;
+    /* Validate the maximum x86 instruction span once per tick. The pointer
+       expires with this decode, before any subsequent instruction or API. */
+    d.code=cw_memory(m,m->ip,15,CW_X);
     op=(unsigned int)fetch(&d,1);
     while((op>=0x40 && op<=0x4f) || op==0x66 || op==0xf2 || op==0xf3 || op==0x65 || op==0x67 || op==0x2e || op==0xf0) {
         if(++prefixes>14){d.error=CW_OPCODE;break;}
