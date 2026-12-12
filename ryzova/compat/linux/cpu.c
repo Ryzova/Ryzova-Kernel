@@ -13,10 +13,8 @@ typedef struct Operand {
     int reg, high, rip;
     uint64_t address;
 } Operand;
-static uint64_t mask(unsigned int size)
-{
-    return size==8 ? UINT64_MAX : (UINT64_C(1)<<(size*8))-1;
-}
+/* 6c emits a call for the width mask in the instruction loop. */
+#define mask(width) ((width)==8 ? UINT64_MAX : (UINT64_C(1)<<((width)*8))-1)
 static uint64_t load(Cpu *c,uint64_t at,unsigned int size,unsigned int flags)
 {
     uint64_t v=0;
