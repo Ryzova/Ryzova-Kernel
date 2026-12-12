@@ -1,0 +1,89 @@
+name: Q9 paired AMD64 jq diagnosis
+on:
+  push:
+    branches: [qualification/q9-cold-boot]
+    paths: ['.github/workflows/q9-paired-jq.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - name: Install isolated QEMU dependencies
+        timeout-minutes: 8
+        run: |
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -qq
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends qemu-system-x86 qemu-utils file mtools
+      - name: Restore checksum-pinned 9front QEMU input image
+        id: upstream-guest-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: 9front.qcow2.gz
+          key: ryzova-9front-11952-amd64-qcow2-gz-3c1b57c4b609525e76cb0abac48bc657f71187fd3506674dba4e49b42141729c
+      - name: Fetch and verify 9front native build guest image
+        run: |
+          set -euo pipefail
+          if ! test -f 9front.qcow2.gz; then
+            curl --fail --location --retry 3 --retry-all-errors --retry-delay 5 \
+              --connect-timeout 25 --max-time 900 \
+              https://build.9front.org/release/9front-11952.amd64.qcow2.gz -o 9front.qcow2.gz.partial
+            mv 9front.qcow2.gz.partial 9front.qcow2.gz
+          fi
+          echo '3c1b57c4b609525e76cb0abac48bc657f71187fd3506674dba4e49b42141729c  9front.qcow2.gz' | sha256sum -c -
+          gzip -t 9front.qcow2.gz
+      - name: Prepare shared read-only input
+        id: input
+        run: |
+          gzip -dc 9front.qcow2.gz > 9front.qcow2
+          chmod a-w 9front.qcow2
+          lscpu
+          qemu-system-x86_64 --version
+      - uses: actions/checkout@v4
+        if: ${{ !cancelled() && steps.input.outcome == 'success' }}
+        id: baseline
+        with:
+          ref: 55c9270c565549e66564ee7279037594d33cdad2
+          path: baseline
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build and measure baseline
+        if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
+        working-directory: baseline
+        timeout-minutes: 50
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          bash scripts/verify-foundation.sh
+          qemu-img create -f qcow2 -F qcow2 -b "$GITHUB_WORKSPACE/9front.qcow2" native-build-overlay.qcow2
+          python3 scripts/phase3-native-build.py native-build-overlay.qcow2
+          sha256sum native-build-overlay.qcow2
+          cat /proc/loadavg
+          python3 scripts/u1_jq.py native-build-overlay.qcow2 2>&1 | tee ../baseline-jq.log
+      - uses: actions/checkout@v4
+        if: ${{ !cancelled() && steps.input.outcome == 'success' }}
+        id: candidate
+        with:
+          ref: bac99a6c95a7ead77a6d54caec1729efddda1342
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build and measure candidate
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        working-directory: candidate
+        timeout-minutes: 50
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          bash scripts/verify-foundation.sh
+          qemu-img create -f qcow2 -F qcow2 -b "$GITHUB_WORKSPACE/9front.qcow2" native-build-overlay.qcow2
+          python3 scripts/phase3-native-build.py native-build-overlay.qcow2
+          sha256sum native-build-overlay.qcow2
+          cat /proc/loadavg
+          python3 scripts/u1_jq.py native-build-overlay.qcow2 2>&1 | tee ../candidate-jq.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: q9-paired-jq-logs
+          path: '*-jq.log'
+          if-no-files-found: error
