@@ -241,14 +241,18 @@ def guest_probes(commands, required, trial_labels):
     commands = list(commands)
     required = dict(required)
     warm = max(stage for stage, name in trial_labels.items() if name.startswith('warmup-'))
-    commands[warm] += (
-        '; rm -f /tmp/q9-stop; '
-        'fn q9idle {cat /dev/swap; ps; cat /proc/$pid/fd}; '
-        'sleep 2; q9idle >/tmp/q9-before; '
-        '@{while(! test -e /tmp/q9-stop){cat /dev/time; echo; cat /dev/swap /dev/sysstat; sleep 1}} '
-        '>/tmp/q9-series </dev/null & q9worker=$apid; '
-        'sleep 2; test -s /tmp/q9-series && echo Q9_SAMPLING'
-    )
+    # Install short rc definitions before the warmup. Sending the full sampler
+    # inline on the workload line lost bytes in the guest console.
+    setup = [
+        'fn q9idle {cat /dev/swap; ps; cat /proc/$pid/fd}',
+        'fn q9sample {cat /dev/time; echo; cat /dev/swap /dev/sysstat}',
+        'fn q9loop {while(! test -e /tmp/q9-stop){q9sample; sleep 1}}',
+        'rm -f /tmp/q9-stop',
+    ]
+    commands[warm] = '\n'.join(setup + [commands[warm],
+        'sleep 2; q9idle >/tmp/q9-before',
+        'q9loop >/tmp/q9-series </dev/null & q9worker=$apid',
+        'sleep 2; test -s /tmp/q9-series && echo Q9_SAMPLING'])
     required[len(commands)] = 'Q9_GUEST_END'
     commands.append(
         'echo stop >/tmp/q9-stop; wait $q9worker; sleep 2; q9idle >/tmp/q9-after; '
@@ -359,6 +363,22 @@ def session(image,commands,out,label,timeout,required=None,resource=None,hardcut
                     # Pace only the two long, untimed probe commands.
                     probe = trial_labels and stage in (probe_start, len(commands)-1)
                     chunk = 1 if probe else 8
+                    if probe and stage == probe_start:
+                        parts = line.split(b'\n')
+                        for index, part in enumerate(parts[:-1]):
+                            receipt = 'Q9_SETUP_PART_' + str(index)
+                            setup_line = part + b'; echo ' + receipt.encode() + b'\r'
+                            for byte in setup_line:
+                                client.sendall(bytes([byte]))
+                                time.sleep(.01)
+                            mark = len(raw)
+                            deadline = time.monotonic() + 60
+                            while not standalone(bytes(raw[mark:]), receipt):
+                                if time.monotonic() >= deadline:
+                                    raise TimeoutError(receipt)
+                                if select.select([client], [], [], .2)[0]:
+                                    raw.extend(client.recv(4096))
+                        line = parts[-1]
                     for offset in range(0,len(line),chunk):
                         client.sendall(line[offset:offset+chunk]);time.sleep(.01)
                     if key_stages and stage in key_stages:
