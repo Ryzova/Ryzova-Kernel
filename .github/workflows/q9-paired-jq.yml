@@ -57,6 +57,11 @@ jobs:
           bash scripts/verify-foundation.sh
           qemu-img create -f qcow2 -F qcow2 -b "$GITHUB_WORKSPACE/9front.qcow2" native-build-overlay.qcow2
           python3 scripts/phase3-native-build.py native-build-overlay.qcow2
+          python3 -m venv "$RUNNER_TEMP/zig-${PWD##*/}"
+          zig_python="$RUNNER_TEMP/zig-${PWD##*/}/bin/python"
+          "$zig_python" -m pip install ziglang==0.13.0
+          "$zig_python" scripts/terminal_devloop.py native-build-overlay.qcow2
+          test -s artifacts/phase3/terminal-builds/linux/app
           sha256sum native-build-overlay.qcow2
           cat /proc/loadavg
           python3 scripts/u1_jq.py native-build-overlay.qcow2 2>&1 | tee ../baseline-jq.log
@@ -78,6 +83,11 @@ jobs:
           bash scripts/verify-foundation.sh
           qemu-img create -f qcow2 -F qcow2 -b "$GITHUB_WORKSPACE/9front.qcow2" native-build-overlay.qcow2
           python3 scripts/phase3-native-build.py native-build-overlay.qcow2
+          python3 -m venv "$RUNNER_TEMP/zig-${PWD##*/}"
+          zig_python="$RUNNER_TEMP/zig-${PWD##*/}/bin/python"
+          "$zig_python" -m pip install ziglang==0.13.0
+          "$zig_python" scripts/terminal_devloop.py native-build-overlay.qcow2
+          test -s artifacts/phase3/terminal-builds/linux/app
           sha256sum native-build-overlay.qcow2
           cat /proc/loadavg
           python3 scripts/u1_jq.py native-build-overlay.qcow2 2>&1 | tee ../candidate-jq.log
