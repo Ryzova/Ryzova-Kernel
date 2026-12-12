@@ -246,7 +246,8 @@ def guest_probes(commands, required, trial_labels):
         'fn q9idle {cat /dev/swap; ps; cat /proc/$pid/fd}; '
         'sleep 2; q9idle >/tmp/q9-before; '
         '@{while(! test -e /tmp/q9-stop){cat /dev/time; echo; cat /dev/swap /dev/sysstat; sleep 1}} '
-        '>/tmp/q9-series </dev/null & q9worker=$apid'
+        '>/tmp/q9-series </dev/null & q9worker=$apid; '
+        'sleep 2; test -s /tmp/q9-series && echo Q9_SAMPLING'
     )
     required[len(commands)] = 'Q9_GUEST_END'
     commands.append(
@@ -263,7 +264,13 @@ def check_guest_probes(raw, path):
         raise ValueError('incomplete guest telemetry')
     body = data.split(b'\nQ9_GUEST_BEGIN\n')[-1].split(b'\nQ9_GUEST_END\n')[0]
     path.write_bytes(body)
+    if body.count(b'\nQ9_SERIES\n') != 1 or body.count(b'\nQ9_IDLE_END\n') != 1:
+        raise ValueError('missing or duplicate guest telemetry boundary')
     before, rest = body.split(b'\nQ9_SERIES\n')
+    if rest.startswith(b'Q9_IDLE_END\n'):
+        raise ValueError('empty guest telemetry series')
+    if b'\nQ9_IDLE_END\n' not in rest:
+        raise ValueError('out-of-order guest telemetry boundaries')
     series, after = rest.split(b'\nQ9_IDLE_END\n')
     pages = re.findall(rb'(?m)^(\d+)/\d+ user$', series)
     cpus = re.findall(rb'(?m)^ *(\d+)(?: +\d+){9} *$', series)
@@ -283,6 +290,7 @@ def check_guest_probes(raw, path):
 
 def session(image,commands,out,label,timeout,required=None,resource=None,hardcut=False,fault_config=None,boot_controller='scsi',net_model='virtio-net-pci',keyboard=None,key_stages=None,boot_sample=None,trial_labels=None):
     if trial_labels:
+        probe_start = max(i for i, name in trial_labels.items() if name.startswith('warmup-'))
         commands, required = guest_probes(commands, required, trial_labels)
     raw=bytearray();socketdir=tempfile.TemporaryDirectory(prefix='cw6-');ser=Path(socketdir.name)/'serial'
     cmd=['qemu-system-x86_64','-machine','pc,accel=tcg','-cpu','qemu64','-m','2048','-smp','2','-device','virtio-scsi-pci,id=scsi',
@@ -348,8 +356,11 @@ def session(image,commands,out,label,timeout,required=None,resource=None,hardcut
                         started_ns = time.monotonic_ns()
                     line=(commands[stage]+f'; echo CW6_STAGE_{stage}\r').encode()
                     # The emulated UART/guest console can lose burst input.
-                    for offset in range(0,len(line),8):
-                        client.sendall(line[offset:offset+8]);time.sleep(.01)
+                    # Pace only the two long, untimed probe commands.
+                    probe = trial_labels and stage in (probe_start, len(commands)-1)
+                    chunk = 1 if probe else 8
+                    for offset in range(0,len(line),chunk):
+                        client.sendall(line[offset:offset+chunk]);time.sleep(.01)
                     if key_stages and stage in key_stages:
                         deadline = time.monotonic() + 10
                         while not standalone(bytes(raw[-8192:]), 'H3_INPUT_READY'):
@@ -387,6 +398,8 @@ def session(image,commands,out,label,timeout,required=None,resource=None,hardcut
                         print(json.dumps(row), flush=True)
                         trial = None
                     if required and stage in required and not standalone(tail,required[stage]):raise RuntimeError(label+' failed: '+required[stage]+' '+bytes(raw[-10000:]).decode('utf-8','replace'))
+                    if trial_labels and stage == probe_start and not standalone(tail, 'Q9_SAMPLING'):
+                        raise RuntimeError('Q9 sampler startup failed: ' + tail[-1200:].decode(errors='replace'))
                     if stage==len(commands)-1:completed=True;break
                     # Require the shell prompt after the standalone marker.
                     marker=re.search(rb'(?:^|\r?\n)CW6_STAGE_'+str(stage).encode()+rb'\r?\n',tail)
