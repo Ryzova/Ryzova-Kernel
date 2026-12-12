@@ -8,15 +8,13 @@
 #define SF 128U
 #define OF 2048U
 typedef RyzCpu Cpu;
-static uint32_t cpu_limit(Cpu *c){return c->result->instruction_limit?c->result->instruction_limit:RYZ_PROCESS_STEPS;}
+#define CPU_LIMIT(c) ((c)->result->instruction_limit ? (c)->result->instruction_limit : RYZ_PROCESS_STEPS)
 typedef struct Operand {
     int reg, high, rip;
     uint64_t address;
 } Operand;
-static uint64_t mask(unsigned int size)
-{
-    return size==8 ? UINT64_MAX : (UINT64_C(1)<<(size*8))-1;
-}
+/* 6c emits a call for the width mask in the instruction loop. */
+#define mask(width) ((width)==8 ? UINT64_MAX : (UINT64_C(1)<<((width)*8))-1)
 static uint64_t load(Cpu *c,uint64_t at,unsigned int size,unsigned int flags)
 {
     uint64_t v=0;
@@ -61,12 +59,19 @@ static void store(Cpu *c,uint64_t at,unsigned int size,uint64_t v)
 static uint64_t fetch(Cpu *c,unsigned int n)
 {
     uint64_t v,off=c->cur-c->m->base;
-    /* Single-byte opcode fetch. Keep mapped-file refresh and fault handling
-       on the general path, and recheck page permissions on every byte. */
-    if(n==1 && !c->m->file_count && c->cur>=c->m->base && off<c->m->size &&
-       (c->m->pages[off/RYZ_PAGE]&(RYZ_MAP|RYZ_EXEC))==(RYZ_MAP|RYZ_EXEC))
-        v=c->m->bytes[(size_t)off];
-    else
+    /* Immediates wholly within one executable page need one bounds check.
+       Mapped files and crossing-page reads use the general memory path. */
+    if(!c->m->file_count && c->cur>=c->m->base && off<c->m->size &&
+       n<=c->m->size-off && n<=RYZ_PAGE-off%RYZ_PAGE &&
+       (c->m->pages[off/RYZ_PAGE]&(RYZ_MAP|RYZ_EXEC))==(RYZ_MAP|RYZ_EXEC) &&
+       (n==1 || n==2 || n==4 || n==8)){
+        unsigned char *p=c->m->bytes+(size_t)off;
+        v=p[0];
+        if(n>=2)v|=(uint64_t)p[1]<<8;
+        if(n>=4)v|=(uint64_t)p[2]<<16|(uint64_t)p[3]<<24;
+        if(n==8)v|=(uint64_t)p[4]<<32|(uint64_t)p[5]<<40|
+                   (uint64_t)p[6]<<48|(uint64_t)p[7]<<56;
+    }else
         v=load(c,c->cur,n,RYZ_EXEC);
     c->cur+=n;
     if(c->cur-c->ip>15) c->fault=1;
@@ -85,8 +90,18 @@ static Operand decode(Cpu *c,unsigned int *reg,unsigned int *group,unsigned int 
     Operand o;
     *group=(b>>3)&7;
     *reg=*group+((c->rex&4)?8:0);
-    if(mod==3) return regop(c,rm+((c->rex&1)?8:0),size);
-    o.high=o.rip=0;o.address=0; o.reg=-1;
+    o.high=o.rip=0;
+    o.address=0;
+    if(mod==3){
+        /* Build the register operand directly in the decode result. */
+        o.reg=(int)(rm+((c->rex&1)?8:0));
+        if(size==1 && !c->rex_present && o.reg>=4 && o.reg<8){
+            o.reg-=4;
+            o.high=1;
+        }
+        return o;
+    }
+    o.reg=-1;
     if(rm==4){
         sib=(unsigned int)fetch(c,1); base=sib&7; index=(sib>>3)&7; scale=sib>>6;
         if(index!=4 || (c->rex&2)) o.address=c->r[index+((c->rex&2)?8:0)]<<scale;
@@ -483,7 +498,7 @@ opcode:
     case 0xa4: case 0xa5: case 0xaa: case 0xab: {
         uint64_t iterations=c->repeat?c->r[1]:1, j, delta;
         if(op==0xaa || op==0xa4)size=1;
-        if(iterations>cpu_limit(c)-c->result->executed_steps)
+        if(iterations>CPU_LIMIT(c)-c->result->executed_steps)
             return RYZ_VM_STEP_LIMIT;
         delta=(c->flags&1024)?(uint64_t)-(int64_t)size:size;
         for(j=0;j<iterations;j++){
@@ -927,7 +942,7 @@ void ryz_cpu_init(RyzCpu *c,RyzLinuxProcess *p,RyzLinuxMemory *m,uint64_t entry,
 int ryz_cpu_tick(RyzCpu *c)
 {
     int rv;
-    if(c->result->executed_steps>=cpu_limit(c))return RYZ_VM_STEP_LIMIT;
+    if(c->result->executed_steps>=CPU_LIMIT(c))return RYZ_VM_STEP_LIMIT;
     if(c->m->file_dirty)ryz_memory_commit(c->m,1);
     c->m->bus_valid=0;
     c->result->last_rip=c->ip;c->result->executed_steps++;c->extra_steps=0;
