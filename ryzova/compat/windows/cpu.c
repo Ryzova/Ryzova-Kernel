@@ -33,7 +33,17 @@ static void writen(Decode *d,uint64_t at,unsigned int n,uint64_t v) {
 static uint64_t fetch(Decode *d,unsigned int n) {
     uint64_t v;
     if(d->cur-d->start+n>15){d->error=CW_OPCODE;return 0;}
-    v=guest_read(d,d->cur,n,CW_X);d->cur+=n;return v;
+    /* Opcodes, prefixes and ModRM bytes need only one checked byte. */
+    if(n==1 && !d->error){
+        const unsigned char *byte=cw_memory(d->m,d->cur,1,CW_X);
+        d->cur++;
+        if(byte)return *byte;
+        d->error=CW_MEMORY;
+        return 0;
+    }
+    v=guest_read(d,d->cur,n,CW_X);
+    d->cur+=n;
+    return v;
 }
 static Operand regop(Decode *d,unsigned int reg,unsigned int n) {
     Operand o;o.high=o.rip=0;o.at=0;o.reg=(int)reg;
@@ -44,7 +54,14 @@ static Operand operand(Decode *d,unsigned int *reg,unsigned int *group,unsigned 
     unsigned int b=(unsigned int)fetch(d,1),mod=b>>6,rm=b&7,sib,base,index;
     Operand o;o.high=o.rip=0;o.at=0;o.reg=-1;
     *group=(b>>3)&7;*reg=*group+((d->rex&4)?8:0);
-    if(mod==3)return regop(d,rm+((d->rex&1)?8:0),n);
+    if(mod==3){
+        o.reg=(int)(rm+((d->rex&1)?8:0));
+        if(n==1 && !d->rex && rm>=4){
+            o.reg-=4;
+            o.high=1;
+        }
+        return o;
+    }
     if(rm==4) {
         sib=(unsigned int)fetch(d,1);base=sib&7;index=(sib>>3)&7;
         if(index!=4 || (d->rex&2))o.at=d->m->r[index+((d->rex&2)?8:0)]<<(sib>>6);
