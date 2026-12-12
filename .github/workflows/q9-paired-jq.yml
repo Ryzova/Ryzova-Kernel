@@ -43,7 +43,7 @@ jobs:
         if: ${{ !cancelled() && steps.input.outcome == 'success' }}
         id: baseline
         with:
-          ref: 55c9270c565549e66564ee7279037594d33cdad2
+          ref: cdf076dd0694f8c1cce47cf68c00c84851e2f6f1
           path: baseline
           fetch-depth: 0
           persist-credentials: false
@@ -69,7 +69,7 @@ jobs:
         if: ${{ !cancelled() && steps.input.outcome == 'success' }}
         id: candidate
         with:
-          ref: bac99a6c95a7ead77a6d54caec1729efddda1342
+          ref: c3a2eb8fdefdf0d580287f8700fd4e775ed1f786
           path: candidate
           fetch-depth: 0
           persist-credentials: false
@@ -95,5 +95,10 @@ jobs:
         if: always()
         with:
           name: q9-paired-jq-logs
-          path: '*-jq.log'
+          path: |
+            *-jq.log
+            baseline/artifacts/**/*-samples.jsonl
+            candidate/artifacts/**/*-samples.jsonl
+            baseline/artifacts/**/*-host.jsonl
+            candidate/artifacts/**/*-host.jsonl
           if-no-files-found: error
