@@ -37,6 +37,7 @@ fn ryz-help {
 		echo 'ryz system name'
 	case shell
 		echo 'ryz shell (exit returns to rc)'
+		echo 'ryz shell -i (interactive ANSI console, exit restores rc)'
 	case script
 		echo 'ryz script FILE'
 	case cmd
@@ -73,6 +74,31 @@ fn ryz-cmd {
 			echo 'unsupported command syntax for' $"ryzworkflow >[1=2]
 			status=syntax
 		}
+	}
+}
+fn ryz-editloop {
+	ryzhist=() ryzlast='' ryzbatch=() ryzitem=() ryzreading=yes {
+		while(~ $ryzreading yes){
+			ifs='
+' {ryzbatch=`{/bin/ryzline $ryzhist}}
+			if(~ $#ryzbatch 0) ryzreading=no
+			if not if(! ~ $ryzbatch($#ryzbatch) RYZ_LINE) ryzreading=no
+			if not {
+				while(~ $ryzreading yes && ! ~ $#ryzbatch 1){
+					ryzitem=$ryzbatch(1)
+					ryzbatch=$ryzbatch(2-)
+					if(~ $ryzitem exit) ryzreading=no
+					if not {
+						ryzhist=($ryzhist $ryzitem)
+						if(~ $#ryzhist 33) ryzhist=$ryzhist(2-)
+						ryzhist=() ryzbatch=() {ryz-cmd $ryzitem}
+						ryzlast=$status
+						if(~ $ryzitem 'ryz stop' && ~ $"ryzlast '') ryzreading=no
+					}
+				}
+			}
+		}
+		status=$ryzlast
 	}
 }
 fn ryz-readloop {
@@ -350,6 +376,10 @@ fn ryz {
 		}
 	case shell
 		if(~ $#* 1) ryz-readloop shell
+		if not if(~ $#* 2 && ~ $2 -i) @{
+			if(~ $"ryzsession active) ryz-editloop
+			if not {ryz start && ryz-editloop}
+		}
 		if not ryz-usage shell
 	case script
 		if(~ $#* 2) @{ryz-readloop script <$2}
