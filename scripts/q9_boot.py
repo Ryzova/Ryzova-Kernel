@@ -12,6 +12,23 @@ import tempfile
 from compact_windows_w6_native import session
 
 
+def host_context(root=Path('/')):
+    """Record runner characteristics before the guest timer starts."""
+    def read(path):
+        try:
+            return (root / path).read_text().strip() or None
+        except OSError:
+            return None
+
+    cpu = (read('proc/cpuinfo') or '').split('\n\n', 1)[0]
+    fields = dict(line.split(':', 1) for line in cpu.splitlines() if ':' in line)
+    identity = {key.strip(): value.strip() for key, value in fields.items()
+                if key.strip() in ('model name', 'vendor_id', 'cpu family', 'model', 'stepping')}
+    return dict(host_arch=os.uname().machine, host_cpu_identity=identity or None,
+                host_cpu_max=read('sys/fs/cgroup/cpu.max'),
+                host_cpu_set=read('sys/fs/cgroup/cpuset.cpus.effective'))
+
+
 def main(image, out):
     image = image.resolve(strict=True)
     out.mkdir(parents=True, exist_ok=False)
@@ -26,7 +43,8 @@ def main(image, out):
                        budget_sha256=hashlib.sha256(budget.read_bytes()).hexdigest(),
                        qemu=subprocess.check_output(['qemu-system-x86_64', '--version'],
                                                     text=True).splitlines()[0],
-                       host_kernel=os.uname().release, host_cpus=os.cpu_count())
+                       host_kernel=os.uname().release, host_cpus=os.cpu_count(),
+                       **host_context())
     times = []
     for index in range(5):
         label = f'q9-boot-{index}'
