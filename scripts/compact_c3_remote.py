@@ -41,6 +41,21 @@ def ip(*args):
     subprocess.run(["sudo", "-n", "ip", *args], check=True, capture_output=True, timeout=10)
 
 
+def namespace_blocker():
+    """Probe the same privileged operation as the fixture before building."""
+    namespace = "ryz-probe-" + secrets.token_hex(8)
+    try:
+        ip("netns", "add", namespace)
+    except FileNotFoundError:
+        return "sudo is missing. C3 requires passwordless sudo and ip netns support."
+    except subprocess.CalledProcessError as error:
+        detail = (error.stderr or b"").decode(errors="replace").strip()
+        return f"sudo -n ip netns add failed (exit {error.returncode}) {detail}"
+    # A failed cleanup must stop the run immediately.
+    ip("netns", "del", namespace)
+    return None
+
+
 def delete(*args):
     subprocess.run(["sudo", "-n", "ip", *args], capture_output=True, timeout=10)
 
