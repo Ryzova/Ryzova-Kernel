@@ -32,7 +32,7 @@ from ryzova.remote.phase7_fixture import Ephemeral9PTLSFixture
 from phase7_secure_closeout import gateway_metrics_report
 from phase7_native_guest_tls import commands as native_tls_commands, inspect as inspect_native_tls
 from phase8_guest_identity import commands as guest_identity_commands, inspect as inspect_guest_identity
-from compact_c3_remote import linux_commands as c3_commands, linux_result as inspect_c3, mount_commands as c3_mount, route_fixture as c3_fixture, transport_evidence as c3_transport, recovery_commands as c3_recovery
+from compact_c3_remote import namespace_blocker, linux_commands as c3_commands, linux_result as inspect_c3, mount_commands as c3_mount, route_fixture as c3_fixture, transport_evidence as c3_transport, recovery_commands as c3_recovery
 from compact_c1_linux_jq import native_fixtures as c1_fixtures, native_commands as c1_commands, inspect_native as inspect_c1
 from phase9_compact_native import commands as compact_commands, fixtures as compact_fixtures, inspect as inspect_compact
 from phase9_linux_environment import commands as environment_commands, fixtures as environment_fixtures, payload as environment_payload, inspect as inspect_environment
@@ -61,6 +61,17 @@ MON = OUT / "monitor.sock"
 ARCHIVE = OUT / "kernel-source.tar.gz"
 GUEST_IMAGE = Path(sys.argv[1]).resolve()
 SOURCE_SHA = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+
+preflight = OUT / "c3-preflight.json"
+preflight.unlink(missing_ok=True)
+blocker = namespace_blocker()
+preflight.write_text(json.dumps({
+    "source_sha": SOURCE_SHA,
+    "namespace_probe": "blocked" if blocker else "available",
+    "reason": blocker,
+}, indent=2) + "\n")
+if blocker:
+    print(f"C3 BLOCKED: {blocker} Continuing only through native build verification.", flush=True)
 
 subprocess.run(["tar", "--format=ustar", "--transform=s,^ryzova/compat/linux,sys/src/cmd/compact-linux,", "-czf", str(ARCHIVE), "-C", str(ROOT), "sys/src/9", "sys/include", "amd64/include", "arm64/include", "sys/src/cmd/aux/kbdfs", "sys/src/cmd/nusb", "sys/src/cmd/ryzpkg", "sys/src/cmd/ryzsvc", "sys/src/cmd/ryzctl", "sys/src/cmd/ryzline", "rc/lib/ryz-run-package", "rc/bin/ryzrestore", "ryzova/compat/linux", "rc/lib/rcmain", "rc/lib/ryz-env", "rc/lib/ryz-translate.awk"], check=True)
 archive_hash = subprocess.check_output(["sha256sum", str(ARCHIVE)], text=True).split()[0]
@@ -390,6 +401,9 @@ if m5_arm64_native:
           "PASS" if arm64_link_ok else "BLOCKED (missing guest userspace)",
           flush=True)
 print("PASS: native mk returned success; new kernel copied to /n/9fat/9pc64 and cmp verified.",flush=True)
+
+if blocker:
+    sys.exit(f"Phase 3 incomplete. C3 BLOCKED: {blocker}")
 
 # M2 tests the two emulated PCI chipsets ONLY in a later isolated QEMU
 # process, preserving the original VirtIO network for baseline 9P/HTTP checks.

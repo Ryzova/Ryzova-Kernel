@@ -248,6 +248,7 @@ jobs:
             artifacts/phase3/m5-arm64-native-build.json
             artifacts/phase3/m5-full-gates.json
             artifacts/phase3/source-provenance.txt
+            artifacts/phase3/c3-preflight.json
             artifacts/phase3/9pc64.sha256
             artifacts/phase3/kernel-provenance.json
             artifacts/phase3/phase4-1-stability.json

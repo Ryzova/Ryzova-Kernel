@@ -3,13 +3,31 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 import unittest
+import subprocess
+from unittest.mock import patch, call
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from compact_c3_remote import RESOURCE, payload, sha, transport_evidence
+from compact_c3_remote import namespace_blocker, RESOURCE, payload, sha, transport_evidence
 from ryzova.remote.native_bridge import bounded_io_timeout
 
 
 class RemoteEvidenceTests(unittest.TestCase):
+    @patch("compact_c3_remote.ip")
+    def test_namespace_probe(self, ip):
+        self.assertIsNone(namespace_blocker())
+        name = ip.call_args_list[0].args[2]
+        self.assertEqual(ip.call_args_list, [
+            call("netns", "add", name), call("netns", "del", name)])
+        for failure in (FileNotFoundError(), subprocess.CalledProcessError(
+                1, "ip", stderr=b"permission denied")):
+            ip.reset_mock()
+            ip.side_effect = failure
+            self.assertIn("sudo", namespace_blocker())
+            ip.assert_called_once()
+        ip.side_effect = [None, subprocess.CalledProcessError(1, "ip")]
+        with self.assertRaises(subprocess.CalledProcessError):
+            namespace_blocker()
+
     def test_partition_requires_exit_evidence_empty_output_and_matching_resource(self):
         source = "a" * 40
         endpoint = SimpleNamespace(tls12_sessions=1)
