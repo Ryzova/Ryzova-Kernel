@@ -22,4 +22,5 @@ exec qemu-system-x86_64 \
     -device virtio-scsi-pci,id=scsi \
     -drive "if=none,id=vd0,file=$1,format=qcow2,snapshot=on" \
     -device scsi-hd,drive=vd0 -nic none \
-    -vga std -display none -monitor none -serial stdio -no-reboot
+    -vga std -display none -monitor none \
+    -chardev stdio,id=uart,signal=off -serial chardev:uart -no-reboot
