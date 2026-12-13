@@ -32,20 +32,34 @@ mac8_alloc(Mac8Heap *heap, unsigned long long bytes)
     return start;
 }
 
+/* Allocation keeps live blocks in increasing offset order. */
+static unsigned int
+block_index(const Mac8Heap *heap, unsigned int offset)
+{
+    unsigned int low = 0, high = heap->count, mid;
+    while(low < high){
+        mid = low + (high-low)/2;
+        if(heap->blocks[mid].offset < offset)
+            low = mid+1;
+        else
+            high = mid;
+    }
+    if(low < heap->count && heap->blocks[low].offset == offset)
+        return low;
+    return heap->count;
+}
+
 int
 mac8_free(Mac8Heap *heap, unsigned int offset)
 {
-    unsigned int i;
+    unsigned int i = block_index(heap, offset);
     Mac8Block *b;
-    for(i=0; i<heap->count; i++){
-        b = &heap->blocks[i];
-        if(b->offset==offset){
-            heap->count--;
-            memmove(b, b+1, (heap->count-i)*sizeof(*b));
-            return 1;
-        }
-    }
-    return 0;
+    if(i == heap->count)
+        return 0;
+    b = &heap->blocks[i];
+    heap->count--;
+    memmove(b, b+1, (heap->count-i)*sizeof(*b));
+    return 1;
 }
 
 
@@ -57,8 +71,7 @@ mac8_resize(Mac8Heap *heap, unsigned char *memory, unsigned int offset,
 {
     unsigned int i, size, end, copy;
     Mac8Block *b;
-    for(i=0; i<heap->count && heap->blocks[i].offset!=offset; i++)
-        ;
+    i = block_index(heap, offset);
     if(i==heap->count)
         return 0;
     *result = Mac8HeapBytes;
