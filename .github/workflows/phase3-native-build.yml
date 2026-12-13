@@ -13,6 +13,9 @@ on:
       - 'rc/lib/rcmain'
       - 'rc/bin/ryzrestore'
       - 'scripts/**'
+      - 'tests/test_q1_launcher.py'
+      - 'sys/src/cmd/ryzline/**'
+      - 'sys/src/cmd/aux/kbdfs/**'
       - 'examples/u3/**'
       - 'sys/src/cmd/nusb/**'
       - 'sys/src/cmd/ryzpkg/**'
@@ -36,6 +39,9 @@ on:
       - 'rc/lib/rcmain'
       - 'rc/bin/ryzrestore'
       - 'scripts/**'
+      - 'tests/test_q1_launcher.py'
+      - 'sys/src/cmd/ryzline/**'
+      - 'sys/src/cmd/aux/kbdfs/**'
       - 'examples/u3/**'
       - 'sys/src/cmd/nusb/**'
       - 'sys/src/cmd/ryzpkg/**'
@@ -81,6 +87,8 @@ jobs:
         run: |
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -qq
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends qemu-system-x86 qemu-utils file mtools
+      - name: Verify Ctrl+C delivery through the Q1 stdio launcher
+        run: timeout 30s python3 tests/test_q1_launcher.py
       - name: Verify upstream source provenance
         run: bash scripts/verify-foundation.sh
       - name: Restore checksum-pinned 9front QEMU input image
