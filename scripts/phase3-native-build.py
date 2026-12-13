@@ -516,7 +516,7 @@ with (OUT/"fresh-kernel-qemu-host.log").open("wb") as host:
                 pos=tail.rfind(b"\n"+marker+b"\r")
                 if pos < 0:
                     pos=tail.rfind(b"\n"+marker+b"\n")
-                if pos >= 0 and re.search(rb"(?:^|\n)(?:term%|ryz\[(?:(?:linux|windows|macos)->)?(?:native|linux|windows|macos)\]>) ", tail[pos+len(marker)+1:]):
+                if "editor_case" in bootstate or "editor_start" in bootstate or (pos >= 0 and re.search(rb"(?:^|\n)(?:term%|ryz\[(?:(?:linux|windows|macos)->)?(?:native|linux|windows|macos)\]>) ", tail[pos+len(marker)+1:])):
                     time.sleep(.15)
                     # Exercise the installed reader through the live guest console.
                     # Never send test bytes until raw mode and redraw are visible.
@@ -528,6 +528,7 @@ with (OUT/"fresh-kernel-qemu-host.log").open("wb") as host:
                         ("cancel", b"wrong\x03ryz wor\t\x0c\r", b"ryz workflow", b""),
                         ("utf8", "කx\b\r".encode(), "ක".encode(), b""),
                         ("word", b"one two\x1b[1;5D!\r", b"one !two", b""),
+                        ("path", b"cat /bin/ryzlin\t\r", b"cat /bin/ryzline", b""),
                         ("reject", b"\x1b[200~one\ntwo\x1b[201~", b"safe", b""),
                         ("replacement-rune", b"A\xef\xbf\xbdX\x7fB\r", b"A\xef\xbf\xbdB", b""),
                         ("approve", b"\x1b[200~one\ntwo\x1b[201~", b"one\ntwo", b""),
@@ -578,7 +579,7 @@ with (OUT/"fresh-kernel-qemu-host.log").open("wb") as host:
                         print("Q1_EDITOR_SERIAL_EDIT_OK", flush=True)
                         bootstate["shell_start"] = len(bootlog)
                         bootstate["editor_deadline"] = time.monotonic()+40
-                        guest.sendall(b"@{. /rc/lib/ryz-env; ryz start && ryzeditor=ansi ryz shell; echo Q1_RC_RETURN}\r")
+                        guest.sendall(b"@{. /rc/lib/ryz-env; ryz shell -i; echo Q1_RC_RETURN}\r")
                         continue
                     shell = bytes(bootlog[bootstate["shell_start"]:]).replace(b"\r", b"")
                     # Native accepts ryz commands only. Select workflows inside

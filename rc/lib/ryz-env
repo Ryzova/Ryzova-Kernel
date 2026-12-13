@@ -37,6 +37,7 @@ fn ryz-help {
 		echo 'ryz system name'
 	case shell
 		echo 'ryz shell (exit returns to rc)'
+		echo 'ryz shell -i (interactive ANSI console, exit restores rc)'
 	case script
 		echo 'ryz script FILE'
 	case cmd
@@ -374,9 +375,10 @@ fn ryz {
 			exit $"result
 		}
 	case shell
-		if(~ $#* 1){
-			if(~ $"ryzeditor ansi && test -x /bin/ryzline) ryz-editloop
-			if not ryz-readloop shell
+		if(~ $#* 1) ryz-readloop shell
+		if not if(~ $#* 2 && ~ $2 -i) @{
+			if(~ $"ryzsession active) ryz-editloop
+			if not {ryz start && ryz-editloop}
 		}
 		if not ryz-usage shell
 	case script

@@ -58,7 +58,10 @@ def scenario(url, cycle):
         ('DENY', "auth/none /bin/rc -c 'if(! ~ `{cat /dev/user} none) exit principal; if(@{true </srv/ryz-recovery-glenda}) exit exposed; echo restricted' | grep -s restricted"),
         ('TERM_LOSS', "controlpid=`{rpc ping 1 | awk '{print $3}'}; test -e /proc/$controlpid && echo kill >/proc/$controlpid/note && sleep 1 && ! rpc ping 1"),
         ('SUPERVISE', '/bin/ryzctl rescue-request v1 recover-terminal 1 && rpc ping 1 && ! test -e /proc/$controlpid'),
-        ('RESUME', 'ryz recovery request v1 recover-app 1 $pin && @{finished 1 exited} && rpc output 1 | grep -s RESTORED'),
+        ('RESUME', 'ryz recovery request v1 recover-app 1 $pin && '
+                   '@{finished 1 exited} && echo resume-exited && '
+                   'rpc output 1 | grep -s RESTORED || '
+                   '@{echo resume-failed; rpc status 1; rpc output 1; exit failed}'),
         ('RC', 'ryz stop && ~ `{pwd} $home && echo sync >>/srv/hjfs.cmd && sleep 2'),
     ]
 
@@ -136,6 +139,8 @@ def main(image, rescue):
                 guest(target,out,'s12-first',[
                     net, ('PAIR',f'9fs 9fat && echo {identity} >/n/9fat/ryztgt && mkdir -p /adm/ryz && echo {identity} >/adm/ryz/target-id'),
                     ('USER',f'echo {userdata} >$home/s12-user-data && sha1sum -2 256 $home/s12-user-data | grep -s {userhash}'),
+                    ('Q8_USER_SEED','mkdir -p $home/q8-user/nested && echo q8-note >$home/q8-user/nested/note && echo -n >$home/q8-user/empty'),
+                    ('Q8_BEFORE','cd $home && sha1sum -2 256 s12-user-data q8-user/nested/note q8-user/empty >q8-before && cat q8-before'),
                     ('ORIGIN','. /rc/lib/ryz-env; cd $home && ryz git init -b front s12-origin && cd s12-origin'),
                     ('SEED',f"hget {url}/source >main.c && echo declared dependency >message && echo 'ryz run | grep -s RESTORED' >test.rc"),
                     ('COMMIT','ryz git add main.c message test.rc && ryz git commit -m initial main.c message test.rc'),
@@ -147,16 +152,33 @@ def main(image, rescue):
                     ('PIN','p=`{cat /adm/ryz/recovery/authorized}; test -s /adm/ryz/recovery/target-id'),
                     ('DENIED','! /rc/bin/ryzrestore apply 0000000000000000000000000000000000000000000000000000000000000000'),
                     ('PRINCIPAL',"auth/none /bin/rc -c 'if(! ~ `{cat /dev/user} none) exit principal; if(/rc/bin/ryzrestore apply PIN) exit exposed; echo denied' | grep -s denied".replace("PIN", pin)),
+                    ('DAMAGE', 'echo damaged >/tmp/q8-damaged && test -f /adm/ryz/vault/$p/terminal'),
+                    ('BAD_SOURCE', '@{rfork n; bind /tmp/q8-damaged /adm/ryz/vault/$p/terminal && ! /bin/ryzpkg vault-check $p && ! /rc/bin/ryzrestore apply $p}'),
+                    ('SOURCE_OK', '/bin/ryzpkg vault-check $p'),
                     ('PREPARE','/rc/bin/ryzrestore prepare $p'),
+                ],resource=target,hardcut=True)
+                # Instrument a disposable copy only. Stop between the two component writes.
+                guest(rescue,out,'s11-q8-cut',[
+                    ('PIN','p=`{cat /adm/ryz/recovery/authorized}; /bin/ryzpkg vault-check $p'),
+                    ('HOOK_PREFIX', "q8prefix='s@cp [$]fat/ryznew [$]fat/9pc64@echo sync >>/srv/ryz-target.cmd || exit sync; '"),
+                    ('HOOK_SCRIPT', "sed $q8prefix^'sleep 2; echo ready >/adm/ryz/recovery/q8-cut; sleep 120; exit cut; cp $fat/ryznew $fat/9pc64@' /rc/bin/ryzrestore >/tmp/q8-restore"),
+                    ('HOOK', 'grep -s q8-cut /tmp/q8-restore'),
+                    ('START', 'test ! -e /adm/ryz/recovery/q8-cut && /bin/rc /tmp/q8-restore resume $p & worker=$apid; test -e /proc/$worker'),
+                    ('BETWEEN', 'for(i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15){if(! test -s /adm/ryz/recovery/q8-cut) sleep 1}; test -s /adm/ryz/recovery/q8-cut && test -e /proc/$worker'),
                 ],resource=target,hardcut=True)
                 guest(rescue,out,'s11-restore',[
                     ('PIN','p=`{cat /adm/ryz/recovery/authorized}; /bin/ryzpkg vault-check $p'),
+                    ('CHECKPOINT_PREFIX', "q8prefix='s@^# The signed source.*@cmp $dir/terminal $root/rc/lib/ryz-env || exit terminalstate; '"),
+                    ('CHECKPOINT_SCRIPT', "sed $q8prefix^'echo INVALID >/tmp/q8-old; cmp /tmp/q8-old $fat/9pc64 || exit kernelstate; echo Q8_DURABLE; exit@' /rc/bin/ryzrestore >/tmp/q8-inspect"),
+                    ('CHECKPOINT', 'grep -s Q8_DURABLE /tmp/q8-inspect'),
+                    ('DURABLE', "/bin/rc /tmp/q8-inspect resume $p >/tmp/q8-result; q8status=$status; echo inspect $q8status; cat /tmp/q8-result; ~ $\"q8status '' && grep -s '^Q8_DURABLE$' /tmp/q8-result && sleep 2"),
                     ('APPLY','/rc/bin/ryzrestore resume $p && sleep 2'),
                 ],resource=target)
                 guest(target,out,'s12-reboot',[
                     net, ('KERNEL',f'9fs 9fat && sha1sum -2 256 /n/9fat/9pc64 | grep -s {kernel}'),
                     ('TERMINAL',f'sha1sum -2 256 /rc/lib/ryz-env | grep -s {terminal}'),
                     ('USER',f'sha1sum -2 256 $home/s12-user-data | grep -s {userhash}'),
+                    ('Q8_AFTER','cd $home && sha1sum -2 256 s12-user-data q8-user/nested/note q8-user/empty >q8-after && cmp q8-before q8-after && cat q8-after'),
                     *scenario(url,'reboot'),
                 ])
             finally:

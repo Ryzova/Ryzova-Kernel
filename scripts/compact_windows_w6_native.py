@@ -158,7 +158,144 @@ def verify_fault_fixture(log,sha):
         raise ValueError('fault-test PE missing or checksum mismatch after reboot')
     return True
 
-def session(image,commands,out,label,timeout,required=None,resource=None,hardcut=False,fault_config=None,boot_controller='scsi',net_model='virtio-net-pci',keyboard=None,key_stages=None):
+def summarize_warm(samples, labels, profiles):
+    import statistics
+    rows = [json.loads(line) for line in samples.read_text().splitlines()]
+    if [(r['stage'], r['profile']) for r in rows] != list(labels.items()) or not all(r['passed'] for r in rows):
+        raise ValueError('invalid Q9 trial receipts')
+    misses = []
+    for profile in ('control', *profiles):
+        trials = [r for r in rows if r['profile'] == profile]
+        times = sorted(r['elapsed_ns'] for r in trials)
+        if len(times) != 30 or times[0] <= 0:
+            raise ValueError('incomplete warm trials')
+        peak_cpu = max(r['cpu_seconds'] for r in trials)
+        print(json.dumps(dict(profile=profile, count=len(times), median_ns=statistics.median(times),
+                              p95_ns=times[28], range_ns=times[-1]-times[0], max_cpu_s=peak_cpu)))
+        if profile != 'control' and (times[28] > 5_000_000_000 or peak_cpu > 8):
+            misses.append(dict(profile=profile, latency=times[28] > 5_000_000_000, cpu=peak_cpu > 8))
+    if misses:
+        raise ValueError('Q9 budget exceeded ' + json.dumps(misses))
+
+
+def q9_host_snapshot(pid):
+    """Linux QEMU process counters at first prompt, excluding guest probes."""
+    root = Path('/proc') / str(pid)
+    fields = (root / 'stat').read_text().rsplit(')', 1)[1].split()
+    status = dict(line.split(':', 1) for line in (root / 'status').read_text().splitlines())
+    io = dict(line.split(':', 1) for line in (root / 'io').read_text().splitlines())
+    result = dict(user_ticks=int(fields[11]), system_ticks=int(fields[12]),
+                  ticks_per_second=os.sysconf('SC_CLK_TCK'),
+                  read_bytes=int(io['read_bytes']), write_bytes=int(io['write_bytes']))
+    for key in ('VmRSS', 'VmHWM'):
+        value, unit = status[key].split()
+        if unit != 'kB':
+            raise ValueError('unexpected Linux memory unit')
+        result[key + '_bytes'] = int(value) * 1024
+    return result
+
+
+class WarmMonitor:
+    def __init__(self, pid, image, destination):
+        self.pid = pid
+        self.image = Path(image)
+        self.destination = destination
+        self.stop = threading.Event()
+        self.error = None
+        self.thread = threading.Thread(target=self.sample, daemon=True)
+        self.thread.start()
+
+    def sample(self):
+        try:
+            deadline = time.monotonic_ns()
+            with self.destination.open('x') as stream:
+                while True:
+                    start = time.monotonic_ns()
+                    row = q9_host_snapshot(self.pid)
+                    stat = self.image.stat()
+                    row.update(time_ns=start, allocated_bytes=stat.st_blocks * 512,
+                               logical_bytes=stat.st_size, probe_ns=time.monotonic_ns()-start)
+                    print(json.dumps(row), file=stream, flush=True)
+                    deadline += 100_000_000
+                    if self.stop.wait(max(0, (deadline-time.monotonic_ns())/1e9)):
+                        break
+        except Exception as exc:
+            self.error = exc
+
+    def finish(self):
+        self.stop.set()
+        self.thread.join()
+        if self.error:
+            raise self.error
+        rows = [json.loads(line) for line in self.destination.read_text().splitlines()]
+        peak = max(r['VmHWM_bytes'] for r in rows)
+        growth = max(r['allocated_bytes'] for r in rows) - rows[0]['allocated_bytes']
+        print(json.dumps(dict(samples=len(rows), peak_rss_bytes=peak, allocated_growth=growth,
+                              max_probe_ns=max(r['probe_ns'] for r in rows))), flush=True)
+        if peak > 3072 * 1024**2 or growth > 512 * 1024**2:
+            raise ValueError('Q9 host resource budget exceeded')
+
+
+def guest_probes(commands, required, trial_labels):
+    # Start after the last untimed warm-up. Keep serial output out of timed trials.
+    commands = list(commands)
+    required = dict(required)
+    warm = max(stage for stage, name in trial_labels.items() if name.startswith('warmup-'))
+    # Install short rc definitions before the warmup. Sending the full sampler
+    # inline on the workload line lost bytes in the guest console.
+    setup = [
+        'fn q9idle {cat /dev/swap; ps; cat /proc/$pid/fd}',
+        'fn q9sample {cat /dev/time; echo; cat /dev/swap /dev/sysstat}',
+        'fn q9loop {while(! test -e /tmp/q9-stop){q9sample; sleep 1}}',
+        'rm -f /tmp/q9-stop',
+    ]
+    commands[warm] = '\n'.join(setup + [commands[warm],
+        'sleep 2; q9idle >/tmp/q9-before',
+        'q9loop >/tmp/q9-series </dev/null & q9worker=$apid',
+        'sleep 2; test -s /tmp/q9-series && echo Q9_SAMPLING'])
+    required[len(commands)] = 'Q9_GUEST_END'
+    commands.append(
+        'echo stop >/tmp/q9-stop; wait $q9worker; sleep 2; q9idle >/tmp/q9-after; '
+        'echo Q9_GUEST_BEGIN; cat /tmp/q9-before; echo Q9_SERIES; '
+        'cat /tmp/q9-series; echo Q9_IDLE_END; cat /tmp/q9-after; echo Q9_GUEST_END'
+    )
+    return commands, required
+
+
+def check_guest_probes(raw, path):
+    data = bytes(raw).replace(b'\r', b'')
+    if b'\nQ9_GUEST_BEGIN\n' not in data or b'\nQ9_GUEST_END\n' not in data:
+        raise ValueError('incomplete guest telemetry')
+    body = data.split(b'\nQ9_GUEST_BEGIN\n')[-1].split(b'\nQ9_GUEST_END\n')[0]
+    path.write_bytes(body)
+    if body.count(b'\nQ9_SERIES\n') != 1 or body.count(b'\nQ9_IDLE_END\n') != 1:
+        raise ValueError('missing or duplicate guest telemetry boundary')
+    before, rest = body.split(b'\nQ9_SERIES\n')
+    if rest.startswith(b'Q9_IDLE_END\n'):
+        raise ValueError('empty guest telemetry series')
+    if b'\nQ9_IDLE_END\n' not in rest:
+        raise ValueError('out-of-order guest telemetry boundaries')
+    series, after = rest.split(b'\nQ9_IDLE_END\n')
+    pages = re.findall(rb'(?m)^(\d+)/\d+ user$', series)
+    cpus = re.findall(rb'(?m)^ *(\d+)(?: +\d+){9} *$', series)
+    if len(pages) < 2 or cpus != [b'0', b'1'] * len(pages):
+        raise ValueError('missing guest memory or per-CPU samples')
+
+    def used(snapshot):
+        size = int(re.search(rb'(?m)^(\d+) pagesize$', snapshot)[1])
+        return size * int(re.search(rb'(?m)^(\d+)/\d+ user$', snapshot)[1])
+
+    growth = used(after) - used(before)
+    print(json.dumps(dict(guest_samples=len(pages), cpu_rows=len(cpus),
+                          idle_growth_bytes=growth)), flush=True)
+    if growth > 32 * 1024**2:
+        raise ValueError('Q9 guest idle memory growth exceeded 32 MiB')
+
+
+def session(image,commands,out,label,timeout,required=None,resource=None,hardcut=False,fault_config=None,boot_controller='scsi',net_model='virtio-net-pci',keyboard=None,key_stages=None,boot_sample=None,trial_labels=None):
+    if trial_labels:
+        probe_start = max(i for i, name in trial_labels.items() if name.startswith('warmup-'))
+        commands, required = guest_probes(commands, required, trial_labels)
     raw=bytearray();socketdir=tempfile.TemporaryDirectory(prefix='cw6-');ser=Path(socketdir.name)/'serial'
     cmd=['qemu-system-x86_64','-machine','pc,accel=tcg','-cpu','qemu64','-m','2048','-smp','2','-device','virtio-scsi-pci,id=scsi',
          '-drive',f'if=none,id=vd0,file={image},format=qcow2','-device','scsi-hd,drive=vd0,scsi-id=0','-device',f'{net_model},netdev=n0','-netdev','user,id=n0',
@@ -188,6 +325,9 @@ def session(image,commands,out,label,timeout,required=None,resource=None,hardcut
     client=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);bootargs=login=False;stage=0;sent=False;completed=False
     with (out/(label+'-host.log')).open('wb') as host:
         host.write((json.dumps(cmd)+'\n').encode());host.flush()
+        if boot_sample is not None:
+            boot_sample["launch_ns"] = time.monotonic_ns()
+        monitor_q9 = None
         proc=subprocess.Popen(cmd,stdout=host,stderr=subprocess.STDOUT)
         try:
             for _ in range(300):
@@ -206,10 +346,41 @@ def session(image,commands,out,label,timeout,required=None,resource=None,hardcut
                 if b'bootargs is ' in tail and not bootargs:client.sendall(boot_reply);bootargs=True
                 if bootargs and (b'user[glenda]:' in tail or b'user:' in tail) and not login:client.sendall(b'glenda\r');login=True
                 if login and not sent and (stage > 0 or b'term%' in tail):
+                    if stage == 0 and boot_sample is not None:
+                        boot_sample["prompt_ns"] = time.monotonic_ns()
+                        boot_sample["host_at_prompt"] = q9_host_snapshot(proc.pid)
+                    trial = trial_labels.get(stage) if trial_labels else None
+                    if trial and stage == min(trial_labels):
+                        # Allow slow failures to finish recording all profiles.
+                        # summarize_warm still enforces the independent 5 s p95.
+                        timeout += 10 * len(trial_labels) + 20
+                        monitor_q9 = WarmMonitor(proc.pid, image, out / (label + '-host.jsonl'))
+                    if trial:
+                        baseline = q9_host_snapshot(proc.pid)
+                        started_ns = time.monotonic_ns()
                     line=(commands[stage]+f'; echo CW6_STAGE_{stage}\r').encode()
                     # The emulated UART/guest console can lose burst input.
-                    for offset in range(0,len(line),8):
-                        client.sendall(line[offset:offset+8]);time.sleep(.01)
+                    # Pace only the two long, untimed probe commands.
+                    probe = trial_labels and stage in (probe_start, len(commands)-1)
+                    chunk = 1 if probe else 8
+                    if probe and stage == probe_start:
+                        parts = line.split(b'\n')
+                        for index, part in enumerate(parts[:-1]):
+                            receipt = 'Q9_SETUP_PART_' + str(index)
+                            setup_line = part + b'; echo ' + receipt.encode() + b'\r'
+                            for byte in setup_line:
+                                client.sendall(bytes([byte]))
+                                time.sleep(.01)
+                            mark = len(raw)
+                            deadline = time.monotonic() + 60
+                            while not standalone(bytes(raw[mark:]), receipt):
+                                if time.monotonic() >= deadline:
+                                    raise TimeoutError(receipt)
+                                if select.select([client], [], [], .2)[0]:
+                                    raw.extend(client.recv(4096))
+                        line = parts[-1]
+                    for offset in range(0,len(line),chunk):
+                        client.sendall(line[offset:offset+chunk]);time.sleep(.01)
                     if key_stages and stage in key_stages:
                         deadline = time.monotonic() + 10
                         while not standalone(bytes(raw[-8192:]), 'H3_INPUT_READY'):
@@ -234,19 +405,39 @@ def session(image,commands,out,label,timeout,required=None,resource=None,hardcut
                                 time.sleep(.08)
                     sent=True;print(label,'stage',stage,flush=True)
                 if sent and standalone(tail,f'CW6_STAGE_{stage}'):
+                    if trial:
+                        elapsed = time.monotonic_ns() - started_ns
+                        end = q9_host_snapshot(proc.pid)
+                        ticks = sum(end[k] - baseline[k] for k in ('user_ticks', 'system_ticks'))
+                        row = dict(profile=trial, stage=stage, started_ns=started_ns, elapsed_ns=elapsed,
+                                   cpu_seconds=ticks / end['ticks_per_second'],
+                                   before=baseline, after=end,
+                                   passed=standalone(tail, required[stage]))
+                        with (out / (label + '-samples.jsonl')).open('a') as stream:
+                            print(json.dumps(row), file=stream)
+                        print(json.dumps(row), flush=True)
+                        trial = None
                     if required and stage in required and not standalone(tail,required[stage]):raise RuntimeError(label+' failed: '+required[stage]+' '+bytes(raw[-10000:]).decode('utf-8','replace'))
+                    if trial_labels and stage == probe_start and not standalone(tail, 'Q9_SAMPLING'):
+                        raise RuntimeError('Q9 sampler startup failed: ' + tail[-1200:].decode(errors='replace'))
                     if stage==len(commands)-1:completed=True;break
                     # Require the shell prompt after the standalone marker.
                     marker=re.search(rb'(?:^|\r?\n)CW6_STAGE_'+str(stage).encode()+rb'\r?\n',tail)
                     if marker and re.search(rb'(?:^|\n)(?:term%|ryz\[[a-z]+(?:->[a-z]+)?\]>) ',tail[marker.end():]):stage+=1;sent=False
                 if proc.poll() is not None:break
         finally:
+            if monitor_q9:
+                monitor_q9.stop.set()
+                monitor_q9.thread.join()
             if hardcut:proc.kill()
             else:proc.terminate()
             (out/(label+'-serial.log')).write_bytes(raw)
             try:proc.wait(timeout=8)
             except subprocess.TimeoutExpired:proc.kill();proc.wait()
             client.close();socketdir.cleanup()
+    if monitor_q9 and completed:
+        monitor_q9.finish()
+        check_guest_probes(raw, out / (label + '-guest.log'))
     if not completed:raise RuntimeError(f'{label} QEMU stage incomplete: {stage}; tail: '+bytes(raw[-6000:]).decode('utf-8','replace'))
     return bytes(raw)
 
