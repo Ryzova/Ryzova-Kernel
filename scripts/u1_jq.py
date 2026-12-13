@@ -280,6 +280,21 @@ def main(image):
                 'cmp input.json /tmp/q9-valid || exit mutation',
                 'echo Q9_PROFILE_END',
             ]) + '\n')
+            # Profile the macOS loader in a separate invocation after timed trials.
+            (files / 'q9-macos-profile.rc').write_text('\n'.join([
+                f'cd {ROOT} || exit workspace',
+                f"q='{QUERY_ARGS[1]}'",
+                'echo Q9_MACOS_PROFILE_BEGIN',
+                f'/amd64/bin/compact-macos-m8 --run --read-only input.json {ROOT}/input.json '
+                '/tmp/u1-macos -- jq -c $q input.json >/tmp/q9-mac-prof.out &',
+                'worker=$apid',
+                'sleep 1',
+                'if(echo profile >/proc/$worker/ctl){sleep 2; tprof $worker || echo Q9_TPROF_UNAVAILABLE}',
+                'wait $worker',
+                'cmp /tmp/q9-mac-prof.out /tmp/q9-expected || exit mismatch',
+                'cmp input.json /tmp/q9-valid || exit mutation',
+                'echo Q9_MACOS_PROFILE_END',
+            ]) + '\n')
             labels = {}
             required = {2: 'U1_LOADERS_READY', len(commands): 'Q9_JQ_READY'}
             commands.append(f'hget {url}/q9-jq.rc >/tmp/q9-jq.rc && hget {url}/q9-expected >/tmp/q9-expected && '
@@ -310,12 +325,19 @@ def main(image):
             labels[stage] = 'diagnostic-linux-tprof'
             required[stage] = 'Q9_PROFILE_END'
             commands.append(f'hget {url}/q9-profile.rc >/tmp/q9-profile.rc && rc /tmp/q9-profile.rc')
+            stage = len(commands)
+            labels[stage] = 'diagnostic-macos-tprof'
+            required[stage] = 'Q9_MACOS_PROFILE_END'
+            commands.append(f'hget {url}/q9-macos-profile.rc >/tmp/mp.rc && rc /tmp/mp.rc')
             try:
                 log = session(image, commands, out, 'u1-jq', 360, required=required, trial_labels=labels)
                 profile = log.replace(b'\r', b'').split(b'\nQ9_PROFILE_BEGIN\n')[-1].split(b'\nQ9_PROFILE_END')[0]
                 if b'Q9_PROFILE_BEGIN' in log and len(profile) < 65536:
                     (out / 'q9-linux-tprof.txt').write_bytes(profile)
                     print(profile.decode(errors='replace'), flush=True)
+                mac_profile = log.replace(b'\r', b'').split(b'\nQ9_MACOS_PROFILE_BEGIN\n')[-1].split(b'\nQ9_MACOS_PROFILE_END')[0]
+                (out / 'q9-macos-tprof.txt').write_bytes(mac_profile)
+                print(mac_profile.decode(errors='replace'), flush=True)
                 # Preserve the benchmark verdict while validating the same guest transcript.
                 budget_failure = None
                 try:
