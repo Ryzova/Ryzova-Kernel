@@ -26,3 +26,27 @@ The VT frontend must honor bracketed paste mode (CSI ?2004h) and frame clipboard
 3. First paste only `echo PASTE_PROBE` without a newline using Ctrl+Shift+V. Require a preview and cancel with n. Stop clipboard testing if the preview is missing. Record the frontend failure.
 4. On an empty line paste two harmless lines, `echo FIRST` and `echo SECOND`. Wait at the guest confirmation. Verify no output lines before approval, cancel and check for zero executions. Repeat and type lowercase y. Require each output exactly once in order. Capture the transcript including prompts and the decision.
 5. Exit and verify the original rc directory and workflow. Repeat the scripted and piped regression suite. Attach observations, input bytes where available, failures and retest results to the private report. Count only a hands-on run of the identified beta for independent acceptance.
+
+## Optional private recording for Windows Terminal and WSL
+
+Use a disposable test session in an existing WSL distribution with util-linux
+script supporting separate input and output logs. From a clean checkout record
+the output of git rev-parse HEAD, qemu-system-x86_64 --version and script --version
+alongside the Windows Terminal version and WSL distribution.
+
+    bash scripts/q1-terminal.sh --record-dx "/path/to/candidate.qcow2" "$EXPECTED_SHA256"
+
+Type RECORD only for a test session. Every subsequent keystroke including
+hidden input is captured. Keep credentials and personal clipboard data out
+of the session. The launcher prints a private directory under the Linux home
+directory. Preserve input.raw, output.raw and timing.log locally. Inspect
+them before sharing. Repeat the test without recording to check for timing
+differences introduced by the extra PTY.
+
+Use od -An -tx1 -v on input.raw to inspect the host bytes. Look for
+1b 5b 32 30 30 7e and 1b 5b 32 30 31 7e around each clipboard sample.
+Compare with the guest preview and executed output in output.raw. For long
+input use a harmless numbered echo payload and compare every byte of the
+result. Stop on truncation. After cancelling a draft, run a foreground
+sleep 30 and try Ctrl+C. Record whether it terminates early and whether the
+next command works. A successful draft cancellation alone covers only the editor.
