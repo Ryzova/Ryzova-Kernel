@@ -695,6 +695,11 @@ opcode:
         op2=(unsigned int)fetch(c,1);
         if(locked && op2!=0xc0 && op2!=0xc1 && op2!=0xb0 && op2!=0xb1)return RYZ_VM_OPCODE_UNSUPPORTED;
         if(op2==5){ if(c->fault)return RYZ_VM_MAP_ERROR; rv=guest_syscall(c); if(rv!=RYZ_VM_OK)return rv; }
+        else if(op2==0x31){
+            /* RDTSC uses the bounded 32-bit guest step count, never host time. */
+            c->r[0]=c->result->executed_steps;
+            c->r[2]=0;
+        }
         else if(op2==0xa2)guest_cpuid(c);
         else if(op2==0x1e && c->repeat){
             n=(unsigned int)fetch(c,1);
