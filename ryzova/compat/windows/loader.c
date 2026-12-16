@@ -419,7 +419,11 @@ unsigned char *cw_memory(CwMachine *m,uint64_t at,size_t n,unsigned int rights) 
     uint32_t i;
     unsigned char *service;
     if(!m || !m->image || !m->stack || !n || (rights!=CW_R && rights!=CW_W && rights!=CW_X))return NULL;
-    service=cw_service_memory(m,at,n,rights);if(service)return service;
+    /* Service regions are data-only. Keep stack and image checks below. */
+    if(rights!=CW_X){
+        service=cw_service_memory(m,at,n,rights);
+        if(service)return service;
+    }
     if(at>=m->stack_base && span(CW_STACK,at-m->stack_base,n))
         return (rights&CW_X)?NULL:m->stack+(size_t)(at-m->stack_base);
     if(at<m->plan.base || !span(m->plan.image_bytes,at-m->plan.base,n))return NULL;
