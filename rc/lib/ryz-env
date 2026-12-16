@@ -4,6 +4,7 @@
 fn ryz-help {
 	switch($"1){
 	case build
+		echo ryz build
 		echo 'ryz build [--with FILE.c ...] (extra sources require native target)'
 	case start stop status test debug
 		echo ryz $1
