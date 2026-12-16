@@ -3,7 +3,10 @@
 # ryz run <arguments to the selected Compact launcher>
 fn ryz-help {
 	switch($"1){
-	case start stop status build test debug
+	case build
+		echo ryz build
+		echo 'ryz build [--with FILE.c ...] (extra sources require native target)'
+	case start stop status test debug
 		echo ryz $1
 	case recovery
 		echo 'ryz recovery start | request v1 recover-terminal ID | request v1 recover-app ID PIN'
@@ -126,7 +129,7 @@ fn ryz {
 		echo 'usage: ryz COMMAND; see ryz help' >[1=2]
 		status=usage
 	}
-	if not if(~ $1 start stop status build && ! ~ $#* 1) ryz-usage $1
+	if not if(~ $1 start stop status && ! ~ $#* 1) ryz-usage $1
 	if not switch($"1){
 	case start
 		if(~ $"ryzsession active){
@@ -339,6 +342,22 @@ fn ryz {
 		}
 	case build
 		@{
+			sources=(../../../main.c)
+			if(! ~ $#* 1){
+				if(~ $#* 2 || ! ~ $2 --with || ! ~ $"ryzenv '' native){
+					ryz-usage build
+					exit usage
+				}
+				shift
+				shift
+				for(src in $*){
+					if(! ~ $src ?*.c || ~ $src */* main.c || ! test -f ./$src){
+						echo 'expected a project C file other than main.c:' $src >[1=2]
+						exit usage
+					}
+					sources=($sources ../../../$src)
+				}
+			}
 			if(! test -f main.c){
 				echo 'ryz build requires main.c in the current directory' >[1=2]
 				exit usage
@@ -361,7 +380,7 @@ fn ryz {
 			mkdir $work || exit $status
 			switch($target){
 			case native
-				@{cd $work && pcc -o app ../../../main.c}
+				@{cd $work && pcc -o app $sources}
 			case linux windows macos
 				if(~ $#ryzcrosscc 1) $ryzcrosscc $target main.c $work/app
 				if not $ryzmaccc main.c $work/app

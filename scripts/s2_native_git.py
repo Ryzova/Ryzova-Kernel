@@ -18,6 +18,16 @@ def main(image):
         ("echo 'int main(void){int result=0;return result;}' >main.c && ryz build && ryz test && ryz git commit -m fixed main.c", 'FIX'),
         ("! cmp .git/refs/heads/front /tmp/s2-parent && cmp ../s2-origin/.git/refs/heads/front /tmp/s2-parent && cat .git/refs/heads/front && sha1sum -2 256 main.c build/native/app", 'COMMIT'),
         ("tar cf /tmp/s2.tar main.c test.rc build/native/app && mkdir /tmp/s2-unpack && cd /tmp/s2-unpack && tar xf /tmp/s2.tar && ryz test && ryz build && ryz test && ryz stop", 'PACKAGE'),
+        ("cd /tmp && mkdir stock && cd stock && ryz start", 'STOCK_START'),
+        ("echo '#include <stdio.h>' >main.c && echo 'int add(int, int);' >>main.c", 'STOCK_HEADER'),
+        ("""echo 'int main(void){int n, total=0; while(scanf("%d",&n)==1) total=add(total,n);' >>main.c""", 'STOCK_READER'),
+        (r"""echo 'if(!feof(stdin)) return 2; printf("%d\n",total); return 0;}' >>main.c""", 'STOCK_OUTPUT'),
+        ("echo 'int add(int a,int b){return a-b;}' >sum.c && echo 12 7 9 >stock.txt && echo 28 >expected", 'STOCK_INPUT'),
+        ("echo 'ryz run <stock.txt >actual && cmp actual expected' >test.rc && ryz build --with sum.c && ! ryz test", 'STOCK_FAIL'),
+        ("echo 'int add(int a,int b){return a+b;}' >sum.c && ryz cmd 'ryz build --with sum.c' && ryz test && cp build/native/app saved", 'STOCK_FIX'),
+        ("echo invalid >bad.c && ! ryz build --with bad.c && cmp saved build/native/app && ryz test", 'STOCK_PRESERVE'),
+        ("! ryz build --with ../stock/sum.c && ! ryz build --with absent.c && ! ryz build --with main.c", 'STOCK_DENY'),
+        ("echo invalid >malformed && ! ryz run <malformed && sha1sum -2 256 main.c sum.c saved && ryz stop", 'STOCK_END'),
     ]
     commands = [f'{command} && echo S2_GIT_{label} || echo S2_FAILED_{label} $status' for command, label in stages]
     required = {i: f'S2_GIT_{label}' for i, (_, label) in enumerate(stages)}
