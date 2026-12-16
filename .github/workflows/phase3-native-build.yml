@@ -182,6 +182,7 @@ jobs:
       - name: Audit installed native terminal and switch profiles in one guest boot
         run: python3 scripts/t0_terminal.py native-build-overlay.qcow2
       - name: Clone, edit, build, test and commit with native Git
+        if: ${{ !cancelled() && (success() || steps.jq_trials.outcome == 'failure') }}
         run: python3 scripts/s2_native_git.py native-build-overlay.qcow2
       - name: Verify H3 network adapter interchange
         run: python3 scripts/h3_network.py native-build-overlay.qcow2
