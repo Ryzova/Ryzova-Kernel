@@ -534,7 +534,12 @@ with (OUT/"fresh-kernel-qemu-host.log").open("wb") as host:
                     time.sleep(.15)
                     # Exercise the installed reader through the live guest console.
                     # Never send test bytes until raw mode and redraw are visible.
+                    # Seed history inside the guest so the boundary test measures
+                    # the reader without flooding the serial console.
+                    near_limit = b" `{awk 'BEGIN {for(i=0;i<1023;i++) printf \"x\"; print \"\"}' </dev/null}"
                     cases = (
+                        ("limit", b"\x1b[Az\r", b"x"*1023+b"z", near_limit),
+                        ("overflow", b"\x1b[Azy\r\x03safe\r", b"safe", near_limit),
                         ("edit", b"ax\x08cd\x1b[D\x1b[Db\x1b[F\x7f\r", b"abc", b""),
                         ("delete", b"axc\x1b[H\x1b[C\x1b[3~b\r", b"abc", b""),
                         ("history", b"\x1b[A\x1b[A\x1b[B!\r", b"second!", b" first second"),
