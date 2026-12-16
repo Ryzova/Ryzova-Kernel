@@ -75,6 +75,21 @@ class ProcessTests(unittest.TestCase):
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertIn(b'FLEX_MEMORY_MODEL_TESTS_PASS',result.stdout)
 
+    def test_virtual_rdtsc(self):
+        path = self.dir / 'counter'
+        # Seed RDX and RAX with all ones. Read at ticks 3 and 5, preserving
+        # carry from the first subtraction. Exit nonzero on a mismatch.
+        code = bytes.fromhex(
+            '48c7c2ffffffff 48c7c0ffffffff 0f31 4883e804 '
+            '0f31 4819ff 48ffc7 4883e805 4809c7 4809d7 '
+            'b83c000000 0f05')
+        path.write_bytes(image(code, b''))
+        result = self.run_vm(path, 'x')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b'steps=12 syscalls=1', result.stderr)
+        path.write_bytes(image(bytes.fromhex('f00f31') + code, b''))
+        self.assertIn(b'status=3', self.run_vm(path, 'x').stderr)
+
     def test_unmapped_read_rx_write_and_unknown_instruction_fail(self):
         # movabs rax, unmapped; mov rax,[rax] / mov [rax],rbx to RX.
         for code in (b'\x48\xb8'+(0x200000).to_bytes(8,'little')+b'\x48\x8b\x00',
