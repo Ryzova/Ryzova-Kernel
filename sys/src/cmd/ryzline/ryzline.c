@@ -136,7 +136,7 @@ console(int fd)
 void
 main(int argc, char **argv)
 {
-	int i,k,a;
+	int i,k,a,overflow;
 	Rune r;
 	char *s;
 
@@ -155,6 +155,7 @@ main(int argc, char **argv)
 		sysfatal("raw console: %r");
 	atexit(restore);
 	fprint(2,"\033[?2004h");
+	overflow=0;
 	for(;;){
 		fprint(2,"\r\033[2Kryz> ");
 		emit(2,&line);
@@ -173,6 +174,20 @@ main(int argc, char **argv)
 				fprint(2,"\r\nRun pasted commands? [y/N] ");
 			}
 		}while(a==PasteHeld || a==PastePreview);
+		if(overflow){
+			if(a==PastePass && k==3){
+				editkey(&hist,&line,k);
+				overflow=0;
+			}else if(a==PastePass && (k=='\r' || k=='\n'))
+				fprint(2,"\r\nCommand too long. Press Ctrl+C to clear.\r\n");
+			continue;
+		}
+		if(a==PastePass && line.length==nelem(line.rune)
+		&& k>=32 && k<=0x10ffff && !(k>=127 && k<=159)){
+			overflow=1;
+			fprint(2,"\r\nCommand too long. Press Ctrl+C to clear.\r\n");
+			continue;
+		}
 		if(a==PasteApproved){
 			if(line.length==0){
 				line=paste.text;
