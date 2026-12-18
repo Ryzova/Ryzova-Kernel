@@ -210,10 +210,10 @@ stages.append(("s3-package-manager",
 # the matching archive and bind it only in the renderer build namespace.
 index = len(stages)
 stages.append(("w10-graphics",
-    "@{rfork n && cd /sys/src/libdraw && mk -a LIB=/tmp/w10draw.a install "
-    ">/tmp/w10draw.log >[2=1] && bind /tmp/w10draw.a /amd64/lib/libdraw.a && "
-    "cd /sys/src/cmd/ryzgui && mk install && test -x /bin/ryzgui && echo W10_RENDERER_BUILT}; "
-    "tail -n 10 /tmp/w10draw.log; echo PHASE3_END_" + str(index)))
+    "@{rfork n && cd /sys/src/libdraw && mk -a 'LIB=/tmp/w10.a' install && "
+    "bind /tmp/w10.a /amd64/lib/libdraw.a && cd /sys/src/cmd/ryzgui && "
+    "mk install && test -x /bin/ryzgui && echo W10_RENDERER_BUILT}; "
+    "echo PHASE3_END_" + str(index)))
 
 index = len(stages)
 stages.append(("q1-ryzline",
