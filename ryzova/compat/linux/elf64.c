@@ -41,7 +41,7 @@ static int overlapping(uint64_t lo1, uint64_t hi1,
 }
 
 static int plan_image(const unsigned char *image,size_t length,uint64_t file_length,
-                      uint64_t bias,int dynamic,RyzElf64Plan *out)
+                      uint64_t bias,int dynamic,uint64_t ceiling,RyzElf64Plan *out)
 {
     RyzElf64Plan plan;
     uint64_t phoff, entry, sum = 0;
@@ -128,8 +128,8 @@ static int plan_image(const unsigned char *image,size_t length,uint64_t file_len
         map_end = (end + RYZ_ELF64_PAGE_SIZE - 1) &
                   ~(RYZ_ELF64_PAGE_SIZE - 1);
         if (start < USER_MIN || map_end > USER_LIMIT || start >= map_end ||
-            map_end - start > RYZ_ELF64_MAX_MAPPED ||
-            sum > RYZ_ELF64_MAX_MAPPED - (map_end - start))
+            map_end - start > ceiling ||
+            sum > ceiling - (map_end - start))
             return RYZ_ELF_POLICY;
         for (j = 0; j < plan.load_count; ++j) {
             if (overlapping(start, map_end, plan.loads[j].map_start,
@@ -160,15 +160,21 @@ static int plan_image(const unsigned char *image,size_t length,uint64_t file_len
     return RYZ_ELF_OK;
 }
 
+int ryz_elf64_plan_paged(const unsigned char *image,size_t length,uint64_t file_length,RyzElf64Plan *out)
+{
+    if(length>4096)return RYZ_ELF_BAD_ARG;
+    return plan_image(image,length,file_length,0,0,UINT64_C(4112)*1024*1024,out);
+}
+
 int ryz_elf64_plan_window(const unsigned char *image,size_t length,uint64_t file_length,RyzElf64Plan *out)
 {
     /* Only the header/table are resident. All dynamic metadata is forbidden. */
-    return plan_image(image,length,file_length,0,0,out);
+    return plan_image(image,length,file_length,0,0,RYZ_ELF64_MAX_MAPPED,out);
 }
 
 int ryz_elf64_plan_relocated(const unsigned char *image,size_t length,uint64_t bias,int dynamic,RyzElf64Plan *out)
 {
-    return plan_image(image,length,length,bias,dynamic,out);
+    return plan_image(image,length,length,bias,dynamic,RYZ_ELF64_MAX_MAPPED,out);
 }
 
 int ryz_elf64_plan(const unsigned char *image,size_t length,RyzElf64Plan *out)

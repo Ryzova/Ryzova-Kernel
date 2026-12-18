@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Move the entry code of the static saved-IDs fixture without padding RAM."""
 import struct
+from pathlib import Path
+from work_pages import build as build_paged
 
 
 def split_elf(data, offset):
@@ -32,11 +34,66 @@ def split_elf(data, offset):
     return header, text
 
 
+def universal(slices, wide=False):
+    data = bytearray(4096)
+    struct.pack_into('>II', data, 0, 0xcafebabe + int(wide), len(slices))
+    for i, thin in enumerate(slices):
+        cpu, subtype = struct.unpack_from('<II', thin, 4)
+        pos = (len(data)+4095) & ~4095
+        data.extend(bytes(pos-len(data)))
+        if wide:
+            struct.pack_into('>IIQQII', data, 8+i*32, cpu, subtype, pos, len(thin), 12, 0)
+        else:
+            struct.pack_into('>IIIII', data, 8+i*20, cpu, subtype, pos, len(thin), 12)
+        data.extend(thin)
+    return data
+
+
 def guest_checks(files, url, saved):
     header, text = split_elf(saved, 8 << 20)
     (files / 'work-header').write_bytes(header)
     (files / 'work-code').write_bytes(text)
+    cache = Path('artifacts/musl-fixtures')
+    for name in ('musl-libc.so', 'libflex.so', 'dynamic-needed'):
+        (files / name).write_bytes((cache / name).read_bytes())
+    build_paged(files / 'work-pages', 4096, 1 << 30)
+    (files / 'work-fat').write_bytes(universal([(files / 'macos').read_bytes()], True))
     return [
+        '@{',
+        'home=/tmp/work-home',
+        "mkdir $home && mkdir '/tmp/work project' && cd '/tmp/work project' || exit setup",
+        'cp /tmp/built-linux ./app || exit copy',
+        'ryz env trans macos windows && ryz work save studio || exit save',
+        'if(ryz work save studio) exit duplicate',
+        'if(ryz work save ../outside) exit traversal',
+        'ryz work list >/tmp/work-list && grep studio /tmp/work-list || exit list',
+        'cd /tmp && ryz env linux || exit switch',
+        "ryz work run studio ./app 'project value' >/tmp/work-job || exit scoped",
+        "echo 'project value' >/tmp/expected-job && cmp /tmp/expected-job /tmp/work-job || exit args",
+        '~ $ryzenv linux && ~ $ryzworkflow linux && ! test -f ./app || exit changed',
+        'ryz work use studio && ~ $ryzworkflow macos && ~ $ryzenv windows && test -f ./app || exit restore',
+        'echo WORK_SPACE_OK',
+        '} || exit workspace',
+        f'hget {url}/work-fat >/tmp/work-fat || exit fatget',
+        "ryz inspect /tmp/work-fat >/tmp/work-info && grep 'mode=universal' /tmp/work-info || exit fatinspect",
+        "ryz open /tmp/work-fat --version >/tmp/work-version || exit fatrun",
+        "grep 'jq-' /tmp/work-version && echo WORK_FAT_OK || exit fatversion",
+        "if(ryz open --env 'BAD=KEY' x /tmp/built-windows) exit badenv",
+        "ryz open --env WORK_COLOR 'work blue' /tmp/u1-windows -b -n -r env.WORK_COLOR >/tmp/work-env || exit winenv",
+        "echo 'work blue' >/tmp/work-expected && cmp /tmp/work-expected /tmp/work-env && echo WORK_ENV_OK || exit winvalue",
+        'mkdir /tmp/work-lib || exit librarydir',
+        f'hget {url}/dynamic-needed >/tmp/work-needed || exit getelf',
+        f'hget {url}/musl-libc.so >/tmp/work-lib/ld-musl-x86_64.so.1 || exit getloader',
+        'if(ryz open --libs /tmp/work-lib /tmp/work-needed) exit missinglib',
+        f'hget {url}/libflex.so >/tmp/work-lib/libflex.so || exit getlib',
+        'ryz deps /tmp/work-needed >/tmp/work-deps && grep libflex.so /tmp/work-deps || exit elfdeps',
+        'ryz deps /tmp/u1-windows >/tmp/work-deps && grep KERNEL32.dll /tmp/work-deps || exit pedeps',
+        'ryz deps /tmp/u1-macos >/tmp/work-deps && grep libSystem /tmp/work-deps || exit macdeps',
+        'ryz open --libs /tmp/work-lib /tmp/work-needed >/tmp/work-value || exit musl',
+        "grep 'FLEX_NEEDED_OK 29' /tmp/work-value && echo WORK_LINK_OK || exit needed",
+        f'hget {url}/work-pages >/tmp/work-pages || exit pageget',
+        'ryz open --paged 1 /tmp/work-pages >/tmp/work-tags || exit pagerun',
+        "grep WORK_TAGS_OK /tmp/work-tags && echo WORK_PAGES_OK || exit pagecheck",
         "ryz work probe >/tmp/work-proof && grep 'foreign-native=disabled' /tmp/work-proof || exit isolation",
         f'hget {url}/work-header >/tmp/work-elf && hget {url}/work-code >/tmp/work-code || exit workget',
         'if(ryz open /tmp/work-elf) exit truncated',

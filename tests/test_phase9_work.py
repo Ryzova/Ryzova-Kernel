@@ -10,7 +10,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from work_v1 import split_elf
+from work_v1 import split_elf, universal
+from work_pages import build
 
 
 def limit_address_space():
@@ -36,6 +37,136 @@ class WorkTests(unittest.TestCase):
         subprocess.run(['cc', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
                         ROOT / 'tests/fixtures/compact_saved_ids.S', '-o', cls.app], check=True)
         cls.elf = cls.app.read_bytes()
+
+    def test_paged_budget_and_recovery(self):
+        build(self.app, 4096, 1 << 30)
+        def run(size):
+            return subprocess.run([self.runner, '--paged', str(size), self.app],
+                                  capture_output=True, timeout=10, preexec_fn=limit_address_space)
+        proof = run(1)
+        self.assertEqual(proof.stdout, b'WORK_TAGS_OK\n', proof.stderr)
+        self.assertIn(b'status=0 peak_pages=6 ', proof.stderr)
+        for bad in ('', -1, 0, 4113, '1x'):
+            self.assertEqual(run(bad).returncode, 64)
+        build(self.app, 2)
+        self.assertIn(b'status=2 peak_pages=256 ', run(1).stderr)
+        self.assertEqual(run(3).stdout, b'WORK_TAGS_OK\n')
+        build(self.app, 4113)
+        self.assertIn(b'status=1 peak_pages=0 ', run(3).stderr)
+
+    def test_shared_frames_and_pressure(self):
+        exe = self.d / 'pager'
+        subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
+                        '-fsanitize=undefined', '-fno-sanitize-recover=all',
+                        '-I', ROOT / 'ryzova/compat/linux', ROOT / 'tests/fixtures/work_pager.c',
+                        '-o', exe], check=True)
+        subprocess.run([exe], check=True, timeout=5)
+
+    def test_dependency_closure(self):
+        directory = self.d / 'flat lib'
+        directory.mkdir()
+        loader = 'ld-musl-x86_64.so.1'
+        def shared(name, *deps):
+            args = ['cc', '-nostdlib', '-shared', '-fPIC', '-Wl,--no-as-needed',
+                    '-Wl,-soname,'+name, '-x', 'c', '-', '-x', 'none']
+            subprocess.run([*args, *deps, '-o', directory/name], input=b'int value;', check=True)
+        shared(loader)
+        shared('leaf.so')
+        shared('parent.so', directory/'leaf.so')
+        subprocess.run(['cc', '-nostdlib', '-pie', '-Wl,--no-as-needed',
+                        '-Wl,--dynamic-linker,/lib/'+loader, '-Wl,--allow-shlib-undefined',
+                        '-x', 'c', '-', '-x', 'none', directory/'parent.so', '-o', self.app],
+                       input=b'void _start(void){}', check=True)
+        def resolve(ok):
+            p = subprocess.run([self.work, 'libs', self.app, directory], capture_output=True)
+            self.assertEqual(p.returncode == 0, ok, p.stderr)
+            self.assertEqual(p.stdout, b'ld-musl-x86_64.so.1\nparent.so\nleaf.so\n' if ok else b'')
+        resolve(True)
+        saved = (directory/'leaf.so').read_bytes()
+        (directory/'leaf.so').unlink()
+        resolve(False)
+        (directory/'leaf.so').symlink_to(loader)
+        resolve(False)
+        (directory/'leaf.so').unlink()
+        (directory/'leaf.so').write_bytes(saved)
+        original = self.app.read_bytes()
+        for name in (b'../bad.so', b'bad;nm.so', b'bad nm.so', b'-argvx.so'):
+            self.app.write_bytes(original.replace(b'parent.so', name))
+            resolve(False)
+
+    def test_foreign_dependencies(self):
+        def check(data, expected):
+            self.app.write_bytes(data)
+            p = subprocess.run([self.work, 'deps', self.app], capture_output=True)
+            self.assertEqual(p.returncode == 0, expected is not None, p.stderr)
+            self.assertEqual(p.stdout, expected or b'')
+        pe = bytearray(1024)
+        pe[:2] = b'MZ'
+        struct.pack_into('<I', pe, 60, 128)
+        struct.pack_into('<4sHH12xHHH', pe, 128, b'PE\0\0', 0x8664, 1, 240, 2, 0x20b)
+        struct.pack_into('<I8xII', pe, 152+108, 2, 0x1000, 40)
+        struct.pack_into('<III', pe, 152+240+12, 0x1000, 512, 512)
+        struct.pack_into('<I', pe, 512+12, 0x1100)
+        pe[768:780] = b'KERNEL32.dll'
+        check(pe, b'need KERNEL32.dll\n')
+        struct.pack_into('<I', pe, 512+12, 0xffffffff)
+        check(pe, None)
+        mac = struct.pack('<8I', 0xfeedfacf, 0x01000007, 0, 2, 1, 48, 0, 0)
+        command = struct.pack('<III12x24s', 12, 48, 24, b'/usr/lib/libFoo.dylib')
+        check(mac+command, b'need /usr/lib/libFoo.dylib\n')
+        check(mac+command[:8]+b'\xff'*4+command[12:], None)
+
+    def test_universal_slices(self):
+        def thin(cpu):
+            return struct.pack('<8I', 0xfeedfacf, cpu, 0, 2, 1, 8, 0, 0) + bytes(8)
+        arm, x86 = thin(0x0100000c), thin(0x01000007)
+        for wide in (True, False):
+            good = universal([arm, x86], wide)
+            self.inspect(good, b'macos')
+            info = subprocess.check_output([self.work, 'inspect', self.app])
+            self.assertIn(b'cpu=amd64 bytes=40 mode=universal', info)
+            self.inspect(good[:-1])
+            self.inspect(universal([arm, arm], wide))
+            for pos in (4, 8, 16, 32 if wide else 24):
+                bad = good.copy()
+                bad[pos:pos+4] = b'\xff'*4
+                if pos == 8:
+                    struct.pack_into('>I', bad, pos, 0x01000007)
+                self.inspect(bad)
+            bad = good.copy()
+            struct.pack_into('>Q' if wide else '>I', bad, 48 if wide else 36, 4096)
+            self.inspect(bad)
+            self.inspect(universal([arm], wide), b'macos')
+
+    def test_workspace_round_trip(self):
+        directory = self.d / 'path with spaces; $variable'
+        directory.mkdir()
+        home = self.d / 'home'
+        home.mkdir()
+        def work(*args, ok=True):
+            p = subprocess.run([self.work, *args], env={'home':str(home)}, cwd=directory,
+                               capture_output=True, timeout=5)
+            self.assertEqual(p.returncode == 0, ok, (args,p.stderr))
+            if not ok:
+                self.assertEqual(p.stdout,b'')
+            return p.stdout
+        self.assertEqual(work('list'), b'')
+        work('save','studio','linux','windows')
+        work('save','studio','macos','native',ok=False)
+        self.assertEqual(work('list'), b'studio\n')
+        self.assertEqual(work('show','studio'), f'linux\nwindows\n{directory}\n'.encode())
+        for name in ('../escape', '.dot', '-arg', 'a/b', 'name;cmd', 'abc\n', 'a'*49):
+            work('save',name,'linux','windows',ok=False)
+        work('save','bad','macos','$(echo hi)',ok=False)
+        record = home / '.ryz-work/studio'
+        self.assertEqual(record.stat().st_mode & 0o077,0)
+        for bad in (b'RW1\nlinux\nwindows\n../outside\n',b'RW1\nlinux\nmacos\n/tmp\nextra\n',
+                    b'RW1\nlinux\nmacos\n/tmp\0x\n',b'RW1\nlinux\nmacos\n/tmp',b'x'*1152):
+            record.write_bytes(bad)
+            work('show','studio',ok=False)
+        record.unlink()
+        record.symlink_to(self.app)
+        work('show','studio',ok=False)
 
     def inspect(self, data, expected=None):
         self.app.write_bytes(data)

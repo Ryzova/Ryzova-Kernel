@@ -2,6 +2,7 @@
 /* Native Plan 9 user-space application; interprets a bounded Linux ELF subset. */
 #include "jobs.h"
 #include "segment_io.h"
+#include "paged_runner.h"
 #include <libsec.h>
 #include "network_plan9.h"
 #include "resource_plan9.h"
@@ -60,6 +61,10 @@ main(int argc, char **argv)
     RyzLinuxFiles files;
     RyzVmResult result;
 
+    if(argc>=2 && !strcmp(argv[1],"--paged")){
+        if(paged_run(argc,argv,output))exits("paged");
+        exits(nil);
+    }
     memset(&network,0,sizeof network);memset(network_grants,0,sizeof network_grants);network.grants=network_grants;network.now_ns=network_now;network.wait=network_wait;
     resources=malloc(sizeof(*resources));if(!resources)sysfatal("allocate resource configuration");memset(resources,0,sizeof(*resources));
     memset(&filesystem,0,sizeof filesystem);
