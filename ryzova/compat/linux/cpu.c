@@ -19,7 +19,15 @@ static uint64_t load(Cpu *c,uint64_t at,unsigned int size,unsigned int flags)
 {
     uint64_t v=0;
     unsigned int i;
-    if(!ryz_memory_access(c->m,at,size,flags)){ c->fault=1; return 0; }
+    if(!ryz_memory_access(c->m,at,size,flags)){
+        unsigned char buf[8];
+        if(!c->m->pager || size>8 || !c->m->transfer(c->m->pager,at,buf,size,flags)){
+            c->fault=1;
+            return 0;
+        }
+        for(i=0;i<size;i++)v|=(uint64_t)buf[i]<<(8*i);
+        return v;
+    }
     /* Decode common widths without a per-byte loop or unaligned casts. */
     if(size==1 || size==2 || size==4 || size==8){
         unsigned char *b=c->m->bytes+(size_t)(at-c->m->base);
@@ -38,7 +46,13 @@ static void store(Cpu *c,uint64_t at,unsigned int size,uint64_t v)
 {
     unsigned int i;
     if(c->fault)return;
-    if(!ryz_memory_access(c->m,at,size,RYZ_WRITE|256U)){ c->fault=1; return; }
+    if(!ryz_memory_access(c->m,at,size,RYZ_WRITE|256U)){
+        unsigned char buf[8];
+        if(!c->m->pager || size>8){c->fault=1;return;}
+        for(i=0;i<size;i++)buf[i]=(unsigned char)(v>>(8*i));
+        if(!c->m->transfer(c->m->pager,at,buf,size,RYZ_WRITE))c->fault=1;
+        return;
+    }
     if(size==1 || size==2 || size==4 || size==8){
         unsigned char *b=c->m->bytes+(size_t)(at-c->m->base);
         b[0]=(unsigned char)(v>>0);
@@ -140,6 +154,10 @@ static void vector_move(Cpu *c,Operand operand,unsigned int reg,int to_operand)
         if(operand.reg>=0){for(i=0;i<16;i++)c->xmm[operand.reg][i]=temporary[i];}
         else{
             at=address(c,operand)+c->segment;
+            if(c->m->pager){
+                if(!c->m->transfer(c->m->pager,at,temporary,16,RYZ_WRITE))c->fault=1;
+                return;
+            }
             if(!ryz_memory_access(c->m,at,16,RYZ_WRITE|256U)){c->fault=1;return;}
             memcpy(c->m->bytes+(size_t)(at-c->m->base),temporary,16);
         }
@@ -147,8 +165,12 @@ static void vector_move(Cpu *c,Operand operand,unsigned int reg,int to_operand)
         if(operand.reg>=0){for(i=0;i<16;i++)temporary[i]=c->xmm[operand.reg][i];}
         else{
             at=address(c,operand)+c->segment;
-            if(!ryz_memory_access(c->m,at,16,RYZ_READ)){c->fault=1;return;}
-            memcpy(temporary,c->m->bytes+(size_t)(at-c->m->base),16);
+            if(c->m->pager){
+                if(!c->m->transfer(c->m->pager,at,temporary,16,RYZ_READ)){c->fault=1;return;}
+            }else{
+                if(!ryz_memory_access(c->m,at,16,RYZ_READ)){c->fault=1;return;}
+                memcpy(temporary,c->m->bytes+(size_t)(at-c->m->base),16);
+            }
         }
         for(i=0;i<16;i++)c->xmm[reg][i]=temporary[i];
     }
@@ -164,6 +186,10 @@ static int vector_read(Cpu *c,Operand o,unsigned char *data,int aligned)
     if(o.reg>=0)memcpy(data,c->xmm[o.reg],16);
     else{
         at=address(c,o)+c->segment;
+        if(c->m->pager){
+            if((aligned && (at&15)) || !c->m->transfer(c->m->pager,at,data,16,RYZ_READ)){c->fault=1;return 0;}
+            return 1;
+        }
         if((aligned && (at&15)) || !ryz_memory_access(c->m,at,16,RYZ_READ)){c->fault=1;return 0;}
         memcpy(data,c->m->bytes+(size_t)(at-c->m->base),16);
     }
@@ -361,11 +387,36 @@ static int condition(Cpu *c, unsigned int n)
 }
 static void push(Cpu *c,uint64_t v){ store(c,c->r[4]-8,8,v); if(!c->fault)c->r[4]-=8; }
 static uint64_t pop(Cpu *c){ uint64_t v=load(c,c->r[4],8,RYZ_READ); if(!c->fault)c->r[4]+=8; return v; }
+/* The paged profile exposes no contiguous pointers to legacy syscalls. */
+static int paged_call(Cpu *c)
+{
+    unsigned char bytes[RYZ_PAGE];
+    uint64_t n=c->r[2];
+    int64_t answer=0;
+    if(c->r[0]==60 || c->r[0]==231){
+        c->p->exited=1;
+        c->p->exit_status=(uint8_t)c->r[7];
+    }else if(c->r[0]==1 && (c->r[7]==1 || c->r[7]==2)){
+        if(n>RYZ_PAGE || c->p->output_bytes+n>1048576 || !c->p->write_output)
+            return RYZ_VM_SYSCALL_UNSUPPORTED;
+        if(n && !c->m->transfer(c->m->pager,c->r[6],bytes,(size_t)n,RYZ_READ))
+            return RYZ_VM_MAP_ERROR;
+        answer=c->p->write_output(c->p->write_context,(int)c->r[7],bytes,(size_t)n);
+        c->p->output_bytes+=n;
+    }else return RYZ_VM_SYSCALL_UNSUPPORTED;
+    c->r[1]=c->cur;
+    c->r[11]=c->flags;
+    c->r[0]=(uint64_t)answer;
+    c->result->syscall_count++;
+    return RYZ_VM_OK;
+}
+
 static int guest_syscall(Cpu *c)
 {
     RyzLinuxRegs r;
     uint64_t nr=c->r[0], value;
     int64_t answer;
+    if(c->m->pager)return paged_call(c);
     if(nr==158 || nr==218){
         answer=-22;
         if(nr==218){

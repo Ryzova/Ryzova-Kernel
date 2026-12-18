@@ -25,6 +25,7 @@ fn ryz-help {
 	case inspect
 		echo 'ryz inspect FILE'
 	case open
+		echo 'ryz open --paged MIB STATIC-ELF [ARGS...]'
 		echo 'ryz open [--read-dir DIR | --read-file NAME FILE] IMAGE [ARGS...]'
 	case app
 		echo 'ryz app drive linux|windows|macintosh|auto [GRANT] FILE [ARGS...]'
@@ -436,6 +437,11 @@ fn ryz {
 			shift
 			grant=()
 			switch($1){
+			case --paged
+				if(~ $#* 1 2) exit 'missing frame budget or image'
+				grant=(paged $2)
+				shift
+				shift
 			case --read-dir
 				if(~ $#* 1 2 || ! test -d $2) exit 'invalid read directory grant'
 				grant=(dir $2)
@@ -462,6 +468,9 @@ fn ryz {
 			opts=()
 			if(! ~ $#grant 0){
 				switch($target^'-'^$grant(1)){
+				case linux-paged
+					/amd64/bin/compact-linux --paged $grant(2) $image $*
+					exit $status
 				case linux-dir
 					opts=(-M 'r:/home/share='^$grant(2))
 				case windows-dir

@@ -11,6 +11,7 @@
 #include "resource_posix.h"
 #include "resource_cli.h"
 #include "segment_io.h"
+#include "paged_runner.h"
 static int64_t sink(void *context,int fd,const unsigned char *bytes,size_t size)
 {
     ssize_t n;(void)context;n=write(fd==2?2:1,bytes,size);return n<0?-1:(int64_t)n;
@@ -32,6 +33,7 @@ int main(int argc,char **argv)
     char *texts[RYZ_PROCESS_ARGS],*eq;RyzLinuxExec grants[RYZ_PROCESS_ARGS];size_t gi;
     const char *env[]={"FLEX_MODE=test","PATH=/bin"};
     unsigned char *image,*arena,*input=NULL,*out=NULL;FILE *file;long n;int first=1,status;
+    if(argc>=2 && !strcmp(argv[1],"--paged"))return paged_run(argc,argv,sink);
     memset(&network,0,sizeof network);memset(network_grants,0,sizeof network_grants);network.grants=network_grants;network.now_ns=network_now;network.wait=network_wait;
     memset(&resources,0,sizeof resources);
     umask(077);memset(&fs,0,sizeof fs);

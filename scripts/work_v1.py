@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Move the entry code of the static saved-IDs fixture without padding RAM."""
 import struct
+from work_pages import build as build_paged
 
 
 def split_elf(data, offset):
@@ -36,7 +37,11 @@ def guest_checks(files, url, saved):
     header, text = split_elf(saved, 8 << 20)
     (files / 'work-header').write_bytes(header)
     (files / 'work-code').write_bytes(text)
+    build_paged(files / 'work-pages', 4096, 1 << 30)
     return [
+        f'hget {url}/work-pages >/tmp/work-pages || exit pageget',
+        'ryz open --paged 1 /tmp/work-pages >/tmp/work-tags || exit pagerun',
+        "grep WORK_TAGS_OK /tmp/work-tags && echo WORK_PAGES_OK || exit pagecheck",
         "ryz work probe >/tmp/work-proof && grep 'foreign-native=disabled' /tmp/work-proof || exit isolation",
         f'hget {url}/work-header >/tmp/work-elf && hget {url}/work-code >/tmp/work-code || exit workget',
         'if(ryz open /tmp/work-elf) exit truncated',

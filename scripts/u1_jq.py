@@ -355,7 +355,7 @@ def main(image):
                     print(error, flush=True)
             finally:
                 server.shutdown()
-    for marker in ['WORK_SEGMENTS_OK', *(f'WORK_OPEN_{t}' for t in IMAGES),
+    for marker in ['WORK_PAGES_OK', 'WORK_SEGMENTS_OK', *(f'WORK_OPEN_{t}' for t in IMAGES),
                    'Q5_SDK_MACHINE_OK', 'S7_DENIED', 'S9_DIAGNOSTICS_OK', *(f'S8_CASE_{i}' for i in range(1, 8))]:
         if not re.search(rb'(?m)^' + marker.encode() + rb'\r?$', log):
             raise ValueError('missing control protocol evidence: ' + marker)

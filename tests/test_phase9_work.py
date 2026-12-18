@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 from work_v1 import split_elf
+from work_pages import build
 
 
 def limit_address_space():
@@ -36,6 +37,30 @@ class WorkTests(unittest.TestCase):
         subprocess.run(['cc', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
                         ROOT / 'tests/fixtures/compact_saved_ids.S', '-o', cls.app], check=True)
         cls.elf = cls.app.read_bytes()
+
+    def test_paged_budget_and_recovery(self):
+        build(self.app, 4096, 1 << 30)
+        def run(size):
+            return subprocess.run([self.runner, '--paged', str(size), self.app],
+                                  capture_output=True, timeout=10, preexec_fn=limit_address_space)
+        proof = run(1)
+        self.assertEqual(proof.stdout, b'WORK_TAGS_OK\n', proof.stderr)
+        self.assertIn(b'status=0 peak_pages=6 ', proof.stderr)
+        for bad in ('', -1, 0, 4113, '1x'):
+            self.assertEqual(run(bad).returncode, 64)
+        build(self.app, 2)
+        self.assertIn(b'status=2 peak_pages=256 ', run(1).stderr)
+        self.assertEqual(run(3).stdout, b'WORK_TAGS_OK\n')
+        build(self.app, 4113)
+        self.assertIn(b'status=1 peak_pages=0 ', run(3).stderr)
+
+    def test_shared_frames_and_pressure(self):
+        exe = self.d / 'pager'
+        subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
+                        '-fsanitize=undefined', '-fno-sanitize-recover=all',
+                        '-I', ROOT / 'ryzova/compat/linux', ROOT / 'tests/fixtures/work_pager.c',
+                        '-o', exe], check=True)
+        subprocess.run([exe], check=True, timeout=5)
 
     def inspect(self, data, expected=None):
         self.app.write_bytes(data)
