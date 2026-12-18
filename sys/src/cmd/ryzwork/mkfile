@@ -3,7 +3,7 @@
 
 TARG=ryzwork
 OFILES=ryzwork.$O
-HFILES=deps.h
+HFILES=deps.h workspace.h
 BIN=/$objtype/bin
 CFLAGS=$CFLAGS -DRYZ_PLAN9
 

@@ -59,6 +59,21 @@ def guest_checks(files, url, saved):
     build_paged(files / 'work-pages', 4096, 1 << 30)
     (files / 'work-fat').write_bytes(universal([(files / 'macos').read_bytes()], True))
     return [
+        '@{',
+        'home=/tmp/work-home',
+        "mkdir $home && mkdir '/tmp/work project' && cd '/tmp/work project' || exit setup",
+        'cp /tmp/built-linux ./app || exit copy',
+        'ryz env trans macos windows && ryz work save studio || exit save',
+        'if(ryz work save studio) exit duplicate',
+        'if(ryz work save ../outside) exit traversal',
+        'ryz work list >/tmp/work-list && grep studio /tmp/work-list || exit list',
+        'cd /tmp && ryz env linux || exit switch',
+        "ryz work run studio ./app 'project value' >/tmp/work-job || exit scoped",
+        "echo 'project value' >/tmp/expected-job && cmp /tmp/expected-job /tmp/work-job || exit args",
+        '~ $ryzenv linux && ~ $ryzworkflow linux && ! test -f ./app || exit changed',
+        'ryz work use studio && ~ $ryzworkflow macos && ~ $ryzenv windows && test -f ./app || exit restore',
+        'echo WORK_SPACE_OK',
+        '} || exit workspace',
         f'hget {url}/work-fat >/tmp/work-fat || exit fatget',
         "ryz inspect /tmp/work-fat >/tmp/work-info && grep 'mode=universal' /tmp/work-info || exit fatinspect",
         "ryz open /tmp/work-fat --version >/tmp/work-version || exit fatrun",

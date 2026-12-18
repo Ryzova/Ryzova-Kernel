@@ -142,6 +142,7 @@ inspect(WorkImage *w)
 }
 
 #include "deps.h"
+#include "workspace.h"
 
 static int
 validargs(int argc,char **argv)
@@ -204,6 +205,9 @@ main(int argc, char **argv)
 	Dir *d;
 	char *err;
 
+	int state=workspace(argc,argv);
+	if(state==0)sysfatal("invalid, missing or conflicting workspace");
+	if(state==1)exits(nil);
 	if(argc == 2 && strcmp(argv[1], "probe") == 0)
 		probe();
 	if(!validargs(argc,argv))
@@ -239,6 +243,8 @@ main(int argc, char **argv)
 	struct stat st;
 	char *err;
 
+	int state=workspace(argc,argv);
+	if(state>=0)return !state;
 	if(!validargs(argc,argv))
 		return 2;
 	w.fd = open(argv[2], O_RDONLY);

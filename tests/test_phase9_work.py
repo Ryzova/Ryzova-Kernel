@@ -138,6 +138,36 @@ class WorkTests(unittest.TestCase):
             self.inspect(bad)
             self.inspect(universal([arm], wide), b'macos')
 
+    def test_workspace_round_trip(self):
+        directory = self.d / 'path with spaces; $variable'
+        directory.mkdir()
+        home = self.d / 'home'
+        home.mkdir()
+        def work(*args, ok=True):
+            p = subprocess.run([self.work, *args], env={'home':str(home)}, cwd=directory,
+                               capture_output=True, timeout=5)
+            self.assertEqual(p.returncode == 0, ok, (args,p.stderr))
+            if not ok:
+                self.assertEqual(p.stdout,b'')
+            return p.stdout
+        self.assertEqual(work('list'), b'')
+        work('save','studio','linux','windows')
+        work('save','studio','macos','native',ok=False)
+        self.assertEqual(work('list'), b'studio\n')
+        self.assertEqual(work('show','studio'), f'linux\nwindows\n{directory}\n'.encode())
+        for name in ('../escape', '.dot', '-arg', 'a/b', 'name;cmd', 'abc\n', 'a'*49):
+            work('save',name,'linux','windows',ok=False)
+        work('save','bad','macos','$(echo hi)',ok=False)
+        record = home / '.ryz-work/studio'
+        self.assertEqual(record.stat().st_mode & 0o077,0)
+        for bad in (b'RW1\nlinux\nwindows\n../outside\n',b'RW1\nlinux\nmacos\n/tmp\nextra\n',
+                    b'RW1\nlinux\nmacos\n/tmp\0x\n',b'RW1\nlinux\nmacos\n/tmp',b'x'*1152):
+            record.write_bytes(bad)
+            work('show','studio',ok=False)
+        record.unlink()
+        record.symlink_to(self.app)
+        work('show','studio',ok=False)
+
     def inspect(self, data, expected=None):
         self.app.write_bytes(data)
         proc = subprocess.run([self.work, 'route', self.app], capture_output=True, timeout=5)

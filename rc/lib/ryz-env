@@ -21,7 +21,8 @@ fn ryz-help {
 	case workflow target
 		echo ryz $1 '[native|linux|windows|macos]'
 	case work
-		echo 'ryz work probe'
+		echo 'ryz work list | save NAME | show NAME | use NAME | probe'
+		echo 'ryz work run NAME IMAGE [ARGS...]'
 	case inspect deps
 		echo ryz $1 FILE
 	case open
@@ -183,7 +184,7 @@ fn ryz {
 	case help
 		switch($#*){
 		case 1
-			for(ryztopic in help start stop status env workflow target git pkg vault control recovery hw hardware storage network service resource system build test debug run work inspect open app cmd shell script) ryz-help $ryztopic
+			for(ryztopic in help start stop status env workflow target git pkg vault control recovery hw hardware storage network service resource system build test debug run work inspect deps open app cmd shell script) ryz-help $ryztopic
 		case 2
 			ryz-help $2
 		case *
@@ -416,7 +417,31 @@ fn ryz {
 		shift
 		ryz-cmd $*
 	case work
-		if(~ $#* 2 && ~ $2 probe) /amd64/bin/ryzwork probe
+		if(~ $#* 2 && ~ $2 probe list) /amd64/bin/ryzwork $2
+		if not if(~ $#* 3 && ~ $2 save) @{
+			wf=$"ryzworkflow
+			dest=$"ryzenv
+			if(~ $wf '') wf=native
+			if(~ $dest '') dest=native
+			/amd64/bin/ryzwork save $3 $wf $dest
+		}
+		if not if(~ $#* 3 && ~ $2 show) /amd64/bin/ryzwork show $3
+		if not if(~ $#* 3 && ~ $2 use){
+			ifs='
+' {ryzcontext=`{/amd64/bin/ryzwork show $3}}
+			if(~ $#ryzcontext 3){
+				if(cd $ryzcontext(3)) ryz-select-env trans $ryzcontext(1) $ryzcontext(2)
+				if not status=directory
+			}
+			if not status=workspace
+		}
+		if not if(! ~ $#* 1 2 3 && ~ $2 run) @{
+			ryz work use $3 || exit workspace
+			shift
+			shift
+			shift
+			ryz open $*
+		}
 		if not ryz-usage work
 	case inspect deps
 		if(~ $#* 2) /amd64/bin/ryzwork $1 $2
