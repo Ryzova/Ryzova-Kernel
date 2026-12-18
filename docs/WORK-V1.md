@@ -1,4 +1,4 @@
-# Ryzova Work V1 · W0–W9
+# Ryzova Work V1 · W0–W10
 
 These Work milestones are independent of Compact Windows W1–W7 and the Q-series release gates.
 
@@ -169,3 +169,8 @@ grants, or running process state. The guest checks require WORK_SPACE_OK,
 WORK_PAGES_OK, WORK_LINK_OK, WORK_ENV_OK and WORK_FAT_OK in addition to the W0–W4
 receipts. These are scoped interpreter and workspace checks. General GUI
 applications and unrestricted host binaries remain outside this profile.
+
+## W10 · Foreground GUI applications
+
+See [Work W10](WORK-W10.md) for graphics launches, the three Sketch builds,
+input handling, frame capture and current toolkit limits.

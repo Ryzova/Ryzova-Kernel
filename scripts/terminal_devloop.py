@@ -16,6 +16,8 @@ from phase9_busybox_report import check_hash
 
 def main(image):
     out = Path('artifacts/phase3').resolve()
+    from work_gui import build as build_gui
+    build_gui(out / 'w10')
     first, second = [secrets.token_hex(8) for _ in range(2)]
     body = lambda token: f'int main(int argc,char **argv){{int i;if(argc==1)puts("{token}");for(i=1;i<argc;i++)puts(argv[i]);return 0;}}'
     source = ('#include <stdio.h>\n' + body(second) + '\n').encode()
