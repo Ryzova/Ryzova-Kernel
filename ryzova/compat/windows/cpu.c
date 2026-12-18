@@ -12,7 +12,8 @@
 #define OF 2048U
 typedef struct Decode { CwMachine *m; const unsigned char *code; uint64_t start,cur; unsigned int rex,prefix,gs,addr32,locked; int error; } Decode;
 typedef struct Operand { int reg,high,rip;uint64_t at; } Operand;
-static uint64_t mask(unsigned int n) { return n==8?UINT64_MAX:(UINT64_C(1)<<(8*n))-1; }
+/* The native 6c compiler emits a call per width mask. Use scalar widths only. */
+#define mask(width) ((width)==8 ? UINT64_MAX : (UINT64_C(1)<<(8*(width)))-1)
 static uint64_t guest_read(Decode *d,uint64_t at,unsigned int n,unsigned int rights) {
     const unsigned char *b;unsigned int i;uint64_t v=0;
     if(d->error)return 0;
@@ -429,7 +430,9 @@ static int tick(CwMachine *m,int windows_bootstrap) {
     /* Validate the maximum x86 instruction span once per tick. The pointer
        expires with this decode, before any subsequent instruction or API. */
     d.code=cw_memory(m,m->ip,15,CW_X);
-    op=(unsigned int)fetch(&d,1);
+    /* d.code already covers all 15 bytes when non-null. */
+    if(d.code){op=d.code[0];d.cur++;}
+    else op=(unsigned int)fetch(&d,1);
     while((op>=0x40 && op<=0x4f) || op==0x66 || op==0xf2 || op==0xf3 || op==0x65 || op==0x67 || op==0x2e || op==0xf0) {
         if(++prefixes>14){d.error=CW_OPCODE;break;}
         if(op>=0x40 && op<=0x4f){if(d.rex){d.error=CW_OPCODE;break;}d.rex=op;}
@@ -437,7 +440,8 @@ static int tick(CwMachine *m,int windows_bootstrap) {
         else if(op==0x67){if(d.rex){d.error=CW_OPCODE;break;}d.addr32=1;}
         else if(op==0xf0){if(d.locked || d.rex){d.error=CW_OPCODE;break;}d.locked=1;}
         else {if((d.prefix && !(op==0x66 && d.prefix==0x66)) || d.rex){d.error=CW_OPCODE;break;}d.prefix=op;}
-        op=(unsigned int)fetch(&d,1);
+        if(d.code){op=d.code[prefixes];d.cur++;}
+        else op=(unsigned int)fetch(&d,1);
     }
     n=(d.rex&8)?8:(d.prefix==0x66?2:4);
     if(d.error)return d.error;
@@ -463,16 +467,48 @@ static int tick(CwMachine *m,int windows_bootstrap) {
     else if(op>=0x70 && op<=0x7f){if(d.prefix || d.rex)return CW_OPCODE;b=(uint64_t)(int64_t)(int8_t)fetch(&d,1);if(condition(m,op&15)){jump=1;target=d.cur+b;}}
     else if(op==0x88 || op==0x89 || op==0x8a || op==0x8b || op==0x8d){
         if(op==0x88 || op==0x8a)n=1;
-        o=operand(&d,&reg,&group,n);q=regop(&d,reg,n);
-        if(op==0x8d){if(o.reg>=0)return CW_OPCODE;v=o.at+(o.rip?d.cur:0);put(&d,q,n,d.addr32?(uint32_t)v:v);}
-        else if(op==0x88 || op==0x89)put(&d,o,n,get(&d,q,n));
-        else put(&d,q,n,get(&d,o,n));
+        o=operand(&d,&reg,&group,n);
+        /* MOV/LEA writes of 32 or 64 bits replace the full register. */
+        if(n>=4){
+            if(d.error)return d.error;
+            if(op==0x89){
+                v=m->r[reg]&mask(n);
+                if(o.reg>=0)m->r[o.reg]=v;
+                else writen(&d,address(&d,o),n,v);
+            }else{
+                if(op==0x8d){
+                    if(o.reg>=0)return CW_OPCODE;
+                    v=o.at+(o.rip?d.cur:0);
+                    if(d.addr32)v=(uint32_t)v;
+                }else if(o.reg>=0)v=m->r[o.reg];
+                else v=guest_read(&d,address(&d,o),n,CW_R);
+                if(!d.error)m->r[reg]=v&mask(n);
+            }
+        }else{
+            q=regop(&d,reg,n);
+            if(op==0x8d){if(o.reg>=0)return CW_OPCODE;v=o.at+(o.rip?d.cur:0);put(&d,q,n,d.addr32?(uint32_t)v:v);}
+            else if(op==0x88 || op==0x89)put(&d,o,n,get(&d,q,n));
+            else put(&d,q,n,get(&d,o,n));
+        }
     }
     else if(op==0xc6 || op==0xc7){if(op==0xc6)n=1;o=operand(&d,&reg,&group,n);if(group)return CW_OPCODE;v=fetch(&d,n==8?4:n);if(n==8)v=(uint64_t)(int64_t)(int32_t)v;put(&d,o,n,v);}
     else if(op<=0x3d && ((op&7)<=5)) {
         unsigned int kind=op>>3,form=op&7;
         if(!(form&1))n=1;
-        if(form<=3){o=operand(&d,&reg,&group,n);q=regop(&d,reg,n);if(form&2){Operand tmp=o;o=q;q=tmp;}a=get(&d,o,n);b=get(&d,q,n);}
+        if(form<=3){
+            o=operand(&d,&reg,&group,n);
+            if(n>=4 && o.reg>=0 && !d.error){
+                unsigned int dst=o.reg,src=reg;
+                if(form&2){dst=reg;src=o.reg;}
+                v=alu(&d,kind,m->r[dst],m->r[src],n);
+                if(kind!=7 && !d.error)m->r[dst]=v&mask(n);
+                m->ip=d.cur;
+                return d.error;
+            }
+            q=regop(&d,reg,n);
+            if(form&2){Operand tmp=o;o=q;q=tmp;}
+            a=get(&d,o,n);b=get(&d,q,n);
+        }
         else {o=regop(&d,0,n);b=fetch(&d,n==8?4:n);if(n==8)b=(uint64_t)(int64_t)(int32_t)b;a=get(&d,o,n);}
         v=alu(&d,kind,a,b,n);if(kind!=7)put(&d,o,n,v);
     }

@@ -37,10 +37,10 @@ def guest_checks(files, url, saved):
     (files / 'work-header').write_bytes(header)
     (files / 'work-code').write_bytes(text)
     return [
-        'ryz work probe >/tmp/work-proof && grep foreign-native=disabled /tmp/work-proof || exit isolation',
+        "ryz work probe >/tmp/work-proof && grep 'foreign-native=disabled' /tmp/work-proof || exit isolation",
         f'hget {url}/work-header >/tmp/work-elf && hget {url}/work-code >/tmp/work-code || exit workget',
         'if(ryz open /tmp/work-elf) exit truncated',
-        'dd if=/tmp/work-code of=/tmp/work-elf bs=4096 seek=2048 trunc=0 || exit sparse',
-        'ryz inspect /tmp/work-elf >/tmp/work-header && grep mode=segments /tmp/work-header || exit workinspect',
+        'dd -if /tmp/work-code -of /tmp/work-elf -bs 4096 -seek 2048 -trunc 0 || exit sparse',
+        "ryz inspect /tmp/work-elf >/tmp/work-header && grep 'mode=segments' /tmp/work-header || exit workinspect",
         'ryz open /tmp/work-elf && echo WORK_SEGMENTS_OK || exit workrun',
     ]

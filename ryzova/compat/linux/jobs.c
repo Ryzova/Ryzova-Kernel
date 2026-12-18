@@ -406,7 +406,8 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
             if(task->state!=RUN)continue;
             for(q=0;q<RYZ_JOB_QUANTUM && task->state==RUN;q++){
                 if((q&63)==0 && !ryz_network_budget(&jobs->world)){status=RYZ_JOB_NETWORK_LIMIT;goto done;}
-                timer_poll(jobs,task);
+                /* Threads also observe the group leader's timer. */
+                if(task->leader || task->alarm_deadline)timer_poll(jobs,task);
                 if(signal_deliver(jobs,task))progress=1;
                 if(task->process.exited){exited(jobs,task);break;}
                 if(task->state!=RUN)break;

@@ -59,6 +59,11 @@ class WorkTests(unittest.TestCase):
         struct.pack_into('<4sHH12xHHH', data, 128, b'PE\0\0', 0x8664, 1, 240, 2, 0x20b)
         self.inspect(data, b'windows')
         self.inspect(data[:400])
+        arm = data.copy()
+        struct.pack_into('<H', arm, 132, 0xaa64)
+        self.inspect(arm)
+        diagnostic = subprocess.run([self.work, 'inspect', self.app], capture_output=True)
+        self.assertIn(b'unsupported PE machine 0xaa64: expected AMD64', diagnostic.stderr)
         for pos in (60, 128, 132, 134, 150, 152):
             bad = data.copy()
             bad[pos] = 0
@@ -101,3 +106,34 @@ class WorkTests(unittest.TestCase):
                 self.assertIn(b'steps=0 ', result.stderr)
         self.assertNotEqual(self.sparse(truncate=True).returncode, 0)
         self.assertEqual(self.sparse().returncode, 0)
+
+    def test_dense_read_only_segment(self):
+        # Read the tail of an actual 8 MiB load segment as well as testing holes.
+        source = r"""
+.global _start
+.text
+_start:
+    mov $1, %eax
+    mov $1, %edi
+    lea endpoint(%rip), %rsi
+    mov $18, %edx
+    syscall
+    mov $60, %eax
+    xor %edi, %edi
+    syscall
+.section .rodata
+    .fill 8388608,1,0x41
+endpoint:
+    .ascii "RYZOVA_W3_DATA_OK\n"
+.section .note.GNU-stack,"",@progbits
+"""
+        app = self.d / 'dense'
+        subprocess.run(['cc', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
+                        '-x', 'assembler', '-', '-o', app], input=source.encode(), check=True)
+        self.assertGreater(app.stat().st_size, 8 << 20)
+        ref = subprocess.check_output([app], timeout=5)
+        self.assertEqual(ref, b'RYZOVA_W3_DATA_OK\n')
+        result = subprocess.run([self.runner, '-r', app], timeout=10, capture_output=True,
+                                preexec_fn=limit_address_space)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, ref)

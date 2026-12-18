@@ -540,8 +540,28 @@ opcode:
     case 0x88: case 0x89: case 0x8a: case 0x8b:
     case 0x8d: {
         if(op==0x88 || op==0x8a) size=1;
-        rm=decode(c,&reg,&group,size); rr=regop(c,reg,size);
+        rm=decode(c,&reg,&group,size);
         if(locked && rm.reg>=0)return RYZ_VM_OPCODE_UNSUPPORTED;
+        /* Full-register MOV/LEA needs no high-byte operand or register merge.
+         * Keep every memory access on the normal checked load/store path. */
+        if(size>=4){
+            if(c->fault)return RYZ_VM_MAP_ERROR;
+            if(op==0x89){
+                v=c->r[reg]&mask(size);
+                if(rm.reg>=0)c->r[rm.reg]=v;
+                else store(c,address(c,rm)+c->segment,size,v);
+            }else{
+                if(op==0x8d){
+                    if(rm.reg>=0)return RYZ_VM_OPCODE_UNSUPPORTED;
+                    v=address(c,rm);
+                    if(address32)v=(uint32_t)v;
+                }else if(rm.reg>=0)v=c->r[rm.reg];
+                else v=load(c,address(c,rm)+c->segment,size,RYZ_READ);
+                if(!c->fault)c->r[reg]=v&mask(size);
+            }
+            break;
+        }
+        rr=regop(c,reg,size);
         if(op==0x8d){ if(rm.reg>=0)return RYZ_VM_OPCODE_UNSUPPORTED; v=address(c,rm); put(c,rr,size,address32?(uint32_t)v:v); }
         else if(op==0x88 || op==0x89){ v=get(c,rr,size); if(!c->fault)put(c,rm,size,v); }
         else { v=get(c,rm,size); if(!c->fault)put(c,rr,size,v); }
@@ -579,8 +599,16 @@ opcode:
     case 0x84: case 0x85: {
         type=op==0x84 || op==0x85?8:op>>3;
         if((op&1)==0)size=1;
-        rm=decode(c,&reg,&group,size); rr=regop(c,reg,size);
+        rm=decode(c,&reg,&group,size);
         if(locked && rm.reg>=0)return RYZ_VM_OPCODE_UNSUPPORTED;
+        if(size>=4 && rm.reg>=0 && !c->fault){
+            unsigned int dst=rm.reg,src=reg;
+            if((op&2) && type!=8){dst=reg;src=rm.reg;}
+            v=arithmetic(c,type,c->r[dst],c->r[src],size);
+            if(type!=7 && type!=8)c->r[dst]=v&mask(size);
+            break;
+        }
+        rr=regop(c,reg,size);
         if((op&2) && type!=8){ Operand tmp=rm; rm=rr; rr=tmp; }
         a=get(c,rm,size); b=get(c,rr,size);
         if(!c->fault){ v=arithmetic(c,type,a,b,size); if(type!=7 && type!=8)put(c,rm,size,v); }

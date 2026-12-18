@@ -100,7 +100,7 @@ def main(image):
                     'c3pid=$apid; wait $c3pid',
                     f'sha1sum -2 256 /tmp/c3-out | grep {digest(argv_output)} || exit argv',
                     f'echo C3_LIFECYCLE_{target}',
-                    f'ryz inspect /tmp/built-{target} >/tmp/work-info && grep target={target} /tmp/work-info || exit inspect',
+                    f"ryz inspect /tmp/built-{target} >/tmp/work-info && grep 'target={target}' /tmp/work-info || exit inspect",
                     f"ryz open /tmp/built-{target} 'two words' '' end >/tmp/work-out || exit launch",
                     f'cmp /tmp/c3-out /tmp/work-out && echo WORK_OPEN_{target} || exit arguments',
                 ])
@@ -301,7 +301,8 @@ def main(image):
                 'echo Q9_MACOS_PROFILE_END',
             ]) + '\n')
             labels = {}
-            required = {2: 'U1_LOADERS_READY', len(commands): 'Q9_JQ_READY'}
+            required = {2: 'U1_LOADERS_READY', len(commands)-1: 'S9_DIAGNOSTICS_OK',
+                        len(commands): 'Q9_JQ_READY'}
             commands.append(f'hget {url}/q9-jq.rc >/tmp/q9-jq.rc && hget {url}/q9-expected >/tmp/q9-expected && '
                             f'hget {url}/valid >/tmp/q9-valid && cp /tmp/q9-valid {ROOT}/input.json && echo Q9_JQ_READY')
             required[len(commands)] = 'Q9_SETUP_READY'

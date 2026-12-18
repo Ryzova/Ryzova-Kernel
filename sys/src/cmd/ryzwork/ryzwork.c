@@ -20,6 +20,7 @@ struct WorkImage {
 	int fd;
 	Offset bytes;
 	char *target, *format, *cpu, *mode;
+	char diagnostic[80];
 };
 
 static unsigned
@@ -92,8 +93,16 @@ inspect(WorkImage *w)
 			return "truncated Windows PE header";
 		if(memcmp(pe, "PE\0\0", 4))
 			return "invalid Windows PE signature";
-		if(word(pe+4) != 0x8664)
-			return "unsupported PE machine: expected AMD64";
+		if(word(pe+4) != 0x8664){
+#ifdef RYZ_PLAN9
+			snprint(w->diagnostic, sizeof w->diagnostic,
+				"unsupported PE machine 0x%ux: expected AMD64", word(pe+4));
+#else
+			snprintf(w->diagnostic, sizeof w->diagnostic,
+				"unsupported PE machine 0x%x: expected AMD64", word(pe+4));
+#endif
+			return w->diagnostic;
+		}
 		n = word(pe+6);
 		size = word(pe+20);
 		if(!n || size < 112 || word(pe+24) != 0x20b ||
