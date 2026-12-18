@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-only
+</$objtype/mkfile
+
+TARG=ryzwork
+OFILES=ryzwork.$O
+BIN=/$objtype/bin
+CFLAGS=$CFLAGS -DRYZ_PLAN9
+
+</sys/src/cmd/mkone

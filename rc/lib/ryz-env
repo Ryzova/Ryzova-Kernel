@@ -20,6 +20,10 @@ fn ryz-help {
 		echo 'ryz git init|clone|add|commit|log|diff [ARGS...]'
 	case workflow target
 		echo ryz $1 '[native|linux|windows|macos]'
+	case inspect
+		echo 'ryz inspect FILE'
+	case open
+		echo 'ryz open [--read-dir DIR | --read-file NAME FILE] IMAGE [ARGS...]'
 	case app
 		echo 'ryz app drive linux|windows|macintosh|auto [GRANT] FILE [ARGS...]'
 	case help
@@ -174,7 +178,7 @@ fn ryz {
 	case help
 		switch($#*){
 		case 1
-			for(ryztopic in help start stop status env workflow target git pkg vault control recovery hw hardware storage network service resource system build test debug run app cmd shell script) ryz-help $ryztopic
+			for(ryztopic in help start stop status env workflow target git pkg vault control recovery hw hardware storage network service resource system build test debug run inspect open app cmd shell script) ryz-help $ryztopic
 		case 2
 			ryz-help $2
 		case *
@@ -406,6 +410,15 @@ fn ryz {
 	case cmd
 		shift
 		ryz-cmd $*
+	case inspect
+		if(~ $#* 2) /amd64/bin/ryzwork inspect $2
+		if not ryz-usage inspect
+	case open
+		if(~ $#* 1) ryz-usage open
+		if not @{
+			shift
+			ryz app drive auto $*
+		}
 	case app
 		@{
 			if(~ $#* 1 2 3 || ! ~ $2 drive){
@@ -438,13 +451,8 @@ fn ryz {
 				exit file
 			}
 			if(~ $target auto){
-				target=`{read -c 4 <$image | xd -1x | awk 'NR==1 {
-					s=$2 $3 $4 $5
-					if(s=="7f454c46") print "linux"
-					else if(substr(s,1,4)=="4d5a") print "windows"
-					else if(s=="cffaedfe") print "macos"
-				}'}
-				if(! ~ $#target 1){echo 'unknown executable format' >[1=2]; exit format}
+				target=`{/amd64/bin/ryzwork route $image}
+				if(! ~ $#target 1 || ! ~ $target linux windows macos) exit format
 			}
 			opts=()
 			if(! ~ $#grant 0){

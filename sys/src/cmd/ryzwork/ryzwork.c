@@ -1,0 +1,181 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Header routing only. The selected interpreter must revalidate its own input. */
+#ifdef RYZ_PLAN9
+#include <u.h>
+#include <libc.h>
+typedef uvlong Offset;
+#else
+#define _POSIX_C_SOURCE 200809L
+#include <stdio.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <string.h>
+#include <sys/stat.h>
+typedef unsigned long long Offset;
+#endif
+
+enum { SmallImage = 4*1024*1024 };
+typedef struct WorkImage WorkImage;
+struct WorkImage {
+	int fd;
+	Offset bytes;
+	char *target, *format, *cpu, *mode;
+};
+
+static unsigned
+word(unsigned char *p)
+{
+	return p[0] | (unsigned)p[1]<<8;
+}
+
+static unsigned
+dword(unsigned char *p)
+{
+	return word(p) | word(p+2)<<16;
+}
+
+static int
+fetch(WorkImage *w, Offset off, unsigned char *buf, unsigned n)
+{
+	long got;
+
+	if(off > w->bytes || n > w->bytes-off)
+		return 0;
+	while(n){
+		got = pread(w->fd, buf, n, off);
+		if(got <= 0)
+			return 0;
+		buf += got;
+		off += got;
+		n -= got;
+	}
+	return 1;
+}
+
+static char*
+inspect(WorkImage *w)
+{
+	unsigned char h[64], pe[26];
+	unsigned n, size;
+	Offset off;
+
+	w->mode = "buffer";
+	w->cpu = "amd64";
+	if(!fetch(w, 0, h, 4))
+		return "unknown executable format";
+	if(memcmp(h, "\177ELF", 4) == 0){
+		if(!fetch(w, 0, h, 64))
+			return "truncated ELF64 header";
+		if(h[4] != 2 || h[5] != 1 || h[6] != 1 || (h[7] != 0 && h[7] != 3) || h[8] != 0)
+			return "expected little-endian ELF64";
+		if(word(h+18) != 62)
+			return "unsupported ELF machine: expected AMD64";
+		if((word(h+16) != 2 && word(h+16) != 3) || dword(h+20) != 1 ||
+		   word(h+52) != 64 || word(h+54) != 56)
+			return "unsupported ELF header";
+		off = dword(h+32) | (Offset)dword(h+36)<<32;
+		n = word(h+56);
+		if(!n || n > 32 || off < 64 || off > w->bytes || 56*n > w->bytes-off)
+			return "invalid ELF program table";
+		if(w->bytes > SmallImage){
+			if(word(h+16) != 2 || off+56*n > 4096)
+				return "large ELF requires ET_EXEC and first-page program headers";
+			w->mode = "segments";
+		}
+		w->target = "linux";
+		w->format = "ELF64";
+	}else if(h[0] == 'M' && h[1] == 'Z'){
+		if(!fetch(w, 0, h, 64))
+			return "truncated Windows DOS header";
+		off = dword(h+60);
+		if(off < 64 || !fetch(w, off, pe, sizeof pe))
+			return "truncated Windows PE header";
+		if(memcmp(pe, "PE\0\0", 4))
+			return "invalid Windows PE signature";
+		if(word(pe+4) != 0x8664)
+			return "unsupported PE machine: expected AMD64";
+		n = word(pe+6);
+		size = word(pe+20);
+		if(!n || size < 112 || word(pe+24) != 0x20b ||
+		   size + 40*n > w->bytes-off-24 || !(word(pe+22)&2) || (word(pe+22)&0x2000))
+			return "expected PE32+ executable with section table";
+		w->target = "windows";
+		w->format = "PE32+";
+	}else if(dword(h) == 0xfeedfacfU){
+		if(!fetch(w, 0, h, 32))
+			return "truncated Mach-O64 header";
+		if(dword(h+4) == 0x0100000c)
+			w->cpu = "arm64";
+		else if(dword(h+4) != 0x01000007)
+			return "unsupported Mach-O CPU";
+		n = dword(h+16);
+		size = dword(h+20);
+		if(dword(h+12) != 2 || !n || n > size/8 || size > w->bytes-32)
+			return "invalid Mach-O executable commands";
+		w->target = "macos";
+		w->format = "Mach-O64";
+	}else
+		return "unknown executable format";
+	if(w->bytes > SmallImage && strcmp(w->target, "linux"))
+		return "Compact PE/Mach-O image exceeds 4 MiB";
+	return 0;
+}
+
+#ifdef RYZ_PLAN9
+void
+main(int argc, char **argv)
+{
+	WorkImage w;
+	Dir *d;
+	char *err;
+
+	if(argc != 3 || (strcmp(argv[1], "inspect") && strcmp(argv[1], "route")))
+		sysfatal("usage: ryzwork inspect|route FILE");
+	w.fd = open(argv[2], OREAD);
+	if(w.fd < 0)
+		sysfatal("open application: %r");
+	d = dirfstat(w.fd);
+	if(d == nil || (d->mode&DMDIR) || d->length < 0)
+		sysfatal("expected readable application file");
+	w.bytes = d->length;
+	free(d);
+	err = inspect(&w);
+	close(w.fd);
+	if(err)
+		sysfatal("%s", err);
+	if(strcmp(argv[1], "route") == 0)
+		print("%s\n", w.target);
+	else
+		print("target=%s format=%s cpu=%s bytes=%llud mode=%s execution=compact check=header\n",
+			w.target, w.format, w.cpu, w.bytes, w.mode);
+	exits(nil);
+}
+#else
+/* Host differential harness for the same inspector. */
+int
+main(int argc, char **argv)
+{
+	WorkImage w;
+	struct stat st;
+	char *err;
+
+	if(argc != 3 || (strcmp(argv[1], "inspect") && strcmp(argv[1], "route")))
+		return 2;
+	w.fd = open(argv[2], O_RDONLY);
+	if(w.fd < 0 || fstat(w.fd, &st) || !S_ISREG(st.st_mode))
+		return 2;
+	w.bytes = st.st_size;
+	err = inspect(&w);
+	close(w.fd);
+	if(err){
+		fprintf(stderr, "%s\n", err);
+		return 1;
+	}
+	if(strcmp(argv[1], "route") == 0)
+		puts(w.target);
+	else
+		printf("target=%s format=%s cpu=%s bytes=%llu mode=%s execution=compact check=header\n",
+			w.target, w.format, w.cpu, w.bytes, w.mode);
+	return 0;
+}
+#endif
