@@ -4,6 +4,7 @@
 #include <u.h>
 #include <libc.h>
 typedef uvlong Offset;
+#define workprint print
 #else
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
@@ -12,6 +13,7 @@ typedef uvlong Offset;
 #include <string.h>
 #include <sys/stat.h>
 typedef unsigned long long Offset;
+#define workprint printf
 #endif
 
 enum { SmallImage = 4*1024*1024 };
@@ -130,6 +132,15 @@ inspect(WorkImage *w)
 	return 0;
 }
 
+#include "deps.h"
+
+static int
+validargs(int argc,char **argv)
+{
+    if(argc==4)return !strcmp(argv[1],"libs");
+    return argc==3 && (!strcmp(argv[1],"route") || !strcmp(argv[1],"inspect") || !strcmp(argv[1],"deps"));
+}
+
 #ifdef RYZ_PLAN9
 /* Fixed trusted code only. No caller-supplied bytes, path or entry point.
  * These inheritance checks do not constitute a foreign syscall sandbox. */
@@ -186,8 +197,8 @@ main(int argc, char **argv)
 
 	if(argc == 2 && strcmp(argv[1], "probe") == 0)
 		probe();
-	if(argc != 3 || (strcmp(argv[1], "inspect") && strcmp(argv[1], "route")))
-		sysfatal("usage: ryzwork inspect|route FILE");
+	if(!validargs(argc,argv))
+		sysfatal("usage: ryzwork inspect|route|deps FILE | libs FILE DIR");
 	w.fd = open(argv[2], OREAD);
 	if(w.fd < 0)
 		sysfatal("open application: %r");
@@ -197,9 +208,12 @@ main(int argc, char **argv)
 	w.bytes = d->length;
 	free(d);
 	err = inspect(&w);
+	if(!err && (!strcmp(argv[1],"deps") || argc==4))
+		err=dependencies(&w,argc==4?argv[3]:0);
 	close(w.fd);
 	if(err)
 		sysfatal("%s", err);
+	if(!strcmp(argv[1],"deps") || argc==4)exits(nil);
 	if(strcmp(argv[1], "route") == 0)
 		print("%s\n", w.target);
 	else
@@ -216,18 +230,21 @@ main(int argc, char **argv)
 	struct stat st;
 	char *err;
 
-	if(argc != 3 || (strcmp(argv[1], "inspect") && strcmp(argv[1], "route")))
+	if(!validargs(argc,argv))
 		return 2;
 	w.fd = open(argv[2], O_RDONLY);
 	if(w.fd < 0 || fstat(w.fd, &st) || !S_ISREG(st.st_mode))
 		return 2;
 	w.bytes = st.st_size;
 	err = inspect(&w);
+	if(!err && (!strcmp(argv[1],"deps") || argc==4))
+		err=dependencies(&w,argc==4?argv[3]:0);
 	close(w.fd);
 	if(err){
 		fprintf(stderr, "%s\n", err);
 		return 1;
 	}
+	if(!strcmp(argv[1],"deps") || argc==4)return 0;
 	if(strcmp(argv[1], "route") == 0)
 		puts(w.target);
 	else

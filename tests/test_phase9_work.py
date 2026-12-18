@@ -62,6 +62,60 @@ class WorkTests(unittest.TestCase):
                         '-o', exe], check=True)
         subprocess.run([exe], check=True, timeout=5)
 
+    def test_dependency_closure(self):
+        directory = self.d / 'flat lib'
+        directory.mkdir()
+        loader = 'ld-musl-x86_64.so.1'
+        def shared(name, *deps):
+            args = ['cc', '-nostdlib', '-shared', '-fPIC', '-Wl,--no-as-needed',
+                    '-Wl,-soname,'+name, '-x', 'c', '-', '-x', 'none']
+            subprocess.run([*args, *deps, '-o', directory/name], input=b'int value;', check=True)
+        shared(loader)
+        shared('leaf.so')
+        shared('parent.so', directory/'leaf.so')
+        subprocess.run(['cc', '-nostdlib', '-pie', '-Wl,--no-as-needed',
+                        '-Wl,--dynamic-linker,/lib/'+loader, '-Wl,--allow-shlib-undefined',
+                        '-x', 'c', '-', '-x', 'none', directory/'parent.so', '-o', self.app],
+                       input=b'void _start(void){}', check=True)
+        def resolve(ok):
+            p = subprocess.run([self.work, 'libs', self.app, directory], capture_output=True)
+            self.assertEqual(p.returncode == 0, ok, p.stderr)
+            self.assertEqual(p.stdout, b'ld-musl-x86_64.so.1\nparent.so\nleaf.so\n' if ok else b'')
+        resolve(True)
+        saved = (directory/'leaf.so').read_bytes()
+        (directory/'leaf.so').unlink()
+        resolve(False)
+        (directory/'leaf.so').symlink_to(loader)
+        resolve(False)
+        (directory/'leaf.so').unlink()
+        (directory/'leaf.so').write_bytes(saved)
+        original = self.app.read_bytes()
+        for name in (b'../bad.so', b'bad;nm.so', b'bad nm.so', b'-argvx.so'):
+            self.app.write_bytes(original.replace(b'parent.so', name))
+            resolve(False)
+
+    def test_foreign_dependencies(self):
+        def check(data, expected):
+            self.app.write_bytes(data)
+            p = subprocess.run([self.work, 'deps', self.app], capture_output=True)
+            self.assertEqual(p.returncode == 0, expected is not None, p.stderr)
+            self.assertEqual(p.stdout, expected or b'')
+        pe = bytearray(1024)
+        pe[:2] = b'MZ'
+        struct.pack_into('<I', pe, 60, 128)
+        struct.pack_into('<4sHH12xHHH', pe, 128, b'PE\0\0', 0x8664, 1, 240, 2, 0x20b)
+        struct.pack_into('<I8xII', pe, 152+108, 2, 0x1000, 40)
+        struct.pack_into('<III', pe, 152+240+12, 0x1000, 512, 512)
+        struct.pack_into('<I', pe, 512+12, 0x1100)
+        pe[768:780] = b'KERNEL32.dll'
+        check(pe, b'need KERNEL32.dll\n')
+        struct.pack_into('<I', pe, 512+12, 0xffffffff)
+        check(pe, None)
+        mac = struct.pack('<8I', 0xfeedfacf, 0x01000007, 0, 2, 1, 48, 0, 0)
+        command = struct.pack('<III12x24s', 12, 48, 24, b'/usr/lib/libFoo.dylib')
+        check(mac+command, b'need /usr/lib/libFoo.dylib\n')
+        check(mac+command[:8]+b'\xff'*4+command[12:], None)
+
     def inspect(self, data, expected=None):
         self.app.write_bytes(data)
         proc = subprocess.run([self.work, 'route', self.app], capture_output=True, timeout=5)

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Move the entry code of the static saved-IDs fixture without padding RAM."""
 import struct
+from pathlib import Path
 from work_pages import build as build_paged
 
 
@@ -37,8 +38,21 @@ def guest_checks(files, url, saved):
     header, text = split_elf(saved, 8 << 20)
     (files / 'work-header').write_bytes(header)
     (files / 'work-code').write_bytes(text)
+    cache = Path('artifacts/musl-fixtures')
+    for name in ('musl-libc.so', 'libflex.so', 'dynamic-needed'):
+        (files / name).write_bytes((cache / name).read_bytes())
     build_paged(files / 'work-pages', 4096, 1 << 30)
     return [
+        'mkdir /tmp/work-lib || exit librarydir',
+        f'hget {url}/dynamic-needed >/tmp/work-needed || exit getelf',
+        f'hget {url}/musl-libc.so >/tmp/work-lib/ld-musl-x86_64.so.1 || exit getloader',
+        'if(ryz open --libs /tmp/work-lib /tmp/work-needed) exit missinglib',
+        f'hget {url}/libflex.so >/tmp/work-lib/libflex.so || exit getlib',
+        'ryz deps /tmp/work-needed >/tmp/work-deps && grep libflex.so /tmp/work-deps || exit elfdeps',
+        'ryz deps /tmp/u1-windows >/tmp/work-deps && grep KERNEL32.dll /tmp/work-deps || exit pedeps',
+        'ryz deps /tmp/u1-macos >/tmp/work-deps && grep libSystem /tmp/work-deps || exit macdeps',
+        'ryz open --libs /tmp/work-lib /tmp/work-needed >/tmp/work-value || exit musl',
+        "grep 'FLEX_NEEDED_OK 29' /tmp/work-value && echo WORK_LINK_OK || exit needed",
         f'hget {url}/work-pages >/tmp/work-pages || exit pageget',
         'ryz open --paged 1 /tmp/work-pages >/tmp/work-tags || exit pagerun',
         "grep WORK_TAGS_OK /tmp/work-tags && echo WORK_PAGES_OK || exit pagecheck",
