@@ -555,6 +555,7 @@ with (OUT/"fresh-kernel-qemu-host.log").open("wb") as host:
                         ("history", b"\x1b[A\x1b[A\x1b[B!\r", b"second!", b" first second"),
                         ("search", b"irs\x12\r", b"first", b" first second"),
                         ("cancel", b"wrong\x03ryz wor\t\x0c\r", b"ryz workflow", b""),
+                        ("gui-completion", b"ryz gu\t\r", b"ryz gui", b""),
                         ("utf8", "කx\b\r".encode(), "ක".encode(), b""),
                         ("word", b"one two\x1b[1;5D!\r", b"one !two", b""),
                         ("path", b"cat /bin/ryzlin\t\r", b"cat /bin/ryzline", b""),
