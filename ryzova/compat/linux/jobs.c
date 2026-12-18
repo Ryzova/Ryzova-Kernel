@@ -413,7 +413,15 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
                 if(task->state!=RUN)break;
                 if(task->futex_restart.active && task->cpu.ip!=task->futex_restart.ip)task->futex_restart.active=0;
                 task->cpu.m->process=&task->process;
-                status=ryz_cpu_tick(&task->cpu);
+                /* A syscall is the only way a quiet leader can acquire a
+                 * timer, pending signal, new mapping or a yield during a turn.
+                 * Keep the original single-step path for all other jobs. */
+                if(!task->leader && task->process.ns.pid==task->process.tgid &&
+                   !task->alarm_deadline && !task->signal_sequence && !task->process.generated_signals &&
+                   !task->futex_restart.active && !task->cpu.m->file_count && !task->yielded)
+                    status=ryz_cpu_slice(&task->cpu,&q,&jobs->world.clock);
+                else
+                    status=ryz_cpu_tick(&task->cpu);
                 if(jobs->world.clock<UINT64_MAX)jobs->world.clock++;
                 if(status==RYZ_CPU_MOVED){status=RYZ_VM_OK;progress=1;break;}
                 if(status==RYZ_CPU_BLOCKED){task->blocked=1;result->blocked_syscalls++;status=RYZ_VM_OK;break;}

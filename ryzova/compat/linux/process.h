@@ -39,7 +39,7 @@ typedef struct RyzProcessArgs {
     size_t argc, envc;
 } RyzProcessArgs;
 typedef struct RyzCpu {
-    uint64_t r[16],ip,cur,flags,fsbase,gsbase,segment,tid_address;
+    uint64_t r[16],ip,cur,code_end,flags,fsbase,gsbase,segment,tid_address;
     unsigned char xmm[16][16];
     uint32_t extra_steps;
     int repeat,operand16;
@@ -55,6 +55,7 @@ typedef struct RyzCpu {
 #define RYZ_CPU_MOVED 10
 void ryz_cpu_init(RyzCpu *,RyzLinuxProcess *,RyzLinuxMemory *,uint64_t,uint64_t,RyzVmResult *);
 int ryz_cpu_tick(RyzCpu *);
+int ryz_cpu_slice(RyzCpu *,unsigned int *,uint64_t *);
 int ryz_prepare_job(const unsigned char *,size_t,unsigned char *,size_t,const RyzProcessArgs *,RyzLinuxWorld *,RyzLinuxMemory *,uint64_t *,uint64_t *);
 int ryz_prepare_segments(const unsigned char *,size_t,const RyzElf64Source *,
     unsigned char *,size_t,const RyzProcessArgs *,RyzLinuxMemory *,uint64_t *,uint64_t *);

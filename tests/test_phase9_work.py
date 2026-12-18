@@ -137,3 +137,35 @@ endpoint:
                                 preexec_fn=limit_address_space)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, ref)
+
+    def test_scheduler_boundaries_keep_instruction_accounting(self):
+        source = """
+.global _start
+.text
+_start:
+    .rept 1025
+    nop
+    .endr
+    rdtsc
+    cmp $1026, %eax
+    jne failure
+    xor %edi, %edi
+    jmp done
+failure:
+    mov $1, %edi
+done:
+    mov $60, %eax
+    syscall
+.section .note.GNU-stack,"",@progbits
+"""
+        app = self.d / 'ticks'
+        subprocess.run(['cc', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
+                        '-x', 'assembler', '-', '-o', app], input=source.encode(), check=True)
+        for limit in (1, 63, 64, 65, 1023, 1024, 1025, 1031, 1032):
+            with self.subTest(limit=limit):
+                run = subprocess.run([self.runner, '-r', '-b', str(limit), app],
+                                     capture_output=True, timeout=5)
+                self.assertIn(f'steps={limit} '.encode(), run.stderr)
+                self.assertEqual(run.returncode, 0 if limit == 1032 else 2, run.stderr)
+                if limit < 1032:
+                    self.assertIn(b'status=4 exited=0', run.stderr)

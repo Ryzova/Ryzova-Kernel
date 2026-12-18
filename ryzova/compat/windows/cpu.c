@@ -51,8 +51,10 @@ static Operand regop(Decode *d,unsigned int reg,unsigned int n) {
     if(n==1 && !d->rex && reg>=4 && reg<8){o.reg-=4;o.high=1;}
     return o;
 }
+/* Only tick can supply code, after validating the complete 15-byte span. */
+#define NEXT_BYTE(d) ((d)->code && !(d)->error && (d)->cur-(d)->start<15 ? (unsigned int)(d)->code[(size_t)((d)->cur++-(d)->start)] : (unsigned int)fetch(d,1))
 static Operand operand(Decode *d,unsigned int *reg,unsigned int *group,unsigned int n) {
-    unsigned int b=(unsigned int)fetch(d,1),mod=b>>6,rm=b&7,sib,base,index;
+    unsigned int b=NEXT_BYTE(d),mod=b>>6,rm=b&7,sib,base,index;
     Operand o;o.high=o.rip=0;o.at=0;o.reg=-1;
     *group=(b>>3)&7;*reg=*group+((d->rex&4)?8:0);
     if(mod==3){
@@ -64,13 +66,13 @@ static Operand operand(Decode *d,unsigned int *reg,unsigned int *group,unsigned 
         return o;
     }
     if(rm==4) {
-        sib=(unsigned int)fetch(d,1);base=sib&7;index=(sib>>3)&7;
+        sib=NEXT_BYTE(d);base=sib&7;index=(sib>>3)&7;
         if(index!=4 || (d->rex&2))o.at=d->m->r[index+((d->rex&2)?8:0)]<<(sib>>6);
         if(mod==0 && base==5)o.at+=(uint64_t)(int64_t)(int32_t)fetch(d,4);
         else o.at+=d->m->r[base+((d->rex&1)?8:0)];
     }else if(mod==0 && rm==5){o.rip=1;o.at=(uint64_t)(int64_t)(int32_t)fetch(d,4);}
     else o.at=d->m->r[rm+((d->rex&1)?8:0)];
-    if(mod==1)o.at+=(uint64_t)(int64_t)(int8_t)fetch(d,1);
+    if(mod==1)o.at+=(uint64_t)(int64_t)(int8_t)NEXT_BYTE(d);
     if(mod==2)o.at+=(uint64_t)(int64_t)(int32_t)fetch(d,4);
     return o;
 }

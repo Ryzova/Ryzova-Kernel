@@ -419,21 +419,23 @@ unsigned char *cw_memory(CwMachine *m,uint64_t at,size_t n,unsigned int rights) 
     uint32_t i;
     unsigned char *service;
     if(!m || !m->image || !m->stack || !n || (rights!=CW_R && rights!=CW_W && rights!=CW_X))return NULL;
-    /* Service regions are data-only. Keep stack and image checks below. */
-    if(rights!=CW_X){
+    /* Services live above the stack. Skip the service lookup on ordinary
+     * image and stack accesses. Never cache a grant or permission decision. */
+    if(rights!=CW_X && m->services && at>=m->services->command_base){
         service=cw_service_memory(m,at,n,rights);
         if(service)return service;
     }
-    if(at>=m->stack_base && span(CW_STACK,at-m->stack_base,n))
+    if(at>=m->stack_base && n<=CW_STACK && at-m->stack_base<=CW_STACK-n)
         return (rights&CW_X)?NULL:m->stack+(size_t)(at-m->stack_base);
-    if(at<m->plan.base || !span(m->plan.image_bytes,at-m->plan.base,n))return NULL;
+    if(at<m->plan.base || n>m->plan.image_bytes || at-m->plan.base>m->plan.image_bytes-n)return NULL;
     at-=m->plan.base;
     if(rights==CW_W && m->plan.iat_bytes && at<(uint64_t)m->plan.iat_rva+m->plan.iat_bytes &&
        (uint64_t)m->plan.iat_rva<at+n)return NULL;
-    if(span(m->plan.headers,at,n) && rights==CW_R)return m->image+(size_t)at;
+    if(rights==CW_R && n<=m->plan.headers && at<=m->plan.headers-n)return m->image+(size_t)at;
     for(i=0;i<m->plan.count;i++) {
         CwSection *s=&m->plan.sections[i];
-        if((s->permissions&rights)==rights && at>=s->rva && span(s->size,at-s->rva,n))return m->image+(size_t)at;
+        if((s->permissions&rights)==rights && at>=s->rva &&
+           n<=s->size && at-s->rva<=s->size-n)return m->image+(size_t)at;
     }
     return NULL;
 }
