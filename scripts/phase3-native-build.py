@@ -73,7 +73,7 @@ preflight.write_text(json.dumps({
 if blocker:
     print(f"C3 BLOCKED: {blocker} Continuing only through native build verification.", flush=True)
 
-subprocess.run(["tar", "--format=ustar", "--transform=s,^ryzova/compat/linux,sys/src/cmd/compact-linux,", "--transform=s,^ryzova/compat/macos/universal.h$,sys/src/cmd/ryzwork/universal.h,", "-czf", str(ARCHIVE), "-C", str(ROOT), "sys/src/9", "sys/include", "amd64/include", "arm64/include", "sys/src/cmd/aux/kbdfs", "sys/src/cmd/nusb", "sys/src/cmd/ryzpkg", "sys/src/cmd/ryzsvc", "sys/src/cmd/ryzctl", "sys/src/cmd/ryzline", "sys/src/cmd/ryzgui", "sys/src/cmd/ryzwork", "ryzova/compat/macos/universal.h", "rc/lib/ryz-run-package", "rc/bin/ryzrestore", "ryzova/compat/linux", "rc/lib/rcmain", "rc/lib/ryz-env", "rc/lib/ryz-translate.awk"], check=True)
+subprocess.run(["tar", "--format=ustar", "--transform=s,^ryzova/compat/linux,sys/src/cmd/compact-linux,", "--transform=s,^ryzova/compat/macos/universal.h$,sys/src/cmd/ryzwork/universal.h,", "-czf", str(ARCHIVE), "-C", str(ROOT), "sys/src/9", "sys/include", "amd64/include", "arm64/include", "sys/src/cmd/aux/kbdfs", "sys/src/cmd/nusb", "sys/src/cmd/ryzpkg", "sys/src/cmd/ryzsvc", "sys/src/cmd/ryzctl", "sys/src/cmd/ryzline", "sys/src/libdraw", "sys/src/cmd/ryzgui", "sys/src/cmd/ryzwork", "ryzova/compat/macos/universal.h", "rc/lib/ryz-run-package", "rc/bin/ryzrestore", "ryzova/compat/linux", "rc/lib/rcmain", "rc/lib/ryz-env", "rc/lib/ryz-translate.awk"], check=True)
 archive_hash = subprocess.check_output(["sha256sum", str(ARCHIVE)], text=True).split()[0]
 (OUT / "source-provenance.txt").write_text(
     f"Ryzova source commit: {SOURCE_SHA}\nKernel and nusb source archive sha256: {archive_hash}\n"
@@ -206,9 +206,17 @@ stages.append(("s3-package-manager",
     "cd /sys/src/cmd/ryzctl && mk install && echo S7_CONTROL_BUILD_OK; "
     "echo PHASE3_END_" + str(index)))
 
+# The bootstrap image's libdraw can predate this checkout's draw.h. Build
+# the matching archive and bind it only in the renderer build namespace.
+index = len(stages)
+stages.append(("w10-graphics",
+    "@{rfork n && cd /sys/src/libdraw && mk -a LIB=/tmp/w10draw.a install "
+    ">/tmp/w10draw.log >[2=1] && bind /tmp/w10draw.a /amd64/lib/libdraw.a && "
+    "cd /sys/src/cmd/ryzgui && mk install && test -x /bin/ryzgui && echo W10_RENDERER_BUILT}; "
+    "tail -n 10 /tmp/w10draw.log; echo PHASE3_END_" + str(index)))
+
 index = len(stages)
 stages.append(("q1-ryzline",
-    "cd /sys/src/cmd/ryzgui && mk install && test -x /bin/ryzgui && "
     "cd /sys/src/cmd/ryzwork && mk install && test -x /bin/ryzwork && "
     "cd /sys/src/cmd/ryzline && mk install && test -x /bin/ryzline && "
     "sha1sum -2 256 /bin/ryzline && echo Q1_EDITOR_BUILT; "
@@ -339,7 +347,7 @@ editor_hash = re.search(r"(?m)^([a-f0-9]{64})[ \t]+/bin/ryzline\r?$", text)
 if not editor_hash:
     raise SystemExit("missing installed ryzline SHA-256")
 print("Q1 ryzline SHA-256", editor_hash[1])
-for marker in ("Q1_EDITOR_BUILT", "S3_PACKAGE_BUILD_OK", "S5_SERVICE_BUILD_OK", "S7_CONTROL_BUILD_OK"):
+for marker in ("W10_RENDERER_BUILT", "Q1_EDITOR_BUILT", "S3_PACKAGE_BUILD_OK", "S5_SERVICE_BUILD_OK", "S7_CONTROL_BUILD_OK"):
     if not re.search(r"(?m)^" + marker + r"\r?$", text):
         raise SystemExit("missing native build result: " + marker)
 

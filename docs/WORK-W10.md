@@ -48,7 +48,8 @@ continue using the existing launchers without the display option.
 
 The native build stages install ryzgui and the updated launchers. For an
 existing source installation also copy sys/include/ryzdisplay.h into the
-guest include tree. Rebuild compact-linux, compact-windows, compact-macos-m8,
+guest include tree. Build libdraw with the matching draw.h from the same
+checkout. Rebuild compact-linux, compact-windows, compact-macos-m8,
 ryzgui and ryzline and install the updated rc/lib/ryz-env. On a development
 host with Python and Zig 0.13.0, build the three example binaries together.
 
