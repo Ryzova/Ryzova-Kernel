@@ -82,7 +82,7 @@ static void
 complete(void)
 {
 	static char *cmd[] = {"ryz","exit","pwd","cd","ls",nil};
-	static char *sub[] = {"start","stop","status","shell","build","env","workflow","target","service","network","run","test","debug","app","script","cmd",nil};
+	static char *sub[] = {"start","stop","status","shell","build","env","workflow","target","service","network","run","test","debug","app","gui","open","work","inspect","deps","script","cmd",nil};
 	static char dir[1024*UTFmax+1];
 	int i, j, n, fd, start;
 	char **list;

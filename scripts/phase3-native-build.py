@@ -73,7 +73,7 @@ preflight.write_text(json.dumps({
 if blocker:
     print(f"C3 BLOCKED: {blocker} Continuing only through native build verification.", flush=True)
 
-subprocess.run(["tar", "--format=ustar", "--transform=s,^ryzova/compat/linux,sys/src/cmd/compact-linux,", "--transform=s,^ryzova/compat/macos/universal.h$,sys/src/cmd/ryzwork/universal.h,", "-czf", str(ARCHIVE), "-C", str(ROOT), "sys/src/9", "sys/include", "amd64/include", "arm64/include", "sys/src/cmd/aux/kbdfs", "sys/src/cmd/nusb", "sys/src/cmd/ryzpkg", "sys/src/cmd/ryzsvc", "sys/src/cmd/ryzctl", "sys/src/cmd/ryzline", "sys/src/cmd/ryzwork", "ryzova/compat/macos/universal.h", "rc/lib/ryz-run-package", "rc/bin/ryzrestore", "ryzova/compat/linux", "rc/lib/rcmain", "rc/lib/ryz-env", "rc/lib/ryz-translate.awk"], check=True)
+subprocess.run(["tar", "--format=ustar", "--transform=s,^ryzova/compat/linux,sys/src/cmd/compact-linux,", "--transform=s,^ryzova/compat/macos/universal.h$,sys/src/cmd/ryzwork/universal.h,", "-czf", str(ARCHIVE), "-C", str(ROOT), "sys/src/9", "sys/include", "amd64/include", "arm64/include", "sys/src/cmd/aux/kbdfs", "sys/src/cmd/nusb", "sys/src/cmd/ryzpkg", "sys/src/cmd/ryzsvc", "sys/src/cmd/ryzctl", "sys/src/cmd/ryzline", "sys/src/cmd/ryzgui", "sys/src/cmd/ryzwork", "ryzova/compat/macos/universal.h", "rc/lib/ryz-run-package", "rc/bin/ryzrestore", "ryzova/compat/linux", "rc/lib/rcmain", "rc/lib/ryz-env", "rc/lib/ryz-translate.awk"], check=True)
 archive_hash = subprocess.check_output(["sha256sum", str(ARCHIVE)], text=True).split()[0]
 (OUT / "source-provenance.txt").write_text(
     f"Ryzova source commit: {SOURCE_SHA}\nKernel and nusb source archive sha256: {archive_hash}\n"
@@ -208,6 +208,7 @@ stages.append(("s3-package-manager",
 
 index = len(stages)
 stages.append(("q1-ryzline",
+    "cd /sys/src/cmd/ryzgui && mk install && test -x /bin/ryzgui && "
     "cd /sys/src/cmd/ryzwork && mk install && test -x /bin/ryzwork && "
     "cd /sys/src/cmd/ryzline && mk install && test -x /bin/ryzline && "
     "sha1sum -2 256 /bin/ryzline && echo Q1_EDITOR_BUILT; "
