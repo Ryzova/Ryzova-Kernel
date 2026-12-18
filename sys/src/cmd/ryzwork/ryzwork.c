@@ -122,6 +122,52 @@ inspect(WorkImage *w)
 }
 
 #ifdef RYZ_PLAN9
+/* Fixed trusted code only. No caller-supplied bytes, path or entry point.
+ * These inheritance checks do not constitute a foreign syscall sandbox. */
+static volatile int canary = 17;
+
+static void
+probe(void)
+{
+	int token, pid;
+	Waitmsg *msg;
+	char *value;
+
+	if(rfork(RFNAMEG|RFCENVG|RFFDG) < 0)
+		sysfatal("private probe context: %r");
+	if(putenv("ryzworkprobe", "parent") < 0 ||
+	   bind("/amd64/bin", "/tmp", MREPL) < 0)
+		sysfatal("probe setup: %r");
+	token = open("/tmp/ryzwork", OREAD);
+	if(token < 0 || access("#e/ryzworkprobe", AREAD) < 0)
+		sysfatal("probe control: %r");
+	pid = rfork(RFPROC|RFCNAMEG|RFCENVG|RFCFDG|RFNOTEG|RFREND|RFNOMNT);
+	if(pid < 0)
+		sysfatal("worker creation: %r");
+	if(pid == 0){
+		canary = 42;
+		if(dup(token, -1) >= 0)
+			_exits("descriptor inherited");
+		if(access("#e/ryzworkprobe", AREAD) == 0)
+			_exits("environment inherited");
+		if(access("/tmp/ryzwork", AREAD) == 0)
+			_exits("binding inherited");
+		_exits(nil);
+	}
+	msg = wait();
+	if(msg == nil || msg->pid != pid)
+		sysfatal("worker wait: %r");
+	if(msg->msg[0])
+		sysfatal("isolation probe: %s", msg->msg);
+	free(msg);
+	value = getenv("ryzworkprobe");
+	if(canary != 17 || value == nil || strcmp(value, "parent") ||
+	   access("/tmp/ryzwork", AREAD) < 0 || dup(token, -1) < 0)
+		sysfatal("parent controls changed");
+	print("worker=native memory=private fd=clear env=clear binding=clear foreign-native=disabled\n");
+	exits(nil);
+}
+
 void
 main(int argc, char **argv)
 {
@@ -129,6 +175,8 @@ main(int argc, char **argv)
 	Dir *d;
 	char *err;
 
+	if(argc == 2 && strcmp(argv[1], "probe") == 0)
+		probe();
 	if(argc != 3 || (strcmp(argv[1], "inspect") && strcmp(argv[1], "route")))
 		sysfatal("usage: ryzwork inspect|route FILE");
 	w.fd = open(argv[2], OREAD);

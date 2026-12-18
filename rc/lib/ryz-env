@@ -20,6 +20,8 @@ fn ryz-help {
 		echo 'ryz git init|clone|add|commit|log|diff [ARGS...]'
 	case workflow target
 		echo ryz $1 '[native|linux|windows|macos]'
+	case work
+		echo 'ryz work probe'
 	case inspect
 		echo 'ryz inspect FILE'
 	case open
@@ -178,7 +180,7 @@ fn ryz {
 	case help
 		switch($#*){
 		case 1
-			for(ryztopic in help start stop status env workflow target git pkg vault control recovery hw hardware storage network service resource system build test debug run inspect open app cmd shell script) ryz-help $ryztopic
+			for(ryztopic in help start stop status env workflow target git pkg vault control recovery hw hardware storage network service resource system build test debug run work inspect open app cmd shell script) ryz-help $ryztopic
 		case 2
 			ryz-help $2
 		case *
@@ -410,6 +412,9 @@ fn ryz {
 	case cmd
 		shift
 		ryz-cmd $*
+	case work
+		if(~ $#* 2 && ~ $2 probe) /amd64/bin/ryzwork probe
+		if not ryz-usage work
 	case inspect
 		if(~ $#* 2) /amd64/bin/ryzwork inspect $2
 		if not ryz-usage inspect

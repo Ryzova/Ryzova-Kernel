@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.request import urlopen
 
 from compact_grant_checks import guest_checks
+from work_v1 import guest_checks as work_checks
 from compact_mapping_fixture import writable_code
 from compact_baseline import app_drive_receipt
 from compact_c1_jq_contract import INPUT, QUERY_ARGS, QUERY_STDOUT, RELEASE
@@ -78,6 +79,7 @@ def main(image):
             script.extend([f'hget {url}/saved-ids >/tmp/saved-ids || exit fixture',
                            f'sha1sum -2 256 /tmp/saved-ids | grep {digest(saved_ids.read_bytes())} || exit digest',
                            'ryz app drive linux /tmp/saved-ids && echo C7_SAVED_IDS_OK || exit savedids'])
+            script.extend(work_checks(files, url, saved_ids.read_bytes()))
             for target in IMAGES:
                 commands.append(f'hget {url}/{target} >/tmp/u1-{target}; sha1sum -2 256 /tmp/u1-{target}')
             # Reuse the guest with all three launchers installed to probe the
@@ -98,6 +100,9 @@ def main(image):
                     'c3pid=$apid; wait $c3pid',
                     f'sha1sum -2 256 /tmp/c3-out | grep {digest(argv_output)} || exit argv',
                     f'echo C3_LIFECYCLE_{target}',
+                    f'ryz inspect /tmp/built-{target} >/tmp/work-info && grep target={target} /tmp/work-info || exit inspect',
+                    f"ryz open /tmp/built-{target} 'two words' '' end >/tmp/work-out || exit launch",
+                    f'cmp /tmp/c3-out /tmp/work-out && echo WORK_OPEN_{target} || exit arguments',
                 ])
                 wx = f'c2-wx-{target}'
                 (files / wx).write_bytes(writable_code(target, data))
@@ -349,7 +354,8 @@ def main(image):
                     print(error, flush=True)
             finally:
                 server.shutdown()
-    for marker in ['Q5_SDK_MACHINE_OK', 'S7_DENIED', 'S9_DIAGNOSTICS_OK', *(f'S8_CASE_{i}' for i in range(1, 8))]:
+    for marker in ['WORK_SEGMENTS_OK', *(f'WORK_OPEN_{t}' for t in IMAGES),
+                   'Q5_SDK_MACHINE_OK', 'S7_DENIED', 'S9_DIAGNOSTICS_OK', *(f'S8_CASE_{i}' for i in range(1, 8))]:
         if not re.search(rb'(?m)^' + marker.encode() + rb'\r?$', log):
             raise ValueError('missing control protocol evidence: ' + marker)
     if not re.search(rb'(?m)^C9_ADAPTER_OK\r?$', log):
