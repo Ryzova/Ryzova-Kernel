@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Move the entry code of the static saved-IDs fixture without padding RAM."""
+import struct
+
+
+def split_elf(data, offset):
+    header = bytearray(data[:4096])
+    if header[:6] != b'\x7fELF\x02\x01' or offset < 4096 or offset % 4096:
+        raise ValueError('expected aligned ELF64 fixture')
+    entry, table = struct.unpack_from('<QQ', header, 24)
+    count = struct.unpack_from('<H', header, 56)[0]
+    text = None
+    for index in range(count):
+        at = table + 56 * index
+        kind, flags, pos, addr, _, size, _, alignment = struct.unpack_from('<II6Q', header, at)
+        if kind != 1:
+            continue
+        if not flags & 1:
+            if pos + size > len(header):
+                raise ValueError('unexpected data outside first page')
+            continue
+        if (text is not None or not addr <= entry < addr + size or pos < 4096
+                or pos + size > len(data) or (alignment and (offset-pos) % alignment)):
+            raise ValueError('unexpected entry segment')
+        text = data[pos:pos+size]
+        struct.pack_into('<Q', header, at + 8, offset)
+    if not text:
+        raise ValueError('missing executable segment')
+    # Strip the now-stale section table. The program headers drive execution.
+    header[40:48] = bytes(8)
+    header[58:64] = bytes(6)
+    return header, text
+
+
+def guest_checks(files, url, saved):
+    header, text = split_elf(saved, 8 << 20)
+    (files / 'work-header').write_bytes(header)
+    (files / 'work-code').write_bytes(text)
+    return [
+        "ryz work probe >/tmp/work-proof && grep 'foreign-native=disabled' /tmp/work-proof || exit isolation",
+        f'hget {url}/work-header >/tmp/work-elf && hget {url}/work-code >/tmp/work-code || exit workget',
+        'if(ryz open /tmp/work-elf) exit truncated',
+        'dd -if /tmp/work-code -of /tmp/work-elf -bs 4096 -seek 2048 -trunc 0 || exit sparse',
+        "ryz inspect /tmp/work-elf >/tmp/work-header && grep 'mode=segments' /tmp/work-header || exit workinspect",
+        'ryz open /tmp/work-elf && echo WORK_SEGMENTS_OK || exit workrun',
+    ]

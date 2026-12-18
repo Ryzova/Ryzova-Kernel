@@ -1,0 +1,171 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Work V1 host proofs. Native rc and rfork checks run separately in u1_jq."""
+import resource
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+from work_v1 import split_elf
+
+
+def limit_address_space():
+    # A whole-file allocation or mapping of the sparse image must fail here.
+    resource.setrlimit(resource.RLIMIT_AS, (256 << 20, 256 << 20))
+
+
+class WorkTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.d = Path(folder.name)
+        cls.work = cls.d / 'ryzwork'
+        cls.runner = cls.d / 'jobs'
+        cls.app = cls.d / 'spaces and ; metacharacters.exe'
+        flags = ['cc', '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror',
+                 '-fsanitize=undefined', '-fno-sanitize-recover=all']
+        subprocess.run([*flags, ROOT / 'sys/src/cmd/ryzwork/ryzwork.c', '-o', cls.work], check=True)
+        sources = 'elf64 namespace syscall subset_vm memory process cpu jobs jobs_probe'.split()
+        subprocess.run([*flags, *(ROOT / 'ryzova/compat/linux' / (s+'.c') for s in sources),
+                        '-o', cls.runner], check=True)
+        subprocess.run(['cc', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
+                        ROOT / 'tests/fixtures/compact_saved_ids.S', '-o', cls.app], check=True)
+        cls.elf = cls.app.read_bytes()
+
+    def inspect(self, data, expected=None):
+        self.app.write_bytes(data)
+        proc = subprocess.run([self.work, 'route', self.app], capture_output=True, timeout=5)
+        self.assertEqual(proc.returncode == 0, expected is not None, proc.stderr)
+        self.assertEqual(proc.stdout, b'' if expected is None else expected + b'\n')
+
+    def test_elf_and_bad_tables(self):
+        self.inspect(self.elf, b'linux')
+        for pos, value in [(4, b'\1'), (18, b'\xb7'), (32, b'\xff'*8), (56, b'\0\0')]:
+            data = bytearray(self.elf)
+            data[pos:pos+len(value)] = value
+            self.inspect(data)
+        for data in (b'', b'ext-sum', b'\x7fELF', b'MZxx', b'\xcf\xfa\xed\xfe', b'#! /bin/rc'):
+            self.inspect(data)
+
+    def test_pe_header_at_offset(self):
+        data = bytearray(512)
+        data[:2] = b'MZ'
+        struct.pack_into('<I', data, 60, 128)
+        struct.pack_into('<4sHH12xHHH', data, 128, b'PE\0\0', 0x8664, 1, 240, 2, 0x20b)
+        self.inspect(data, b'windows')
+        self.inspect(data[:400])
+        arm = data.copy()
+        struct.pack_into('<H', arm, 132, 0xaa64)
+        self.inspect(arm)
+        diagnostic = subprocess.run([self.work, 'inspect', self.app], capture_output=True)
+        self.assertIn(b'unsupported PE machine 0xaa64: expected AMD64', diagnostic.stderr)
+        for pos in (60, 128, 132, 134, 150, 152):
+            bad = data.copy()
+            bad[pos] = 0
+            self.inspect(bad)
+
+    def test_macho_cpus_and_extent(self):
+        for cpu in (0x01000007, 0x0100000c, 1):
+            data = struct.pack('<8I', 0xfeedfacf, cpu, 0, 2, 1, 8, 0, 0) + bytes(8)
+            self.inspect(data, b'macos' if cpu != 1 else None)
+            self.inspect(data[:-1])
+
+    def sparse(self, change=None, truncate=False):
+        offset = (4 << 30) + 8192
+        header, text = split_elf(self.elf, offset)
+        if change:
+            change(header)
+        with self.app.open('wb') as f:
+            f.write(header)
+            f.seek(offset)
+            f.write(text[:-1] if truncate else text)
+        return subprocess.run([self.runner, '-r', self.app], capture_output=True, timeout=10,
+                              preexec_fn=limit_address_space)
+
+    def test_execute_code_above_four_gib(self):
+        result = self.sparse()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b'status=0 exited=1 exit=0', result.stderr)
+        self.assertRegex(result.stderr, rb'steps=[1-9]')
+        info = subprocess.check_output([self.work, 'inspect', self.app])
+        self.assertIn(f'bytes={self.app.stat().st_size} mode=segments'.encode(), info)
+
+    def test_reject_large_then_recover(self):
+        # The fixture's second program header holds the code.
+        for field, value in [(4, 7), (0, 3), (8, 2**64-4096), (16, 0x400000),
+                             (40, 32 << 20), (40, 8)]:
+            with self.subTest(field=field, value=value):
+                fmt = '<I' if field < 8 else '<Q'
+                result = self.sparse(lambda h: struct.pack_into(fmt, h, 64+56+field, value))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b'steps=0 ', result.stderr)
+        self.assertNotEqual(self.sparse(truncate=True).returncode, 0)
+        self.assertEqual(self.sparse().returncode, 0)
+
+    def test_dense_read_only_segment(self):
+        # Read the tail of an actual 8 MiB load segment as well as testing holes.
+        source = r"""
+.global _start
+.text
+_start:
+    mov $1, %eax
+    mov $1, %edi
+    lea endpoint(%rip), %rsi
+    mov $18, %edx
+    syscall
+    mov $60, %eax
+    xor %edi, %edi
+    syscall
+.section .rodata
+    .fill 8388608,1,0x41
+endpoint:
+    .ascii "RYZOVA_W3_DATA_OK\n"
+.section .note.GNU-stack,"",@progbits
+"""
+        app = self.d / 'dense'
+        subprocess.run(['cc', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
+                        '-x', 'assembler', '-', '-o', app], input=source.encode(), check=True)
+        self.assertGreater(app.stat().st_size, 8 << 20)
+        ref = subprocess.check_output([app], timeout=5)
+        self.assertEqual(ref, b'RYZOVA_W3_DATA_OK\n')
+        result = subprocess.run([self.runner, '-r', app], timeout=10, capture_output=True,
+                                preexec_fn=limit_address_space)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, ref)
+
+    def test_scheduler_boundaries_keep_instruction_accounting(self):
+        source = """
+.global _start
+.text
+_start:
+    .rept 1025
+    nop
+    .endr
+    rdtsc
+    cmp $1026, %eax
+    jne failure
+    xor %edi, %edi
+    jmp done
+failure:
+    mov $1, %edi
+done:
+    mov $60, %eax
+    syscall
+.section .note.GNU-stack,"",@progbits
+"""
+        app = self.d / 'ticks'
+        subprocess.run(['cc', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
+                        '-x', 'assembler', '-', '-o', app], input=source.encode(), check=True)
+        for limit in (1, 63, 64, 65, 1023, 1024, 1025, 1031, 1032):
+            with self.subTest(limit=limit):
+                run = subprocess.run([self.runner, '-r', '-b', str(limit), app],
+                                     capture_output=True, timeout=5)
+                self.assertIn(f'steps={limit} '.encode(), run.stderr)
+                self.assertEqual(run.returncode, 0 if limit == 1032 else 2, run.stderr)
+                if limit < 1032:
+                    self.assertIn(b'status=4 exited=0', run.stderr)

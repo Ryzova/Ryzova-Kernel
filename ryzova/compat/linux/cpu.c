@@ -59,11 +59,9 @@ static void store(Cpu *c,uint64_t at,unsigned int size,uint64_t v)
 static uint64_t fetch(Cpu *c,unsigned int n)
 {
     uint64_t v,off=c->cur-c->m->base;
-    /* Immediates wholly within one executable page need one bounds check.
-       Mapped files and crossing-page reads use the general memory path. */
-    if(!c->m->file_count && c->cur>=c->m->base && off<c->m->size &&
-       n<=c->m->size-off && n<=RYZ_PAGE-off%RYZ_PAGE &&
-       (c->m->pages[off/RYZ_PAGE]&(RYZ_MAP|RYZ_EXEC))==(RYZ_MAP|RYZ_EXEC) &&
+    /* step established a readable executable window for this instruction.
+     * File-backed and cross-page fetches still use the full access path. */
+    if(c->cur<=c->code_end && n<=c->code_end-c->cur &&
        (n==1 || n==2 || n==4 || n==8)){
         unsigned char *p=c->m->bytes+(size_t)off;
         v=p[0];
@@ -77,6 +75,9 @@ static uint64_t fetch(Cpu *c,unsigned int n)
     if(c->cur-c->ip>15) c->fault=1;
     return v;
 }
+/* Only a live, single-page, executable span can take this byte path.
+ * code_end is recomputed before every instruction and capped at ip+15. */
+#define NEXT_BYTE(c) ((c)->cur<(c)->code_end ? (unsigned int)(c)->m->bytes[(size_t)((c)->cur++-(c)->m->base)] : (unsigned int)fetch(c,1))
 static Operand regop(Cpu *c,unsigned int index,unsigned int size)
 {
     Operand o;
@@ -86,7 +87,7 @@ static Operand regop(Cpu *c,unsigned int index,unsigned int size)
 }
 static Operand decode(Cpu *c,unsigned int *reg,unsigned int *group,unsigned int size)
 {
-    unsigned int b=(unsigned int)fetch(c,1), mod=b>>6, rm=b&7, sib, base, index, scale;
+    unsigned int b=NEXT_BYTE(c), mod=b>>6, rm=b&7, sib, base, index, scale;
     Operand o;
     *group=(b>>3)&7;
     *reg=*group+((c->rex&4)?8:0);
@@ -103,13 +104,13 @@ static Operand decode(Cpu *c,unsigned int *reg,unsigned int *group,unsigned int 
     }
     o.reg=-1;
     if(rm==4){
-        sib=(unsigned int)fetch(c,1); base=sib&7; index=(sib>>3)&7; scale=sib>>6;
+        sib=NEXT_BYTE(c); base=sib&7; index=(sib>>3)&7; scale=sib>>6;
         if(index!=4 || (c->rex&2)) o.address=c->r[index+((c->rex&2)?8:0)]<<scale;
         if(mod==0 && base==5) o.address+=(uint64_t)(int64_t)(int32_t)fetch(c,4);
         else o.address+=c->r[base+((c->rex&1)?8:0)];
     }else if(mod==0 && rm==5){ o.rip=1; o.address=(uint64_t)(int64_t)(int32_t)fetch(c,4); }
     else o.address=c->r[rm+((c->rex&1)?8:0)];
-    if(mod==1) o.address+=(uint64_t)(int64_t)(int8_t)fetch(c,1);
+    if(mod==1) o.address+=(uint64_t)(int64_t)(int8_t)NEXT_BYTE(c);
     if(mod==2) o.address+=(uint64_t)(int64_t)(int32_t)fetch(c,4);
     return o;
 }
@@ -432,8 +433,7 @@ static int step(Cpu *c)
     Operand rm, rr;
     c->cur=c->ip; c->rex=c->rex_present=0; c->size=4;
     c->repeat=0;c->operand16=0; c->segment=0;
-    /* Reuse a checked executable span only while reading prefixes and
-       opcode. No guest writes or mapping changes occur in this loop. */
+    /* No instruction window survives a return to the scheduler. */
     off=c->ip-c->m->base;
     span=0;
     if(!c->m->file_count && c->ip>=c->m->base && off<c->m->size &&
@@ -442,13 +442,9 @@ static int step(Cpu *c)
         if(span>15)span=15;
         if(span>c->m->size-off)span=c->m->size-off;
     }
+    c->code_end=c->ip+span;
     for(;;){
-        if(span){
-            op=c->m->bytes[(size_t)off++];
-            c->cur++;
-            span--;
-        }else
-            op=(unsigned int)fetch(c,1);
+        op=NEXT_BYTE(c);
         if(c->fault)return RYZ_VM_MAP_ERROR;
         if(op>=0x40 && op<=0x4f){c->rex=op&15;c->rex_present=1;continue;}
         switch(op){
@@ -540,8 +536,28 @@ opcode:
     case 0x88: case 0x89: case 0x8a: case 0x8b:
     case 0x8d: {
         if(op==0x88 || op==0x8a) size=1;
-        rm=decode(c,&reg,&group,size); rr=regop(c,reg,size);
+        rm=decode(c,&reg,&group,size);
         if(locked && rm.reg>=0)return RYZ_VM_OPCODE_UNSUPPORTED;
+        /* Full-register MOV/LEA needs no high-byte operand or register merge.
+         * Keep every memory access on the normal checked load/store path. */
+        if(size>=4){
+            if(c->fault)return RYZ_VM_MAP_ERROR;
+            if(op==0x89){
+                v=c->r[reg]&mask(size);
+                if(rm.reg>=0)c->r[rm.reg]=v;
+                else store(c,address(c,rm)+c->segment,size,v);
+            }else{
+                if(op==0x8d){
+                    if(rm.reg>=0)return RYZ_VM_OPCODE_UNSUPPORTED;
+                    v=address(c,rm);
+                    if(address32)v=(uint32_t)v;
+                }else if(rm.reg>=0)v=c->r[rm.reg];
+                else v=load(c,address(c,rm)+c->segment,size,RYZ_READ);
+                if(!c->fault)c->r[reg]=v&mask(size);
+            }
+            break;
+        }
+        rr=regop(c,reg,size);
         if(op==0x8d){ if(rm.reg>=0)return RYZ_VM_OPCODE_UNSUPPORTED; v=address(c,rm); put(c,rr,size,address32?(uint32_t)v:v); }
         else if(op==0x88 || op==0x89){ v=get(c,rr,size); if(!c->fault)put(c,rm,size,v); }
         else { v=get(c,rm,size); if(!c->fault)put(c,rr,size,v); }
@@ -579,8 +595,16 @@ opcode:
     case 0x84: case 0x85: {
         type=op==0x84 || op==0x85?8:op>>3;
         if((op&1)==0)size=1;
-        rm=decode(c,&reg,&group,size); rr=regop(c,reg,size);
+        rm=decode(c,&reg,&group,size);
         if(locked && rm.reg>=0)return RYZ_VM_OPCODE_UNSUPPORTED;
+        if(size>=4 && rm.reg>=0 && !c->fault){
+            unsigned int dst=rm.reg,src=reg;
+            if((op&2) && type!=8){dst=reg;src=rm.reg;}
+            v=arithmetic(c,type,c->r[dst],c->r[src],size);
+            if(type!=7 && type!=8)c->r[dst]=v&mask(size);
+            break;
+        }
+        rr=regop(c,reg,size);
         if((op&2) && type!=8){ Operand tmp=rm; rm=rr; rr=tmp; }
         a=get(c,rm,size); b=get(c,rr,size);
         if(!c->fault){ v=arithmetic(c,type,a,b,size); if(type!=7 && type!=8)put(c,rm,size,v); }
@@ -670,7 +694,7 @@ opcode:
     case 0x70: case 0x71: case 0x72: case 0x73:
     case 0x74: case 0x75: case 0x76: case 0x77:
     case 0x78: case 0x79: case 0x7a: case 0x7b:
-    case 0x7c: case 0x7d: case 0x7e: case 0x7f: { v=(uint64_t)(int64_t)(int8_t)fetch(c,1); target=c->cur+v; jump=condition(c,op); }
+    case 0x7c: case 0x7d: case 0x7e: case 0x7f: { v=(uint64_t)(int64_t)(int8_t)NEXT_BYTE(c); target=c->cur+v; jump=condition(c,op); }
         break;
     case 0xc3: { target=pop(c); jump=1; }
         break;
@@ -692,7 +716,7 @@ opcode:
     }
         break;
     case 0x0f: {
-        op2=(unsigned int)fetch(c,1);
+        op2=NEXT_BYTE(c);
         if(locked && op2!=0xc0 && op2!=0xc1 && op2!=0xb0 && op2!=0xb1)return RYZ_VM_OPCODE_UNSUPPORTED;
         if(op2==5){ if(c->fault)return RYZ_VM_MAP_ERROR; rv=guest_syscall(c); if(rv!=RYZ_VM_OK)return rv; }
         else if(op2==0x31){
@@ -944,17 +968,31 @@ void ryz_cpu_init(RyzCpu *c,RyzLinuxProcess *p,RyzLinuxMemory *m,uint64_t entry,
 {
     memset(c,0,sizeof(*c));c->p=p;c->m=m;c->ip=entry;c->r[4]=stack;c->flags=0x202;c->result=result;
 }
-int ryz_cpu_tick(RyzCpu *c)
+/* A quiet job can run to the next scheduler poll. Stop on each syscall
+ * (including exec), fault or budget boundary. Time is still per instruction,
+ * including blocked calls. The caller accounts for the final tick. */
+int ryz_cpu_slice(RyzCpu *c,unsigned int *quantum,uint64_t *clock)
 {
     int rv;
-    if(c->result->executed_steps>=CPU_LIMIT(c))return RYZ_VM_STEP_LIMIT;
-    if(c->m->file_dirty)ryz_memory_commit(c->m,1);
-    c->m->bus_valid=0;
-    c->result->last_rip=c->ip;c->result->executed_steps++;c->extra_steps=0;
-    rv=step(c);if(rv==RYZ_CPU_MOVED)return rv;
-    if(c->m->file_dirty)ryz_memory_commit(c->m,1);
+    uint32_t calls=c->result->syscall_count;
+    for(;;){
+        if(c->result->executed_steps>=CPU_LIMIT(c))return RYZ_VM_STEP_LIMIT;
+        if(c->m->file_dirty)ryz_memory_commit(c->m,1);
+        c->m->bus_valid=0;
+        c->result->last_rip=c->ip;c->result->executed_steps++;c->extra_steps=0;
+        rv=step(c);if(rv==RYZ_CPU_MOVED)return rv;
+        if(c->m->file_dirty)ryz_memory_commit(c->m,1);
+        c->result->executed_steps+=c->extra_steps;
+        if(rv!=RYZ_VM_OK || !quantum || !clock || (*quantum&63)==63 ||
+           c->result->syscall_count!=calls)return rv;
+        if(*clock<UINT64_MAX)(*clock)++;
+        (*quantum)++;
+    }
+}
 
-    c->result->executed_steps+=c->extra_steps;return rv;
+int ryz_cpu_tick(RyzCpu *c)
+{
+    return ryz_cpu_slice(c,NULL,NULL);
 }
 int ryz_cpu_run(RyzLinuxProcess *p,RyzLinuxMemory *m,uint64_t entry,uint64_t stack,RyzVmResult *result)
 {

@@ -380,7 +380,12 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
     if(!ryz_resources_install(&jobs->world)){free(jobs);return RYZ_VM_BAD_INPUT;}
     jobs->world.network=config->network;
     if(config->network)jobs->world.network_start=jobs->world.network_last=config->network->now_ns(config->network->context);
-    root=&jobs->tasks[0];root->mm_held=1;jobs->memories[0].used=1;jobs->memories[0].refs=1;root->cpu.m=&jobs->memories[0].memory;status=ryz_prepare_job(image,length,arena,capacity,args,&jobs->world,root->cpu.m,&entry,&stack);
+    root=&jobs->tasks[0];root->mm_held=1;jobs->memories[0].used=1;jobs->memories[0].refs=1;root->cpu.m=&jobs->memories[0].memory;
+    if(config->source){
+        status=ryz_prepare_segments(image,length,config->source,arena,capacity,args,root->cpu.m,&entry,&stack);
+        if(status==RYZ_VM_OK)root->cpu.m->world=&jobs->world;
+    }else
+        status=ryz_prepare_job(image,length,arena,capacity,args,&jobs->world,root->cpu.m,&entry,&stack);
     if(status!=RYZ_VM_OK){free(jobs);return status;}
     if(ryz_linux_process_init(&root->process,1,1000,1000,1000,root->cpu.m->base,arena,(size_t)root->cpu.m->size,output,opaque)!=0){free(jobs);return RYZ_VM_BAD_INPUT;}
     root->process.parent_pid=1;root->process.files=files;
@@ -401,13 +406,22 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
             if(task->state!=RUN)continue;
             for(q=0;q<RYZ_JOB_QUANTUM && task->state==RUN;q++){
                 if((q&63)==0 && !ryz_network_budget(&jobs->world)){status=RYZ_JOB_NETWORK_LIMIT;goto done;}
-                timer_poll(jobs,task);
+                /* Threads also observe the group leader's timer. */
+                if(task->leader || task->alarm_deadline)timer_poll(jobs,task);
                 if(signal_deliver(jobs,task))progress=1;
                 if(task->process.exited){exited(jobs,task);break;}
                 if(task->state!=RUN)break;
                 if(task->futex_restart.active && task->cpu.ip!=task->futex_restart.ip)task->futex_restart.active=0;
                 task->cpu.m->process=&task->process;
-                status=ryz_cpu_tick(&task->cpu);
+                /* A syscall is the only way a quiet leader can acquire a
+                 * timer, pending signal, new mapping or a yield during a turn.
+                 * Keep the original single-step path for all other jobs. */
+                if(!task->leader && task->process.ns.pid==task->process.tgid &&
+                   !task->alarm_deadline && !task->signal_sequence && !task->process.generated_signals &&
+                   !task->futex_restart.active && !task->cpu.m->file_count && !task->yielded)
+                    status=ryz_cpu_slice(&task->cpu,&q,&jobs->world.clock);
+                else
+                    status=ryz_cpu_tick(&task->cpu);
                 if(jobs->world.clock<UINT64_MAX)jobs->world.clock++;
                 if(status==RYZ_CPU_MOVED){status=RYZ_VM_OK;progress=1;break;}
                 if(status==RYZ_CPU_BLOCKED){task->blocked=1;result->blocked_syscalls++;status=RYZ_VM_OK;break;}

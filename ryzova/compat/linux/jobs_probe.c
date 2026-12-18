@@ -10,6 +10,7 @@
 #include "network_posix.h"
 #include "resource_posix.h"
 #include "resource_cli.h"
+#include "segment_io.h"
 static int64_t sink(void *context,int fd,const unsigned char *bytes,size_t size)
 {
     ssize_t n;(void)context;n=write(fd==2?2:1,bytes,size);return n<0?-1:(int64_t)n;
@@ -23,6 +24,8 @@ static int64_t entropy(void *context,unsigned char *bytes,size_t size)
 int main(int argc,char **argv)
 {
     ResourceCLI resources;
+    RyzElf64Source backing;
+    int imagefd;
     RyzFilesystemResources fs;char *stateinpath=NULL,*stateoutpath=NULL;unsigned char *statein=NULL,*stateout=NULL;
     RyzNetworkResources network;RyzNetworkGrant network_grants[RYZ_NETWORK_GRANTS];NetworkHost network_hosts[RYZ_NETWORK_GRANTS];
     RyzProcessArgs args;RyzJobConfig config;RyzLinuxFiles files;RyzVmResult result;
@@ -67,10 +70,20 @@ int main(int argc,char **argv)
     }
     if(stateoutpath){stateout=malloc(RYZ_FS_SNAPSHOT_MAX);if(!stateout)return 65;fs.output=stateout;fs.output_capacity=RYZ_FS_SNAPSHOT_MAX;}
     config.execs=grants;file=fopen(argv[first],"rb");if(!file || fseek(file,0,SEEK_END))return 65;
-    n=ftell(file);if(n<=0 || n>RYZ_PROCESS_IMAGE_MAX || fseek(file,0,SEEK_SET))return 65;
+    n=ftell(file);if(n<=0 || fseek(file,0,SEEK_SET))return 65;
+    if(n>RYZ_PROCESS_IMAGE_MAX){
+        if(config.exec_count)return 65;
+        imagefd=fileno(file);
+        backing.length=(uint64_t)n;
+        backing.context=&imagefd;
+        backing.read=read_segment;
+        config.source=&backing;
+        n=RYZ_PAGE;
+    }
     image=malloc((size_t)n);arena=malloc(RYZ_PROCESS_MAX_SPAN);if(!image || !arena)return 65;
     if(fread(image,1,(size_t)n,file)!=(size_t)n)return 65;
-    fclose(file);args.argv=(const char *const *)(argv+first);args.argc=(size_t)(argc-first);args.envp=env;args.envc=2;
+    if(!config.source)fclose(file);
+    args.argv=(const char *const *)(argv+first);args.argc=(size_t)(argc-first);args.envp=env;args.envc=2;
     for(gi=0;gi<config.exec_count;gi++){
         grants[gi].path=texts[gi];eq=strchr(texts[gi],'=');
         if(eq){
@@ -85,6 +98,7 @@ int main(int argc,char **argv)
     if(resources.resources.count){if(!resource_cli_prepare(&resources)){resource_cli_close(&resources);return 65;}config.resources=&resources.resources;}
     else if(resources.resources.view_count || resources.control)return 64;
     status=ryz_vm_run_jobs_elf(image,(size_t)n,arena,RYZ_PROCESS_MAX_SPAN,input?&files:NULL,&args,&config,sink,NULL,&result);
+    if(config.source)fclose(file);
     fprintf(stderr,"COMPACT_JOBS_RESULT status=%d exited=%d exit=%u steps=%u syscalls=%u forks=%u execs=%u peak=%u blocked=%u pipebytes=%llu rip=%llx\n",status,result.exited,(unsigned)result.exit_status,(unsigned)result.executed_steps,(unsigned)result.syscall_count,(unsigned)result.forks,(unsigned)result.execs,(unsigned)result.peak_tasks,(unsigned)result.blocked_syscalls,(unsigned long long)result.pipe_bytes,(unsigned long long)result.last_rip);
     fprintf(stderr,"COMPACT_RESOURCE_STATS arena_peak=%llu shared_peak=%u\n",(unsigned long long)result.arena_peak_bytes,(unsigned)result.shared_peak_pages);
     if(status==RYZ_VM_OK && result.exited && result.exit_status==0 && files.output_size)fwrite(out,1,files.output_size,stdout);

@@ -25,7 +25,7 @@ static uint64_t le64(const unsigned char *p)
 {
     return (uint64_t)le32(p) | ((uint64_t)le32(p + 4) << 32);
 }
-static int span(size_t total, uint64_t offset, uint64_t count)
+static int span(uint64_t total, uint64_t offset, uint64_t count)
 {
     uint64_t n = (uint64_t)total;
     return offset <= n && count <= n - offset;
@@ -40,7 +40,8 @@ static int overlapping(uint64_t lo1, uint64_t hi1,
     return lo1 < hi2 && lo2 < hi1;
 }
 
-int ryz_elf64_plan_relocated(const unsigned char *image,size_t length,uint64_t bias,int dynamic,RyzElf64Plan *out)
+static int plan_image(const unsigned char *image,size_t length,uint64_t file_length,
+                      uint64_t bias,int dynamic,RyzElf64Plan *out)
 {
     RyzElf64Plan plan;
     uint64_t phoff, entry, sum = 0;
@@ -51,7 +52,7 @@ int ryz_elf64_plan_relocated(const unsigned char *image,size_t length,uint64_t b
         memset(out, 0, sizeof(*out));
     if (image == NULL || out == NULL)
         return RYZ_ELF_BAD_ARG;
-    if (length < 64)
+    if (length < 64 || length > file_length)
         return RYZ_ELF_BAD_HEADER;
 
     /* ELF64, little endian, current version, System V or GNU/Linux ABI. */
@@ -113,7 +114,7 @@ int ryz_elf64_plan_relocated(const unsigned char *image,size_t length,uint64_t b
             return RYZ_ELF_POLICY;
         if (vaddr % RYZ_ELF64_PAGE_SIZE != offset % RYZ_ELF64_PAGE_SIZE)
             return RYZ_ELF_POLICY;
-        if (!span(length, offset, file_size))
+        if (!span(file_length, offset, file_size))
             return RYZ_ELF_BOUNDS;
         if(vaddr>USER_LIMIT || bias>USER_LIMIT-vaddr)return RYZ_ELF_BOUNDS;
         vaddr+=bias;
@@ -157,6 +158,17 @@ int ryz_elf64_plan_relocated(const unsigned char *image,size_t length,uint64_t b
     plan.mapped_bytes = sum;
     *out = plan;
     return RYZ_ELF_OK;
+}
+
+int ryz_elf64_plan_window(const unsigned char *image,size_t length,uint64_t file_length,RyzElf64Plan *out)
+{
+    /* Only the header/table are resident. All dynamic metadata is forbidden. */
+    return plan_image(image,length,file_length,0,0,out);
+}
+
+int ryz_elf64_plan_relocated(const unsigned char *image,size_t length,uint64_t bias,int dynamic,RyzElf64Plan *out)
+{
+    return plan_image(image,length,length,bias,dynamic,out);
 }
 
 int ryz_elf64_plan(const unsigned char *image,size_t length,RyzElf64Plan *out)

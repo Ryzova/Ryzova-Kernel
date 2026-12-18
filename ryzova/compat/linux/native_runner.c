@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Native Plan 9 user-space application; interprets a bounded Linux ELF subset. */
 #include "jobs.h"
+#include "segment_io.h"
 #include <libsec.h>
 #include "network_plan9.h"
 #include "resource_plan9.h"
@@ -8,14 +9,21 @@
 #define IMAGE_LIMIT (1024U * 1024U)
 
 static unsigned char *
-readimage(char *path,size_t limit,size_t *size)
+readbuffer(int fd,size_t limit,size_t *size)
 {
-    unsigned char *bytes;int fd;long n;
-    fd=open(path,OREAD);if(fd<0)sysfatal("open executable grant: %r");
+    unsigned char *bytes;long n;
     bytes=malloc(limit+1);if(bytes==nil)sysfatal("allocate image: %r");
     *size=0;
     while(*size<limit+1){n=read(fd,bytes+*size,limit+1-*size);if(n<0)sysfatal("read executable grant: %r");if(!n)break;*size+=n;}
     close(fd);if(*size==0 || *size>limit)sysfatal("executable grant exceeds image limit");return bytes;
+}
+
+static unsigned char *
+readimage(char *path,size_t limit,size_t *size)
+{
+    int fd=open(path,OREAD);
+    if(fd<0)sysfatal("open executable grant: %r");
+    return readbuffer(fd,limit,size);
 }
 
 static int64_t
@@ -37,7 +45,9 @@ main(int argc, char **argv)
     const char *env[RYZ_PROCESS_ARGS];
     char *grant_text[RYZ_PROCESS_ARGS],*eq;
     RyzLinuxExec grants[RYZ_PROCESS_ARGS];
-    int drive=0;
+    int drive=0, imagefd;
+    Dir *info;
+    RyzElf64Source backing;
     size_t gi;
     ResourceCLI *resources;
     RyzJobConfig config;RyzFilesystemResources filesystem;char *stateinpath=nil,*stateoutpath=nil;unsigned char *statein=nil,*stateout=nil;
@@ -100,7 +110,22 @@ main(int argc, char **argv)
     memset(&files, 0, sizeof files);
     image_limit=processmode?RYZ_PROCESS_IMAGE_MAX:IMAGE_LIMIT;
     arena_limit=processmode?RYZ_PROCESS_MAX_SPAN:RYZ_VM_MAX_SPAN;
-    image=readimage(imagepath,image_limit,&used);if(drive){
+    imagefd=open(imagepath,OREAD);
+    if(imagefd<0)sysfatal("open executable grant: %r");
+    info=drive && jobsmode?dirfstat(imagefd):nil;
+    if(info && info->length>image_limit && info->length>0){
+        if(config.exec_count)sysfatal("large ELF cannot be reused as an exec grant");
+        backing.length=info->length;
+        backing.context=&imagefd;
+        backing.read=read_segment;
+        config.source=&backing;
+        used=RYZ_PAGE;
+        image=malloc(used);
+        if(!image || !read_segment(&imagefd,0,image,used))sysfatal("read ELF header page");
+    }else
+        image=readbuffer(imagefd,image_limit,&used);
+    free(info);
+    if(drive){
         if(used<4 || memcmp(image,"\177ELF",4))sysfatal("expected Linux ELF executable");
         if(used<64)sysfatal("truncated ELF64 header");
         if(image[4]!=2 || image[5]!=1)
@@ -166,6 +191,7 @@ main(int argc, char **argv)
     else
         status = ryz_vm_run_static_elf(image, used, arena, RYZ_VM_MAX_SPAN,
                                       output, nil, &result);
+    if(config.source)close(imagefd);
     fprint(2, "COMPACT_LINUX_RESULT status=%d exited=%d exit=%ud steps=%ud syscalls=%ud\n",
         status, result.exited, (uint)result.exit_status,
         (uint)result.executed_steps, (uint)result.syscall_count);

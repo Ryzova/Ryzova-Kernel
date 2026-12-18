@@ -1218,6 +1218,8 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
             unsigned char *stack, int services, unsigned int argc, unsigned int budget, Mac8Heap *heap, Thread *thread, Mac8Stop *out)
 {
     CwMachine machine;
+    const Mac8Segment *text = &plan->segments[1];
+    Word text_base = MAC8_BASE + text->offset;
     Once once = {0};
     unsigned int i;
     int handled;
@@ -1336,8 +1338,11 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
         }
         out->last_pc = machine.ip;
         /* RDTSC exposes the monotonically increasing virtual instruction count. */
-        if(mac8_access(plan, machine.ip, 2, Mac8Execute) &&
-           read_le(arena+(machine.ip-MAC8_BASE), 2)==0x310f){
+        /* The validated M8 layout permits execution only in __TEXT. Check
+         * the two-byte probe there without scanning unrelated segments. */
+        if((text->protection & Mac8Execute) && text->bytes>=2 &&
+           machine.ip>=text_base && machine.ip-text_base<=text->bytes-2 &&
+           arena[machine.ip-MAC8_BASE]==0x0f && arena[machine.ip-MAC8_BASE+1]==0x31){
             machine.r[0] = out->steps;
             machine.r[2] = 0;
             machine.ip += 2;
