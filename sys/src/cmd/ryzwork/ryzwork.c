@@ -16,11 +16,17 @@ typedef unsigned long long Offset;
 #define workprint printf
 #endif
 
+#ifdef RYZ_PLAN9
+#include "universal.h"
+#else
+#include "../../../../ryzova/compat/macos/universal.h"
+#endif
+
 enum { SmallImage = 4*1024*1024 };
 typedef struct WorkImage WorkImage;
 struct WorkImage {
 	int fd;
-	Offset bytes;
+	Offset bytes,base;
 	char *target, *format, *cpu, *mode;
 	char diagnostic[80];
 };
@@ -45,7 +51,7 @@ fetch(WorkImage *w, Offset off, unsigned char *buf, unsigned n)
 	if(off > w->bytes || n > w->bytes-off)
 		return 0;
 	while(n){
-		got = pread(w->fd, buf, n, off);
+		got = pread(w->fd, buf, n, w->base+off);
 		if(got <= 0)
 			return 0;
 		buf += got;
@@ -63,6 +69,9 @@ inspect(WorkImage *w)
 	Offset off;
 
 	w->mode = "buffer";
+	if(fat_select(w->fd,w->bytes,SmallImage,&w->base,&w->bytes)<0)
+		return "invalid or unsupported universal Mach-O";
+	if(w->base)w->mode="universal";
 	w->cpu = "amd64";
 	if(!fetch(w, 0, h, 4))
 		return "unknown executable format";

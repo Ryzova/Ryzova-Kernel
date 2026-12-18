@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from work_v1 import split_elf
+from work_v1 import split_elf, universal
 from work_pages import build
 
 
@@ -115,6 +115,28 @@ class WorkTests(unittest.TestCase):
         command = struct.pack('<III12x24s', 12, 48, 24, b'/usr/lib/libFoo.dylib')
         check(mac+command, b'need /usr/lib/libFoo.dylib\n')
         check(mac+command[:8]+b'\xff'*4+command[12:], None)
+
+    def test_universal_slices(self):
+        def thin(cpu):
+            return struct.pack('<8I', 0xfeedfacf, cpu, 0, 2, 1, 8, 0, 0) + bytes(8)
+        arm, x86 = thin(0x0100000c), thin(0x01000007)
+        for wide in (True, False):
+            good = universal([arm, x86], wide)
+            self.inspect(good, b'macos')
+            info = subprocess.check_output([self.work, 'inspect', self.app])
+            self.assertIn(b'cpu=amd64 bytes=40 mode=universal', info)
+            self.inspect(good[:-1])
+            self.inspect(universal([arm, arm], wide))
+            for pos in (4, 8, 16, 32 if wide else 24):
+                bad = good.copy()
+                bad[pos:pos+4] = b'\xff'*4
+                if pos == 8:
+                    struct.pack_into('>I', bad, pos, 0x01000007)
+                self.inspect(bad)
+            bad = good.copy()
+            struct.pack_into('>Q' if wide else '>I', bad, 48 if wide else 36, 4096)
+            self.inspect(bad)
+            self.inspect(universal([arm], wide), b'macos')
 
     def inspect(self, data, expected=None):
         self.app.write_bytes(data)

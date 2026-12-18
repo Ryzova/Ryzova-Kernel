@@ -34,6 +34,21 @@ def split_elf(data, offset):
     return header, text
 
 
+def universal(slices, wide=False):
+    data = bytearray(4096)
+    struct.pack_into('>II', data, 0, 0xcafebabe + int(wide), len(slices))
+    for i, thin in enumerate(slices):
+        cpu, subtype = struct.unpack_from('<II', thin, 4)
+        pos = (len(data)+4095) & ~4095
+        data.extend(bytes(pos-len(data)))
+        if wide:
+            struct.pack_into('>IIQQII', data, 8+i*32, cpu, subtype, pos, len(thin), 12, 0)
+        else:
+            struct.pack_into('>IIIII', data, 8+i*20, cpu, subtype, pos, len(thin), 12)
+        data.extend(thin)
+    return data
+
+
 def guest_checks(files, url, saved):
     header, text = split_elf(saved, 8 << 20)
     (files / 'work-header').write_bytes(header)
@@ -42,7 +57,15 @@ def guest_checks(files, url, saved):
     for name in ('musl-libc.so', 'libflex.so', 'dynamic-needed'):
         (files / name).write_bytes((cache / name).read_bytes())
     build_paged(files / 'work-pages', 4096, 1 << 30)
+    (files / 'work-fat').write_bytes(universal([(files / 'macos').read_bytes()], True))
     return [
+        f'hget {url}/work-fat >/tmp/work-fat || exit fatget',
+        "ryz inspect /tmp/work-fat >/tmp/work-info && grep 'mode=universal' /tmp/work-info || exit fatinspect",
+        "ryz open /tmp/work-fat --version >/tmp/work-version || exit fatrun",
+        "grep 'jq-' /tmp/work-version && echo WORK_FAT_OK || exit fatversion",
+        "if(ryz open --env 'BAD=KEY' x /tmp/built-windows) exit badenv",
+        "ryz open --env WORK_COLOR 'work blue' /tmp/u1-windows -b -n -r env.WORK_COLOR >/tmp/work-env || exit winenv",
+        "echo 'work blue' >/tmp/work-expected && cmp /tmp/work-expected /tmp/work-env && echo WORK_ENV_OK || exit winvalue",
         'mkdir /tmp/work-lib || exit librarydir',
         f'hget {url}/dynamic-needed >/tmp/work-needed || exit getelf',
         f'hget {url}/musl-libc.so >/tmp/work-lib/ld-musl-x86_64.so.1 || exit getloader',

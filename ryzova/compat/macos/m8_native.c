@@ -3,6 +3,7 @@
 #include <libc.h>
 #include "m8_start.h"
 #include "grant.h"
+#include "universal.h"
 
 static unsigned char *
 read_file(char *path, unsigned int *size, unsigned int limit, int empty_ok)
@@ -10,12 +11,28 @@ read_file(char *path, unsigned int *size, unsigned int limit, int empty_ok)
     int fd;
     long bytes;
     unsigned char *data;
+    Dir *d;
+    FatOffset base,size64;
+    int selected;
     fd = open(path, OREAD);
     if(fd<0)
         sysfatal("open %s: %r", path);
     data = malloc(limit+1);
     if(!data)
         sysfatal("allocate bounded file buffer");
+    if(!empty_ok){
+        d=dirfstat(fd);
+        if(!d || d->length<0 || (d->mode&DMDIR))sysfatal("invalid Mach-O file");
+        selected=fat_select(fd,d->length,limit,&base,&size64);
+        free(d);
+        if(selected<0)sysfatal("invalid or unsupported universal Mach-O");
+        if(selected){
+            if(!fat_read(fd,base,data,size64))sysfatal("short universal Mach-O slice");
+            close(fd);
+            *size=size64;
+            return data;
+        }
+    }
     bytes = readn(fd, data, limit+1);
     close(fd);
     if(bytes<0 || (!bytes && !empty_ok) || bytes>limit)

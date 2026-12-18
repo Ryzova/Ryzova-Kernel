@@ -592,7 +592,12 @@ int cw_crt_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *result)
         if(a[0]>1){error_number(s,22);*result=UINT32_MAX;return CW_OK;}
         *result=s->crt_new_mode;s->crt_new_mode=(uint32_t)a[0];return CW_OK;
     case CW_CRT_WENV:*result=s->command_base+4136;return CW_OK;
-    case CW_CRT_ENV:*result=s->command_base+4152;return CW_OK;
+    /* A wmain application may request the narrow environment without ever
+     * calling _initialize_narrow_environment. Materialize it on first use. */
+    case CW_CRT_ENV:
+        *result=s->command_base+4152;
+        if(memcmp(s->crt_globals+40,"\0\0\0\0\0\0\0",8))return CW_OK;
+        /* fall through */
     case CW_CRT_ENV_INIT:{
         unsigned int i,j,at=(CW_ENV_COUNT+1)*8;
         uint64_t base=s->command_base+40960;
