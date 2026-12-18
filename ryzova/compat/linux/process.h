@@ -56,6 +56,8 @@ typedef struct RyzCpu {
 void ryz_cpu_init(RyzCpu *,RyzLinuxProcess *,RyzLinuxMemory *,uint64_t,uint64_t,RyzVmResult *);
 int ryz_cpu_tick(RyzCpu *);
 int ryz_prepare_job(const unsigned char *,size_t,unsigned char *,size_t,const RyzProcessArgs *,RyzLinuxWorld *,RyzLinuxMemory *,uint64_t *,uint64_t *);
+int ryz_prepare_segments(const unsigned char *,size_t,const RyzElf64Source *,
+    unsigned char *,size_t,const RyzProcessArgs *,RyzLinuxMemory *,uint64_t *,uint64_t *);
 int ryz_prepare_process(const unsigned char *,size_t,unsigned char *,size_t,
     const RyzProcessArgs *,RyzLinuxMemory *,uint64_t *,uint64_t *);
 int ryz_memory_futex_key(RyzLinuxMemory *,uint64_t,int,RyzFutexKey *);

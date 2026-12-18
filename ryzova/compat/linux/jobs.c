@@ -380,7 +380,12 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
     if(!ryz_resources_install(&jobs->world)){free(jobs);return RYZ_VM_BAD_INPUT;}
     jobs->world.network=config->network;
     if(config->network)jobs->world.network_start=jobs->world.network_last=config->network->now_ns(config->network->context);
-    root=&jobs->tasks[0];root->mm_held=1;jobs->memories[0].used=1;jobs->memories[0].refs=1;root->cpu.m=&jobs->memories[0].memory;status=ryz_prepare_job(image,length,arena,capacity,args,&jobs->world,root->cpu.m,&entry,&stack);
+    root=&jobs->tasks[0];root->mm_held=1;jobs->memories[0].used=1;jobs->memories[0].refs=1;root->cpu.m=&jobs->memories[0].memory;
+    if(config->source){
+        status=ryz_prepare_segments(image,length,config->source,arena,capacity,args,root->cpu.m,&entry,&stack);
+        if(status==RYZ_VM_OK)root->cpu.m->world=&jobs->world;
+    }else
+        status=ryz_prepare_job(image,length,arena,capacity,args,&jobs->world,root->cpu.m,&entry,&stack);
     if(status!=RYZ_VM_OK){free(jobs);return status;}
     if(ryz_linux_process_init(&root->process,1,1000,1000,1000,root->cpu.m->base,arena,(size_t)root->cpu.m->size,output,opaque)!=0){free(jobs);return RYZ_VM_BAD_INPUT;}
     root->process.parent_pid=1;root->process.files=files;

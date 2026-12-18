@@ -23,7 +23,7 @@ static int string(RyzLinuxMemory *m, uint64_t *top, const char *s, uint64_t *add
     *address=*top;
     return 1;
 }
-int ryz_prepare_process(const unsigned char *image,size_t length,
+int ryz_prepare_segments(const unsigned char *image,size_t length,const RyzElf64Source *source,
     unsigned char *arena,size_t capacity,const RyzProcessArgs *args,
     RyzLinuxMemory *memory,uint64_t *entry,uint64_t *initial_stack)
 {
@@ -34,7 +34,9 @@ int ryz_prepare_process(const unsigned char *image,size_t length,
     if(image==NULL || length>RYZ_PROCESS_IMAGE_MAX || arena==NULL || memory==NULL || args==NULL ||
        args->argc==0 || args->argc>RYZ_PROCESS_ARGS || args->envc>RYZ_PROCESS_ARGS ||
        args->argv==NULL || (args->envc!=0 && args->envp==NULL) ||
-       ryz_elf64_plan(image,length,&plan)!=RYZ_ELF_OK)return RYZ_VM_BAD_INPUT;
+       (source && (!source->read || length>RYZ_PAGE)) ||
+       ryz_elf64_plan_window(image,length,source?source->length:length,&plan)!=RYZ_ELF_OK)
+        return RYZ_VM_BAD_INPUT;
     cap=capacity<RYZ_PROCESS_MAX_SPAN?capacity:RYZ_PROCESS_MAX_SPAN;
     cap &= ~(uint64_t)(RYZ_PAGE-1);
     for(i=0;i<plan.load_count;i++) {
@@ -50,7 +52,20 @@ int ryz_prepare_process(const unsigned char *image,size_t length,
     phoff=le(image+32,8); phnum=le(image+56,2);
     for(i=0;i<plan.load_count;i++) {
         RyzElf64Segment *s=&plan.loads[i];
-        if(ryz_elf64_materialize(image,length,s,arena+(size_t)(s->address-lowest),
+        if(source){
+            /* Span and overlap checks above cover the entire destination.
+             * The zeroed arena supplies BSS without reading any file padding. */
+            unsigned char *dst=arena+(size_t)(s->address-lowest);
+            size_t cached=0;
+            if(s->file_offset<length){
+                cached=length-(size_t)s->file_offset;
+                if(cached>s->file_bytes)cached=(size_t)s->file_bytes;
+                memcpy(dst,image+(size_t)s->file_offset,cached);
+            }
+            if(s->file_bytes>cached && !source->read(source->context,s->file_offset+cached,
+                    dst+cached,(size_t)s->file_bytes-cached))
+                return RYZ_VM_MAP_ERROR;
+        }else if(ryz_elf64_materialize(image,length,s,arena+(size_t)(s->address-lowest),
                                 (size_t)(cap-(s->address-lowest)))!=RYZ_ELF_OK)
             return RYZ_VM_MAP_ERROR;
         for(j=(size_t)((s->map_start-lowest)/RYZ_PAGE);j<(s->map_end-lowest)/RYZ_PAGE;j++)
@@ -81,6 +96,13 @@ int ryz_prepare_process(const unsigned char *image,size_t length,
     for(i=0;i<20;i++,at+=8) put(memory,at,aux[i]);
     *entry=plan.entry;*initial_stack=stack;return RYZ_VM_OK;
 }
+int ryz_prepare_process(const unsigned char *image,size_t length,
+    unsigned char *arena,size_t capacity,const RyzProcessArgs *args,
+    RyzLinuxMemory *memory,uint64_t *entry,uint64_t *initial_stack)
+{
+    return ryz_prepare_segments(image,length,NULL,arena,capacity,args,memory,entry,initial_stack);
+}
+
 int ryz_vm_run_process_elf(const unsigned char *image,size_t length,
     unsigned char *arena,size_t capacity,RyzLinuxFiles *files,
     const RyzProcessArgs *args,RyzLinuxWrite output,void *opaque,RyzVmResult *result)

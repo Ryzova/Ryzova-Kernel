@@ -40,6 +40,14 @@ typedef struct RyzElf64Plan {
     RyzElf64Segment loads[RYZ_ELF64_MAX_LOAD];
 } RyzElf64Plan;
 
+/* A bounded, resident header window plus random-access backing for PT_LOAD.
+ * read returns 1 only after copying the entire range. Never used for PT_INTERP. */
+typedef struct RyzElf64Source {
+    uint64_t length;
+    void *context;
+    int (*read)(void *,uint64_t,unsigned char *,size_t);
+} RyzElf64Source;
+int ryz_elf64_plan_window(const unsigned char *,size_t,uint64_t,RyzElf64Plan *);
 int ryz_elf64_plan_relocated(const unsigned char *,size_t,uint64_t,int,RyzElf64Plan *);
 int ryz_elf64_plan(const unsigned char *image, size_t length, RyzElf64Plan *out);
 int ryz_elf64_materialize(const unsigned char *image, size_t image_length,
