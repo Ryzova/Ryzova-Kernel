@@ -31,35 +31,6 @@ static void reportadmission(const unsigned char *file,size_t size,int status) {
     if(machine!=0x8664)sysfatal("unsupported PE machine 0x%ux: expected AMD64",machine);
     sysfatal("Windows PE admission: %s",cw_status_name(status));
 }
-static void text16(uint16_t *out,const char *in,size_t capacity) {
-    size_t i;for(i=0;in[i];i++){if(i+1>=capacity || (unsigned char)in[i]>=128)sysfatal("ASCII launch argument exceeds contract");out[i]=(unsigned char)in[i];}out[i]=0;
-}
-/* Quote one argument at a time using Windows CRT backslash rules. */
-static void putunit(uint16_t *out, size_t *at, unsigned char ch) {
-    if(ch>=128 || *at>=CW_COMMAND_UNITS-1)
-        sysfatal("Windows command line exceeds ASCII launch contract");
-    out[(*at)++]=ch;
-}
-static void argv16(uint16_t *out,int argc,char **argv) {
-    size_t at=0,slashes;
-    int i;
-    char *p;
-    for(i=0;i<argc;i++){
-        if(i)putunit(out,&at,' ');
-        putunit(out,&at,'"');
-        p=argv[i];
-        for(;;){
-            for(slashes=0;*p=='\\';p++)slashes++;
-            if(*p=='"' || !*p)slashes*=2;
-            while(slashes>0){putunit(out,&at,'\\');slashes--;}
-            if(!*p)break;
-            if(*p=='"')putunit(out,&at,'\\');
-            putunit(out,&at,*p++);
-        }
-        putunit(out,&at,'"');
-    }
-    out[at]=0;
-}
 void main(int argc,char **argv) {
     CwMachine *m;CwServices *s;CwLaunch *launch;CwFileNamespace *ns=nil;CwFileNative *provider=nil;
     CwDirectoryGrant grant;CwPlan plan;CwInput input;unsigned char *arena,*heap;size_t owned;
@@ -93,7 +64,7 @@ void main(int argc,char **argv) {
         else if(!strcmp(argv[i],"-R") && i+1<argc){rights=strtoul(argv[++i],&end,0);if(*end || !rights || rights>31)sysfatal("rights");}
         else if(!strcmp(argv[i],"-a") && i+1<argc){apis=strtoul(argv[++i],&end,0);if(*end || apis>CW_LOW_API_MASK)sysfatal("API mask");}
         else if(!strcmp(argv[i],"-A") && i+1<argc){api_hi=strtoul(argv[++i],&end,0);if(*end || (api_hi&~cw_api_word_mask(1)))sysfatal("high API mask");}
-        else sysfatal("usage: compact-windows [-env NAME VALUE] [-stdio] [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c ASCII-command-line] [PE | [-sections] -argv PE [args...]]");
+        else sysfatal("usage: compact-windows [-env NAME VALUE] [-stdio] [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c UTF-8-command-line] [PE | [-sections] -argv PE [args...]]");
         i++;
     }
     heap_limit=CW_HEAP_LIMIT_FOR(profile);
@@ -117,8 +88,11 @@ void main(int argc,char **argv) {
     arena=malloc((size_t)plan.image_bytes+CW_STACK);heap=malloc(heap_limit);
     if(!m || !s || !launch || !arena || !heap)sysfatal("bounded runtime allocation");
     launch->api_mask=apis;launch->profile_flags=profile;for(i=0;i<CW_API_WORDS-1;i++)launch->api_mask_high[i]=api_words[i];launch->console_mask=3;
-    if(useargv)argv16(launch->command_line,argc-imagearg,argv+imagearg);
-    else text16(launch->command_line,command,CW_COMMAND_UNITS);
+    if(useargv){
+        if(!cw_launch_argv(launch->command_line,argc-imagearg,argv+imagearg))
+            sysfatal("invalid UTF-8, unquotable path or Windows command line too long");
+    }else if(!cw_launch_text(command,launch->command_line,CW_COMMAND_UNITS))
+        sysfatal("invalid UTF-8 or Windows command line too long");
     if(!envc){
         names[0]="FLEX_W3_PROBE";
         values[0]="ready";
@@ -126,8 +100,9 @@ void main(int argc,char **argv) {
     }
     launch->environment_count=envc;
     for(j=0;j<envc;j++){
-        text16(launch->environment[j].name,names[j],64);
-        text16(launch->environment[j].value,values[j],256);
+        if(!cw_launch_text(names[j],launch->environment[j].name,64) ||
+           !cw_launch_text(values[j],launch->environment[j].value,256))
+            sysfatal("invalid UTF-8 or Windows environment entry too long");
     }
     status=cw_load_input(&input,0,arena,(size_t)plan.image_bytes+CW_STACK,m,profile);
     if(!status)status=cw_attach_services(m,s,launch,heap,heap_limit);

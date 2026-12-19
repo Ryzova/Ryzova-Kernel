@@ -157,7 +157,7 @@ def check(image, out, url, runtime):
     print('TOS1-W1 passed 3 direct cases and 3 shell checks, including expected auto-route rejection.')
 
 
-def main():
+def main(verify=check):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('bootstrap', type=Path, help='pinned W6 .qcow2.gz')
     parser.add_argument('base', type=Path, help='decompressed W6 .qcow2')
@@ -174,7 +174,7 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = f'http://10.0.2.2:{server.server_port}'
         runtime = build(image, out, url)
-        check(image, out, url, runtime)
+        verify(image, out, url, runtime)
 
 
 if __name__ == '__main__':

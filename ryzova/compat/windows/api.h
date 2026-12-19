@@ -109,6 +109,10 @@ int cw_api_id(const char *);
 const char *cw_api_name(unsigned int);
 uint64_t cw_api_token(unsigned int);
 const char *cw_api_module(unsigned int);
+/* Return 1 on success. Capacity includes the terminating UTF-16 zero. */
+int cw_launch_text(const char *text,uint16_t *out,size_t capacity);
+/* Command output must hold CW_COMMAND_UNITS. */
+int cw_launch_argv(uint16_t *out,int argc,char **argv);
 /* Exact supported import contracts; never load or forward to a host DLL. */
 int cw_api_module_id(const char *);
 int cw_api_module_matches(unsigned int,const char *);

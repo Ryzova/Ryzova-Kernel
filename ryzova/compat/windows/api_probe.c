@@ -17,22 +17,6 @@ static int random_bytes(void *context,unsigned char *out,size_t n) {
     return 1;
 }
 #endif
-static int utf16(const char *text,uint16_t *out,size_t cap) {
-    size_t n=0;const unsigned char *p=(const unsigned char *)text;
-    while(*p) {
-        uint32_t c;unsigned int extra,i;
-        if(*p<128){c=*p++;extra=0;}
-        else if(*p>=0xc2 && *p<=0xdf){c=*p++&31;extra=1;}
-        else if(*p>=0xe0 && *p<=0xef){c=*p++&15;extra=2;}
-        else if(*p>=0xf0 && *p<=0xf4){c=*p++&7;extra=3;}
-        else return 0;
-        for(i=0;i<extra;i++){if((*p&0xc0)!=0x80)return 0;c=(c<<6)|(*p++&63);}
-        if((extra==1 && c<128) || (extra==2 && c<2048) || (extra==3 && c<65536) || c>0x10ffff || (c>=0xd800 && c<=0xdfff))return 0;
-        if(c>=65536){if(n+2>=cap)return 0;c-=65536;out[n++]=(uint16_t)(0xd800+(c>>10));out[n++]=(uint16_t)(0xdc00+(c&1023));}
-        else {if(n+1>=cap)return 0;out[n++]=(uint16_t)c;}
-    }
-    out[n]=0;return 1;
-}
 static int number(const char *text,uint32_t max,uint32_t *out) {
     char *end;unsigned long n;errno=0;n=strtoul(text,&end,0);if(errno || !*text || *end || n>max)return 0;*out=(uint32_t)n;return 1;
 }
@@ -55,8 +39,8 @@ int main(int argc,char **argv) {
 #endif
     launch.profile_flags=profile;
     heap_limit=CW_HEAP_LIMIT_FOR(profile);
-    if(!utf16(argc>2?argv[2]:"flex.exe",launch.command_line,CW_COMMAND_UNITS))return 64;
-    if(argc>4){if(!utf16(argv[3],launch.environment[0].name,64) || !utf16(argv[4],launch.environment[0].value,256))return 64;launch.environment_count=1;}
+    if(!cw_launch_text(argc>2?argv[2]:"flex.exe",launch.command_line,CW_COMMAND_UNITS))return 64;
+    if(argc>4){if(!cw_launch_text(argv[3],launch.environment[0].name,64) || !cw_launch_text(argv[4],launch.environment[0].value,256))return 64;launch.environment_count=1;}
     if(argc>5 && !number(argv[5],3,&launch.console_mask))return 64;
     if(argc>6 && !number(argv[6],CW_LOW_API_MASK,&launch.api_mask))return 64;
     if(argc>7 && !number(argv[7],CW_STEP_LIMIT(profile),&budget))return 64;
