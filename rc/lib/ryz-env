@@ -559,12 +559,16 @@ fn ryz {
 	case shell
 		if(~ $#* 1) ryz-readloop shell
 		if not if(~ $#* 2 && ~ $2 -i) @{
+			rfork e || exit environment
 			if(~ $"ryzsession active) ryz-editloop
 			if not {ryz start && ryz-editloop}
 		}
 		if not ryz-usage shell
 	case script
-		if(~ $#* 2) @{ryz-readloop script <$2}
+		if(~ $#* 2) @{
+			rfork e || exit environment
+			ryz-readloop script <$2
+		}
 		if not ryz-usage script
 	case cmd
 		shift
@@ -605,6 +609,8 @@ fn ryz {
 		case run
 			if(~ $#* 2 3) ryz-usage work $2
 			if not @{
+				# Native rc subshells otherwise export changes to the caller's /env.
+				rfork e || exit environment
 				ryz work use $3 || exit workspace
 				shift
 				shift

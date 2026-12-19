@@ -42,6 +42,8 @@ class WorkspaceShellCase(unittest.TestCase):
     def shell(self, commands, ok=True):
         # Bind the guest's absolute command name to the real host helper.
         setup = """
+            # Unix fork already copies the environment. Native isolation is checked in QEMU.
+            fn rfork { ~ $#* 1 && ~ $1 e }
             fn /amd64/bin/ryzwork { $helper $* }
             fn state { pwd; echo $ryzworkflow $ryzenv; echo $prompt(1) }
             . $dispatcher || exit source

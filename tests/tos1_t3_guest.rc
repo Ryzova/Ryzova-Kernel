@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Source this file in rc after loading /rc/lib/ryz-env.
 @{
+	rfork e || exit environment
 	scratch=/tmp/tos1-t3-^$pid
 	mkdir $scratch && cd $scratch || exit setup
 	home=$scratch

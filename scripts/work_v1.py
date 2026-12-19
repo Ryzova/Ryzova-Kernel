@@ -34,8 +34,10 @@ def integration_checks(files, url, out):
 def integration_script(url):
     commands = [f'hget {url}/tos1_t{n}_guest.rc >/tmp/t{n}.rc && . /tmp/t{n}.rc || exit t{n}'
                 for n in (3, 5, 6)]
-    return commands + [
+    return ['cp /env/home /tmp/k13-home-before || exit home'] + commands + [
+        'cmp /env/home /tmp/k13-home-before && echo K13_HOME_OK || exit homechanged',
         '@{',
+        'rfork e || exit environment',
         'mkdir /tmp/k13 && cd /tmp/k13 || exit setup',
         f'hget {url}/k13-plain >prefix && hget {url}/k13-header >sparse && hget {url}/k13-code >code || exit pe',
         'dd -if code -of prefix -bs 512 -seek 16384 -trunc 0 || exit overlay',
@@ -120,6 +122,7 @@ def guest_checks(files, url, saved):
     (files / 'work-fat').write_bytes(universal([(files / 'macos').read_bytes()], True))
     return [
         '@{',
+        'rfork e || exit environment',
         'home=/tmp/work-home',
         "mkdir $home && mkdir '/tmp/work project' && cd '/tmp/work project' || exit setup",
         'cp /tmp/built-linux ./app || exit copy',
@@ -128,7 +131,9 @@ def guest_checks(files, url, saved):
         'if(ryz work save ../outside) exit traversal',
         'ryz work list >/tmp/work-list && grep studio /tmp/work-list || exit list',
         'cd /tmp && ryz env linux || exit switch',
+        'cp /env/ryzenv /tmp/k1-target && cp /env/ryzworkflow /tmp/k1-workflow || exit copyenv',
         "ryz work run studio ./app 'project value' >/tmp/work-job || exit scoped",
+        'cmp /env/ryzenv /tmp/k1-target && cmp /env/ryzworkflow /tmp/k1-workflow || exit leaked',
         "echo 'project value' >/tmp/expected-job && cmp /tmp/expected-job /tmp/work-job || exit args",
         '~ $ryzenv linux && ~ $ryzworkflow linux && ! test -f ./app || exit changed',
         'ryz work use studio && ~ $ryzworkflow macos && ~ $ryzenv windows && test -f ./app || exit restore',

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Source in rc after loading /rc/lib/ryz-env. Keep captures outside the search.
 @{
+	rfork e || exit environment
 	scratch=/tmp/tos1-t6-^$pid
 	mkdir $scratch && cd $scratch && mkdir data && cd data || exit setup
 	ryz env trans windows linux && mkdir 'Project A' || exit setup
