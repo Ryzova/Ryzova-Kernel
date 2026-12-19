@@ -1,22 +1,22 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Test-only linker wrapper for the console probe. No file provider is attached. */
+/* Count and fault only the loader's reads, independent of libc fortification. */
+#include "../../ryzova/compat/windows/api.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 
-ssize_t __real_read(int,void *,size_t);
 static size_t total;
 
 static void report(void) {
     fprintf(stderr,"input_bytes=%zu\n",total);
 }
 
-ssize_t __wrap_read(int fd,void *p,size_t n) {
+static ssize_t observed_read(int fd,void *p,size_t n) {
     static int first=1;
     const char *mode=getenv("TOS1_W1_READ");
     ssize_t got;
-    if(!mode)return __real_read(fd,p,n);
+    if(!mode)return read(fd,p,n);
     if(first){
         first=0;
         if(atexit(report))abort();
@@ -30,7 +30,12 @@ ssize_t __wrap_read(int fd,void *p,size_t n) {
         if(n>512-total)n=512-total;
     }
     if(*mode!='c' && n>64)n=64;
-    got=__real_read(fd,p,n);
+    got=read(fd,p,n);
     if(got>0)total+=(size_t)got;
     return got;
 }
+
+/* A linker wrapper for read misses calls compiled to __read_chk. */
+#define read observed_read
+#include "../../ryzova/compat/windows/loader.c"
+#undef read

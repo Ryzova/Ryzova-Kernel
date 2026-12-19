@@ -16,7 +16,7 @@ pins the file identity but cannot prevent concurrent writes.
 
 ## Linux AMD64 host
 
-Run from the repository root with GCC, GNU ld and Python 3.12. The following
+Run from the repository root with GCC and Python 3.12. The following
 suites passed 186 (including 10 TOS1-W1), 10, 1 and 13 tests respectively.
 There were zero failures and zero skips.
 
@@ -31,7 +31,7 @@ python3 -m unittest discover -s tests -p test_phase9_work.py -v
 On the base, the hosted API probe returned 65 for the large copy. With W1,
 the 2,560-byte W3 console fixture and its 1,073,744,384-byte sparse copy
 gave identical process output and status 0 under a 128 MiB address-space cap.
-The test-only linker wrapper measured 2,560 bytes read on the large run.
+The test-only read counter measured 2,560 bytes read on the large run.
 Both interpreted 14 instructions, wrote `FLEX_WINDOWS_W3_OK\n` to stdout,
 left stderr empty and exited with Windows code 37.
 

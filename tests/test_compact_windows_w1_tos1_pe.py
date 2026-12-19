@@ -41,12 +41,12 @@ class TOS1WindowsInput(unittest.TestCase):
         cls.probe = cls.root / 'api'
         cls.runtime = build(cls.root / 'runtime', sanitize=True)
         src = ROOT / 'ryzova/compat/windows'
-        names = 'loader cpu api crt sync_objects files api_probe'.split()
+        names = 'cpu api crt sync_objects files api_probe'.split()
         subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-O2', '-pedantic',
                         '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined',
                         '-fno-sanitize-recover=all', *(src / (n + '.c') for n in names),
                         ROOT / 'tests/fixtures/windows_w1_tos1_reads.c',
-                        '-Wl,--wrap=read', '-o', cls.probe], check=True)
+                        '-o', cls.probe], check=True)
 
     def image(self, blob, length=None):
         path = self.root / 'app.exe'
