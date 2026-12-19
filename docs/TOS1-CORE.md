@@ -1,5 +1,7 @@
 # Ryzova TOS V1 Core · K0 and K1
 
+See [K1.1–K1.3](TOS1-INTEGRATION.md) for integrated team changes, large PE routing, .app resolution, Unicode values and redirected stdin.
+
 ## K0 · Audit and ownership
 
 At main commit `02ef9ea8f`, W1–W10 could route three image families.
