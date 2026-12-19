@@ -21,8 +21,10 @@ fn ryz-help {
 	case workflow target
 		echo ryz $1 '[native|linux|windows|macos]'
 	case work
+		echo 'ryz work [NAME] (list workspaces or switch in this shell)'
 		echo 'ryz work list | save NAME | show NAME | use NAME | probe'
 		echo 'ryz work run NAME IMAGE [ARGS...]'
+		echo 'ryz work use NAME works for reserved names like list or save.'
 	case inspect deps
 		echo ryz $1 FILE
 	case gui
@@ -420,7 +422,22 @@ fn ryz {
 		shift
 		ryz-cmd $*
 	case work
-		if(~ $#* 2 && ~ $2 probe list) /amd64/bin/ryzwork $2
+		if(~ $#* 1){
+			if(/amd64/bin/ryzwork list)
+				echo 'ryz work save NAME to create, ryz work NAME to switch'
+			if not {
+				echo 'cannot list saved workspaces' >[1=2]
+				status=workspace
+			}
+		}
+		if not if(~ $#* 2) switch($2){
+		case probe list
+			/amd64/bin/ryzwork $2
+		case save show use run
+			ryz-usage work
+		case *
+			ryz work use $2
+		}
 		if not if(~ $#* 3 && ~ $2 save) @{
 			wf=$"ryzworkflow
 			dest=$"ryzenv
@@ -429,14 +446,16 @@ fn ryz {
 			/amd64/bin/ryzwork save $3 $wf $dest
 		}
 		if not if(~ $#* 3 && ~ $2 show) /amd64/bin/ryzwork show $3
-		if not if(~ $#* 3 && ~ $2 use){
-			ifs='
-' {ryzcontext=`{/amd64/bin/ryzwork show $3}}
-			if(~ $#ryzcontext 3){
+		if not if(~ $#* 3 && ~ $2 use) ryzcontext=() {
+			if(ifs='
+' {ryzcontext=`{/amd64/bin/ryzwork show $3}} && ~ $#ryzcontext 3){
 				if(cd $ryzcontext(3)) ryz-select-env trans $ryzcontext(1) $ryzcontext(2)
 				if not status=directory
 			}
-			if not status=workspace
+			if not {
+				echo 'cannot load workspace' $3 '(missing, invalid or inaccessible)' >[1=2]
+				status=workspace
+			}
 		}
 		if not if(! ~ $#* 1 2 3 && ~ $2 run) @{
 			ryz work use $3 || exit workspace
