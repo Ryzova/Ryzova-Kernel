@@ -147,13 +147,35 @@ class WorkspaceShellTests(WorkspaceShellCase):
         self.env['runner'] = str(runner)
         tag = '1' * 40
         (self.project / 'app').write_bytes(fixtures(tag)['hello'])
-        # Adapt the guest launcher's --drive prefix to the host jobs CLI.
+        # Only the native guest can exec a launch plan. Capture the actual
+        # K1 argv vector, then run the same ELF through the host jobs CLI.
+        vector = self.bin / 'core-vector'
+        subprocess.run(['cc', '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror',
+                        ROOT / 'tests/fixtures/core_launch.c', '-o', vector], check=True)
+        relay = self.bin / 'run-k1.py'
+        relay.write_text("""import os
+import subprocess
+import sys
+
+vector, runner, *request = sys.argv[1:]
+args = subprocess.check_output([vector, *request], timeout=5).split(bytes(1))
+if args[:2] != [b'/amd64/bin/compact-linux', b'--drive']:
+    raise SystemExit('unexpected interpreter')
+if args[2:5] != [b'-r', b'-b', b'16777216'] or len(args) != 9:
+    raise SystemExit('unexpected Linux launch profile')
+if args[6:] != [b'two words', b'', b'']:
+    raise SystemExit('lost argument boundary')
+os.execv(runner, [runner, *args[2:-1]])
+""")
+        self.env.update(python=sys.executable, relay=str(relay), vector=str(vector))
         p = self.shell("""
-            fn /amd64/bin/compact-linux {
-                ~ $1 --drive && ~ $ryzworkflow windows && ~ $ryzenv linux || exit context
-                ~ $#* 7 && ~ $6 'two words' && ~ $7 '' || exit arguments
-                shift
-                $runner $*
+            fn /amd64/bin/ryzwork {
+                if(~ $1 launch){
+                    ~ $ryzworkflow windows && ~ $ryzenv linux || exit context
+                    shift
+                    $python $relay $vector $runner $*
+                }
+                if not $helper $*
             }
             cd $project && ryz env trans windows linux && ryz work save david || exit save
             cd $home && ryz env trans linux macos && state
