@@ -43,7 +43,7 @@ struct Metadata {
 };
 
 static void
-reject(Metadata *m, const char *error)
+plist_reject(Metadata *m, const char *error)
 {
     m->error = error;
 #ifndef MAC_NATIVE_XML
@@ -60,7 +60,7 @@ doctype(void *ctx, const char *name, const char *system, const char *public_id, 
     if(subset || strcmp(name, "plist") || !system || !public_id ||
        strcmp(public_id, "-//Apple//DTD PLIST 1.0//EN") ||
        strcmp(system, "http://www.apple.com/DTDs/PropertyList-1.0.dtd"))
-        reject(ctx, "unsupported XML doctype or entity declaration");
+        plist_reject(ctx, "unsupported XML doctype or entity declaration");
 }
 
 static void XMLCALL
@@ -70,7 +70,7 @@ skipped_entity(void *ctx, const char *name, int parameter)
     (void)parameter;
     /* With an unfetched external DTD, Expat may skip an unknown entity
      * instead of reporting malformed XML. Never concatenate around it. */
-    reject(ctx, "unsupported XML entity");
+    plist_reject(ctx, "unsupported XML entity");
 }
 
 static void XMLCALL
@@ -78,7 +78,7 @@ instruction(void *ctx, const char *target, const char *data)
 {
     (void)target;
     (void)data;
-    reject(ctx, "unsupported XML processing instruction");
+    plist_reject(ctx, "unsupported XML processing instruction");
 }
 
 static void XMLCALL
@@ -87,7 +87,7 @@ declaration(void *ctx, const char *version, const char *encoding, int standalone
     (void)standalone;
     if(strcmp(version, "1.0") ||
        (encoding && strcmp(encoding, "UTF-8") && strcmp(encoding, "utf-8")))
-        reject(ctx, "unsupported XML version or encoding");
+        plist_reject(ctx, "unsupported XML version or encoding");
 }
 
 #endif
@@ -99,7 +99,7 @@ start(void *ctx, const char *tag, const char **attributes)
     int *parent, child;
 
     if(m->depth == MaxDepth){
-        reject(m, "XML plist nesting limit exceeded");
+        plist_reject(m, "XML plist nesting limit exceeded");
         return;
     }
     if(!m->depth){
@@ -128,7 +128,7 @@ start(void *ctx, const char *tag, const char **attributes)
         break;
     case WantExecutable:
         if(strcmp(tag, "string")){
-            reject(m, "CFBundleExecutable must be a string");
+            plist_reject(m, "CFBundleExecutable must be a string");
             return;
         }
         *parent = Dict;
@@ -158,7 +158,7 @@ start(void *ctx, const char *tag, const char **attributes)
     return;
 
 unsupported:
-    reject(m, "unsupported XML plist structure");
+    plist_reject(m, "unsupported XML plist structure");
 }
 
 static void EVENT
@@ -177,14 +177,14 @@ characters(void *ctx, const char *s, int length)
     if(frame != Key && frame != Executable){
         for(i=0; i<length; i++)
             if(!strchr(" \t\r\n", s[i])){
-                reject(m, "unexpected XML plist text");
+                plist_reject(m, "unexpected XML plist text");
                 return;
             }
         return;
     }
     /* XML readers may split text at character references or comments. */
     if((unsigned)length > NameLimit-m->used){
-        reject(m, "XML plist key or executable too long");
+        plist_reject(m, "XML plist key or executable too long");
         return;
     }
     out = frame == Key ? m->key : m->name;
@@ -204,12 +204,12 @@ finish(void *ctx, const char *tag)
         return;
     frame = m->stack[--m->depth];
     if(frame == Plist || frame == WantValue || frame == WantExecutable){
-        reject(m, "incomplete XML plist");
+        plist_reject(m, "incomplete XML plist");
     }else if(frame == Key && m->depth == 2){
         m->key[m->used] = 0;
         if(!strcmp(m->key, "CFBundleExecutable")){
             if(m->found)
-                reject(m, "duplicate CFBundleExecutable");
+                plist_reject(m, "duplicate CFBundleExecutable");
             else
                 m->stack[m->depth-1] = WantExecutable;
         }
