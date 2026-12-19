@@ -53,7 +53,9 @@ fn ryz-help {
 		echo 'ryz plan [OPTIONS] IMAGE [ARGS...] (show runtime and grants without launching)'
 	case open
 		echo 'ryz open [OPTIONS] [--] IMAGE [ARGS...]'
-		echo 'Combine a read grant with display, Linux --libs or Windows --env. Use --paged alone.'
+		echo 'Combine a read grant with display, Linux --libs or Windows --env.'
+		echo 'ryz open --stdin IMAGE [ARGS...] (finite input up to 64 KiB, no other grants)'
+		echo 'Use a static Linux ELF (optional --paged MIB), Windows PE, Mach-O or .app bundle.'
 		echo 'ryz open [--gui | --tty | --capture] IMAGE [ARGS...]'
 		echo 'ryz open --env NAME VALUE PE [ARGS...]'
 		echo 'ryz open --libs DIR MUSL-ELF [ARGS...]'

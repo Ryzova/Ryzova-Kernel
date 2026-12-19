@@ -73,12 +73,13 @@ def build(image, out, url):
     sources = subprocess.check_output([
         'git', 'ls-files', 'sys/src/9', 'sys/include', 'amd64/include',
         'ryzova/compat/windows', 'sys/src/cmd/ryzwork', 'ryzova/compat/macos/universal.h',
-        'rc/lib/ryz-env'], cwd=ROOT, text=True).splitlines()
+        'ryzova/compat/macos/bundle*.h', 'ryzova/compat/macos/bundle.c',
+        'ryzova/compat/macos/bundle_native.c', 'rc/lib/ryz-env'], cwd=ROOT, text=True).splitlines()
     archive = out / 'source.tgz'
     with tarfile.open(archive, 'w:gz', format=tarfile.USTAR_FORMAT) as tar:
         for name in sources:
             arc = name.replace('ryzova/compat/windows', 'sys/src/cmd/compact-windows')
-            arc = arc.replace('ryzova/compat/macos/universal.h', 'sys/src/cmd/ryzwork/universal.h')
+            arc = arc.replace('ryzova/compat/macos/', 'sys/src/cmd/ryzwork/')
             tar.add(ROOT / name, arcname=arc, recursive=False)
     commands = [
         'ip/ipconfig -d ether /net/ether0; webfs',

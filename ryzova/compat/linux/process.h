@@ -25,9 +25,11 @@ typedef struct RyzFutexKey {void *memory;uint64_t identity,offset;unsigned int k
 /* Optional caller-supplied, synchronous source for the paged interpreter.
  * Return bytes read, zero for EOF, or RYZ_INPUT_INTR for a guest interrupt. */
 #define RYZ_INPUT_INTR (-4)
+#define RYZ_INPUT_LIMIT 65536U
 typedef struct RyzPagedInput {
     int (*read_input)(void *,unsigned char *,size_t);
     void *context;
+    int finite; /* Source was already checked for EOF at or below the limit. */
 } RyzPagedInput;
 typedef struct RyzLinuxMemory {
     const RyzPagedInput *paged_input;

@@ -30,7 +30,7 @@ static int source(void *context,unsigned char *buf,size_t count)
 static int run_console(int argc,char **argv)
 {
     RyzPagedInput input;
-    input.read_input=source;input.context=NULL;
+    input.read_input=source;input.context=NULL;input.finite=0;
     if(argc>1 && strcmp(argv[1],"--paged")==0)return paged_run(argc,argv,sink);
     if(argc>1 && strcmp(argv[1],"--test-console")==0)
         return paged_run_input(argc,argv,sink,&input);

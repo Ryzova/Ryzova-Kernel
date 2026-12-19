@@ -36,7 +36,7 @@ xml_utf8(unsigned char *s, unsigned n)
     const unsigned char *p = s, *end = p+n;
 
     while(p < end)
-        if(!xml_char(bundle_next(&p, end)))
+        if(!xml_char(compact_utf8_next(&p, end)))
             return 0;
     return 1;
 }

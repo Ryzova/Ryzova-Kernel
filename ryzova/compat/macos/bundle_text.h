@@ -1,32 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Included by bundle.c. Use identical byte-level codecs on both runtimes,
  * independent of the host locale, wchar_t size and file server. */
-static int
-bundle_next(const unsigned char **cursor, const unsigned char *end)
-{
-    const unsigned char *p = *cursor;
-    int c, more, minimum;
-
-    if(p == end)
-        return -1;
-    c = *p++;
-    if(c >= 128){
-        if(c < 0xc2 || c > 0xf4)
-            return -1;
-        more = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
-        minimum = more == 1 ? 0x80 : more == 2 ? 0x800 : 0x10000;
-        c &= 0x3f >> more;
-        while(more--){
-            if(p == end || (*p & 0xc0) != 0x80)
-                return -1;
-            c = (c<<6) | (*p++ & 63);
-        }
-        if(c < minimum || (c >= 0xd800 && c <= 0xdfff) || c > 0x10ffff)
-            return -1;
-    }
-    *cursor = p;
-    return c;
-}
+#include "bundle_utf8.h"
 
 /* Encode one validated scalar. */
 static unsigned
@@ -141,7 +116,7 @@ bundle_basename(const char *name)
     if(p == end || *p == ' ' || end[-1] == ' ' || !strcmp(name, ".") || !strcmp(name, ".."))
         return 0;
     while(p < end){
-        c = bundle_next(&p, end);
+        c = compact_utf8_next(&p, end);
         if(c <= 0)
             return 0;
         if(c < 128 && strchr(" ._+-", c))

@@ -5,7 +5,6 @@
 #define PG_UNMASKABLE ((UINT64_C(1)<<8)|(UINT64_C(1)<<18))
 #define PG_FRAME_SIZE 968U
 #define PG_FP_OFFSET 456U
-#define PG_INPUT_LIMIT 65536U
 static const unsigned char pg_regs[16]={8,9,10,11,12,13,14,15,7,6,5,3,2,0,1,4};
 
 static int pg_copy(Cpu *c,uint64_t at,unsigned char *bytes,size_t n,unsigned access)
@@ -180,9 +179,9 @@ static int64_t pg_read_input(Cpu *c)
     int got;
     if(c->r[7]!=0)return -9;
     if(!count || !input || !input->read_input)return 0;
-    if(c->paged_bytes>=PG_INPUT_LIMIT)return -27;
+    if(c->paged_bytes>=RYZ_INPUT_LIMIT)return input->finite ? 0 : -27;
     if(count>RYZ_PAGE)count=RYZ_PAGE;
-    if(count>PG_INPUT_LIMIT-c->paged_bytes)count=PG_INPUT_LIMIT-c->paged_bytes;
+    if(count>RYZ_INPUT_LIMIT-c->paged_bytes)count=RYZ_INPUT_LIMIT-c->paged_bytes;
     if(!pg_copy(c,at,NULL,(size_t)count,RYZ_WRITE))return -14;
     got=input->read_input(input->context,buf,(size_t)count);
     if(got==RYZ_INPUT_INTR)return RYZ_INPUT_INTR;
@@ -218,6 +217,10 @@ static int pg_shell_call(Cpu *c)
             }
         }
         break;
+    case 40: /* sendfile cannot seek a redirected byte stream. Allow read/write fallback. */
+        if(!c->m->paged_input || c->r[6]!=0 || (c->r[7]!=1 && c->r[7]!=2))
+            return guest_syscall(c);
+        answer=-22;break;
     case 2: /* Console clients may probe for a controlling terminal. */
         if(!c->m->paged_input)return guest_syscall(c);
         answer=-13;break; /* No guest path is inspected or opened. */

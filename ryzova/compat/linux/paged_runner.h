@@ -2,6 +2,53 @@
 #ifndef RYZ_PAGED_RUNNER_H
 #define RYZ_PAGED_RUNNER_H
 #include "paged_abi.h"
+#ifndef RYZ_PLAN9
+#include <errno.h>
+#endif
+
+/* Only the launcher touches descriptor zero. The guest sees a private,
+ * read-only byte stream. Reject excess input before the first instruction. */
+typedef struct PgSnapshot PgSnapshot;
+struct PgSnapshot {
+    size_t at,used;
+    unsigned char data[RYZ_INPUT_LIMIT+1];
+};
+
+static int
+pg_snapshot_read(void *context,unsigned char *out,size_t n)
+{
+    PgSnapshot *s=context;
+    if(n>s->used-s->at)n=s->used-s->at;
+    memcpy(out,s->data+s->at,n);
+    s->at+=n;
+    return (int)n;
+}
+
+static PgSnapshot *
+pg_capture(void)
+{
+    PgSnapshot *s;
+    long n;
+    s=malloc(sizeof *s);
+    if(!s)return NULL;
+    s->used=s->at=0;
+    while(s->used<sizeof s->data){
+        n=read(0,s->data+s->used,sizeof s->data-s->used);
+#ifndef RYZ_PLAN9
+        if(n<0 && errno==EINTR)continue;
+#endif
+        if(n<0)break;
+        if(!n)return s;
+        s->used+=n;
+    }
+    free(s);
+#ifdef RYZ_PLAN9
+    fprint(2,"cannot read stdin or input exceeds 64 KiB\n");
+#else
+    fprintf(stderr,"cannot read stdin or input exceeds 64 KiB\n");
+#endif
+    return NULL;
+}
 
 static uint64_t
 pg_stack(PgSpace *s,int argc,char **argv,const unsigned char *header,RyzElf64Plan *plan)
@@ -53,6 +100,8 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
 {
     PgPool pool;
     PgSpace space;
+    RyzPagedInput stream;
+    PgSnapshot *snapshot=NULL;
     RyzLinuxProcess *process;
     RyzLinuxMemory mem;
     RyzVmResult result;
@@ -110,7 +159,18 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
         mem.paged_input=input;
         mem.transfer=pg_transfer;
         sp=pg_stack(&space,argc-3,argv+3,header,&plan);
+        if(sp && !input && !strcmp(argv[1],"--paged-stdin")){
+            snapshot=pg_capture();
+            if(!snapshot)sp=0;
+            else{
+                stream.context=snapshot;
+                stream.read_input=pg_snapshot_read;
+                stream.finite=1;
+                mem.paged_input=&stream;
+            }
+        }
         if(sp)status=ryz_cpu_run(process,&mem,plan.entry,sp,&result);
+        free(snapshot);
         pg_drop(&space);
     }
     free(process);
@@ -125,7 +185,7 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
     return result.exit_status;
 }
 
-/* Production launches never inherit the host terminal or descriptors. */
+/* Ordinary --paged launches have no input source. */
 static int
 paged_run(int argc,char **argv,RyzLinuxWrite out)
 {

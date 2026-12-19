@@ -7,6 +7,7 @@ typedef uvlong Offset;
 #define workprint print
 #else
 #define _POSIX_C_SOURCE 200809L
+#define _FILE_OFFSET_BITS 64
 #include <stdio.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -18,14 +19,19 @@ typedef unsigned long long Offset;
 
 #ifdef RYZ_PLAN9
 #include "universal.h"
+#include "bundle.h"
+#include "bundle_utf8.h"
 #else
 #include "../../../../ryzova/compat/macos/universal.h"
+/* Keep the single-file host tool on the same plist parser as the guest. */
+#define MAC_NATIVE_XML
+#include "../../../../ryzova/compat/macos/bundle.c"
 #endif
 
 enum { SmallImage = 4*1024*1024 };
 typedef struct WorkImage WorkImage;
 struct WorkImage {
-	int fd;
+	int fd, bundle;
 	Offset bytes,base;
 	char *target, *format, *cpu, *mode;
 	char diagnostic[80];
@@ -61,6 +67,40 @@ fetch(WorkImage *w, Offset off, unsigned char *buf, unsigned n)
 	return 1;
 }
 
+/* W1 handles trailing overlays. Select W2 only for distant raw sections.
+ * The Windows loader independently validates mappings and directories. */
+static char*
+largepe(WorkImage *w, Offset opt, unsigned size, unsigned n)
+{
+	unsigned char data[8];
+	Offset table, headers, total, bytes, raw;
+	unsigned i;
+
+	table = opt+size;
+	if(size < 240 || n > 16 || table+40*n > SmallImage || !fetch(w, opt+60, data, 4))
+		return "unsupported large PE section table";
+	total = headers = dword(data);
+	if(headers < table+40*n || headers > SmallImage)
+		return "invalid large PE headers";
+	w->mode = "prefix";
+	for(i=0; i<n; i++){
+		if(!fetch(w, table+40*i+16, data, 8))
+			return "truncated PE section";
+		bytes = dword(data);
+		raw = dword(data+4);
+		if(!bytes)
+			continue;
+		if(raw < headers || raw+bytes > w->bytes)
+			return "invalid large PE raw extent";
+		total += bytes;
+		if(total > SmallImage)
+			return "PE headers and sections exceed 4 MiB";
+		if(raw+bytes > SmallImage)
+			w->mode = "sections";
+	}
+	return 0;
+}
+
 static char*
 inspect(WorkImage *w)
 {
@@ -75,6 +115,8 @@ inspect(WorkImage *w)
 	w->cpu = "amd64";
 	if(!fetch(w, 0, h, 4))
 		return "unknown executable format";
+	if(w->bundle && dword(h) != 0xfeedfacfU)
+		return "bundle requires Mach-O64";
 	if(memcmp(h, "\177ELF", 4) == 0){
 		if(!fetch(w, 0, h, 64))
 			return "truncated ELF64 header";
@@ -121,6 +163,8 @@ inspect(WorkImage *w)
 			return "expected PE32+ executable with section table";
 		w->target = "windows";
 		w->format = "PE32+";
+		if(w->bytes > SmallImage)
+			return largepe(w, off+24, size, n);
 	}else if(dword(h) == 0xfeedfacfU){
 		if(!fetch(w, 0, h, 32))
 			return "truncated Mach-O64 header";
@@ -134,10 +178,12 @@ inspect(WorkImage *w)
 			return "invalid Mach-O executable commands";
 		w->target = "macos";
 		w->format = "Mach-O64";
+		if(w->bytes > SmallImage)
+			return "Compact Mach-O image exceeds 4 MiB";
+		if(w->bundle)
+			w->mode = w->base ? "bundle-universal" : "bundle";
 	}else
 		return "unknown executable format";
-	if(w->bytes > SmallImage && strcmp(w->target, "linux"))
-		return "Compact PE/Mach-O image exceeds 4 MiB";
 	return 0;
 }
 
@@ -155,6 +201,12 @@ openimage(WorkImage *w, char *path)
 	if(w->fd < 0)
 		return "application file missing";
 	d = dirfstat(w->fd);
+	if(d && (d->mode&DMDIR)){
+		mac_bundle_select(path, w->fd, d);
+		free(d);
+		w->bundle = 1;
+		d = dirfstat(w->fd);
+	}
 	if(!d || (d->mode&DMDIR) || d->length < 0){
 		free(d);
 		close(w->fd);
@@ -164,10 +216,18 @@ openimage(WorkImage *w, char *path)
 	free(d);
 #else
 	struct stat st;
+	const char *error;
 
-	w->fd = open(path, O_RDONLY|O_NONBLOCK);
+	w->fd = open(path, O_RDONLY|O_NONBLOCK|O_NOCTTY);
 	if(w->fd < 0)
 		return "application file missing";
+	if(!fstat(w->fd, &st) && S_ISDIR(st.st_mode)){
+		close(w->fd);
+		w->fd = mac_bundle_open(path, &error);
+		if(w->fd < 0)
+			return (char*)error;
+		w->bundle = 1;
+	}
 	if(fstat(w->fd, &st) || !S_ISREG(st.st_mode) || st.st_size < 0){
 		close(w->fd);
 		return "expected readable application file";
