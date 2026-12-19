@@ -27,12 +27,18 @@ def plist(body=PAIR):
 
 def echo_image():
     """Self-contained AMD64 classic dyld PIE. Call puts(argv[1]) and return 37."""
-    page, entry, base = 4096, 1024, 1 << 32
+    page, entry = 4096, 1024
     # Bind libSystem's _puts to the first pointer in __DATA_CONST.
     bind = b'\x11\x40_puts\0\x51\x72\0\x90\0'
     # push rbp / mov rdi,[rsi+8] / call [rip+disp32] / pop rbp / mov eax,37 / ret
     code = (b'\x55\x48\x8b\x7e\x08\xff\x15' + struct.pack('<i', page-entry-11)
             + b'\x5d\xb8\x25\0\0\0\xc3')
+    return amd64_image(code, bind)
+
+
+def amd64_image(code, bind):
+    """Classic dyld fixture with a 4 KiB page and entry at byte 1024."""
+    page, entry, base = 4096, 1024, 1 << 32
     commands = []
     for name, va, size, off, file_size, rights in (
         (b'__PAGEZERO', 0, base, 0, 0, 0),

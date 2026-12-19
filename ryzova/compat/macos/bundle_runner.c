@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include "bundle.h"
 #include "m8_start.h"
+#include "m8_stdin.h"
 #include "universal.h"
 
 static unsigned char image[Mac8Limit], arena[Mac8ArenaBytes];
@@ -38,26 +39,34 @@ int
 main(int argc, char **argv)
 {
     const char *error;
-    unsigned bytes = 0;
-    int fd, status;
+    unsigned bytes = 0, input_bytes = 0;
+    unsigned char *input = NULL;
+    int fd, status, at = 1;
     Mac8Stop result = {0};
 
-    if(argc < 4 || strcmp(argv[2], "--") || !argv[3][0]){
-        fputs("usage: bundle-runner IMAGE|BUNDLE.app -- ARGV0 [ARG ...]\n", stderr);
+    if(argc>2 && !strcmp(argv[1], "--stdin") && strcmp(argv[2], "--"))
+        at++;
+    if(argc-at < 3 || strcmp(argv[at+1], "--") || !argv[at+2][0]){
+        fputs("usage: bundle-runner [--stdin] IMAGE|BUNDLE.app -- ARGV0 [ARG ...]\n", stderr);
         return 64;
     }
-    fd = mac_bundle_open(argv[1], &error);
+    fd = mac_bundle_open(argv[at], &error);
     if(fd >= 0){
         error = read_image(fd, &bytes);
         close(fd);
     }
+    if(!error && at==2)
+        error = stdin_snapshot(&input, &input_bytes);
     if(fd < 0 || error){
         fprintf(stderr, "%s\n", error);
         return 125;
     }
     /* Same deterministic guest guard as the hosted M8 loader checks. */
-    status = mac8_run(image, bytes, arena, sizeof arena, 0x1234567800000000ULL,
-                      argc-3, (const char *const *)(argv+3), Mac8MaxBudget, NULL, 0, &result);
+    at += 2;
+    status = (input ? mac9_run_stdin : mac8_run)(
+        image, bytes, arena, sizeof arena, 0x1234567800000000ULL,
+        argc-at, (const char *const *)(argv+at), Mac8MaxBudget, input, input_bytes, &result);
+    free(input);
     if(status != 2){
         fputs(status == 1 ? "unimplemented Mach-O import\n" : "M8 rejected image or execution stopped\n", stderr);
         return 125;

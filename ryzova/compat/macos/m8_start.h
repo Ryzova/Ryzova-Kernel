@@ -15,7 +15,8 @@ struct Mac8Stop {
 };
 
 enum {
-    Mac8InputLimit = 1024*1024, Mac8StackBytes = 65536, Mac8ServiceBytes = 4096, Mac8WritableBytes = 4096,
+    Mac8InputLimit = 1024*1024, Mac8StdinLimit = 64*1024,
+    Mac8StackBytes = 65536, Mac8ServiceBytes = 4096, Mac8WritableBytes = 4096,
     Mac8ArenaBytes = Mac8Limit+Mac8StackBytes+Mac8ServiceBytes+Mac8HeapBytes+Mac8WritableBytes
 };
 
@@ -57,4 +58,9 @@ int mac9_run_database(const unsigned char *, unsigned int, unsigned char *, unsi
 int mac9_run(const unsigned char *, unsigned int, unsigned char *, unsigned int,
              unsigned long long, unsigned int, const char *const *, unsigned int,
              const char *, const unsigned char *, unsigned int, Mac8Stop *);
+/* Opt-in, finite stdin. Supply a non-null immutable snapshot even for EOF.
+ * There is no named input, database or inherited host descriptor. */
+int mac9_run_stdin(const unsigned char *, unsigned int, unsigned char *, unsigned int,
+             unsigned long long, unsigned int, const char *const *, unsigned int,
+             const unsigned char *, unsigned int, Mac8Stop *);
 #endif

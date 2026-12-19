@@ -1,0 +1,43 @@
+#!/bin/rc
+# SPDX-License-Identifier: GPL-3.0-only
+# The Ryzova shell owns the pipe. Neither interpreter receives a file grant.
+t=/tmp/tos1-m5-$pid
+app=$t^'/Filter Test.app'
+info=$app^/Contents/Info.plist
+exe=$app^'/Contents/MacOS/සිංහල 42'
+runner=/amd64/bin/compact-macos-m8
+input=/tmp/c2m/input.json
+mkdir $t && mkdir -p $app^/Contents/MacOS || exit m5-layout
+for(fmt in x86_64 arm64 fat32 fat64){
+    cp /tmp/tos1-m4-$fmt $info && cp /tmp/m8-$fmt $exe || exit m5-copy
+    ref=/tmp/m8-x86_64
+    if(~ $fmt arm64)
+        ref=/tmp/m8-arm64
+    $runner --stdin $app -- jq -c '{count: (.items | length), sum: (.items | add)}' <$input >$t/out >[2]$t/err || {cat $t/err; exit m5-query}
+    cmp $t/out $ref^-query.out && cmp $t/err $ref^-query.err || exit m5-direct-parity
+    cmp $info /tmp/tos1-m4-$fmt && cmp $exe /tmp/m8-$fmt || exit m5-mutated
+    echo TOS1_M5_OK $fmt
+}
+
+# Capture each leg and also connect the two interpreters directly.
+$runner --stdin /tmp/m8-x86_64 -- jq -c .items <$input >/tmp/m5-items.out >[2]/tmp/m5-items.err || exit m5-items
+$runner --stdin /tmp/m8-x86_64 -- jq -c .items <$input >[2]$t/first.err | $runner --stdin /tmp/m8-arm64 -- jq -c add >/tmp/m5-sum.out >[2]/tmp/m5-sum.err || exit m5-pipe
+! test -s $t/first.err || exit m5-first-error
+echo TOS1_M5_PIPE_OK
+
+$runner --stdin $app -- jq -c . </dev/null >/tmp/m5-empty.out >[2]/tmp/m5-empty.err || exit m5-empty
+$runner --stdin $app -- jq -c . </tmp/m5-invalid >/tmp/m5-invalid.out >[2]/tmp/m5-invalid.err
+~ $status *'guest exit 5' || exit m5-invalid
+$runner --stdin $app -- jq -c . input.json <$input >$t/out >[2]$t/err
+~ $status *'guest exit 2' || exit m5-denial
+cmp $t/out $ref^-missing_grant.out && cmp $t/err $ref^-missing_grant.err || exit m5-denial-output
+if($runner --stdin $app -- jq --version </tmp/m8-arm64 >$t/out >[2]$t/err)
+    exit m5-limit
+grep -s 'stdin exceeds 64 KiB' $t/err && ! test -s $t/out || exit m5-limit-diagnostic
+echo TOS1_M5_DENIAL_OK
+
+$runner --stdin $app -- jq -c . - </tmp/m5-many >/tmp/m5-many.out >[2]/tmp/m5-many.err || exit m5-recovery
+for(c in items sum empty invalid many)
+    sha1sum -2 256 /tmp/m5-$c^.out /tmp/m5-$c^.err || exit m5-hash
+rm -r $t || exit m5-cleanup
+echo TOS1_M5_RECOVERY_OK
