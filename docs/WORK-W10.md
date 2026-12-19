@@ -97,8 +97,8 @@ The supported surface is a software 2D, event-driven application interface
 for AMD64. Existing apps using Win32 GUI, Cocoa, X11, Wayland, OpenGL or
 DirectX need a toolkit adapter or a port. No GPU acceleration, ARM64 GUI
 entry, multi-window desktop, or general third-party GUI compatibility is
-claimed. W10 runs separately from file, network, dynamic library and paging
-grants.
+claimed. The [K1 launcher](TOS1-CORE.md) can combine a display with an explicit
+read grant. Network, dynamic library and paging grants remain separate.
 
 ## Verification
 

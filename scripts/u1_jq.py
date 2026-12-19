@@ -362,6 +362,9 @@ def main(image):
                    'Q5_SDK_MACHINE_OK', 'S7_DENIED', 'S9_DIAGNOSTICS_OK', *(f'S8_CASE_{i}' for i in range(1, 8))]:
         if not re.search(rb'(?m)^' + marker.encode() + rb'\r?$', log):
             raise ValueError('missing control protocol evidence: ' + marker)
+    for marker in ('K1_LINUX_OK', 'K1_WINDOWS_OK', 'K1_MACOS_OK', 'K1_RETURN_OK'):
+        if not re.search(rb'(?m)^' + marker.encode() + rb'\r?$', log):
+            raise ValueError('missing combined launch evidence: ' + marker)
     if not re.search(rb'(?m)^C9_ADAPTER_OK\r?$', log):
         raise ValueError('missing namespace adapter execution evidence')
     if not re.search(rb'(?m)^C7_SAVED_IDS_OK\r?$', log):

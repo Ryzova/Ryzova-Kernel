@@ -3,6 +3,7 @@
 import struct
 from pathlib import Path
 from work_pages import build as build_paged
+from work_gui import INITIAL
 
 
 def split_elf(data, offset):
@@ -100,4 +101,18 @@ def guest_checks(files, url, saved):
         'dd -if /tmp/work-code -of /tmp/work-elf -bs 4096 -seek 2048 -trunc 0 || exit sparse',
         "ryz inspect /tmp/work-elf >/tmp/work-header && grep 'mode=segments' /tmp/work-header || exit workinspect",
         'ryz open /tmp/work-elf && echo WORK_SEGMENTS_OK || exit workrun',
+        # K1 tests run after the three interpreters, W10 images and real libraries exist.
+        "ryz plan --env WORK_COLOR 'private value' --read-dir /tmp/work-lib /tmp/u1-windows secret >/tmp/k1-plan || exit preview",
+        "grep 'core=1 target=windows' /tmp/k1-plan && grep 'read=dir libs=0 env=1' /tmp/k1-plan || exit policy",
+        "if(grep 'private|secret|WORK_COLOR|/tmp' /tmp/k1-plan) exit disclosure",
+        'if(ryz open --paged 1 --read-dir /tmp/work-lib /tmp/work-pages >/tmp/k1-denied) exit badgrant',
+        'if(test -s /tmp/k1-denied) exit output',
+        'if(ryz plan --gui --tty /tmp/built-linux) exit conflict',
+        'ryz open --read-dir /tmp/work-lib --libs /tmp/work-lib /tmp/work-needed >/tmp/k1-out || exit multilinux',
+        'cmp /tmp/k1-out /tmp/work-value && echo K1_LINUX_OK || exit combinedlibs',
+        "ryz open --read-dir /tmp/work-lib --env WORK_COLOR 'work blue' /tmp/u1-windows -b -n -r env.WORK_COLOR >/tmp/k1-out || exit multiwin",
+        'cmp /tmp/k1-out /tmp/work-expected && echo K1_WINDOWS_OK || exit combinedenv',
+        'ryz open --capture --read-file keys /tmp/w10.keys /tmp/w10-macos </dev/null >/tmp/k1.ppm || exit multimac',
+        f'sha1sum -2 256 /tmp/k1.ppm | grep {INITIAL} && echo K1_MACOS_OK || exit combineddisplay',
+        "ryz open /tmp/built-linux resumed >/tmp/k1-out && grep resumed /tmp/k1-out && echo K1_RETURN_OK || exit return",
     ]

@@ -208,7 +208,7 @@ library(WorkImage *w,char *dir,char *name)
 
 /* Breadth first, deduplicated, flat /lib grant set. Emit nothing on error. */
 static char *
-dependencies(WorkImage *w,char *dir)
+dependencies(WorkImage *w,char *dir,Dependencies **resolved)
 {
     static Dependencies d,libs;
     WorkImage child;
@@ -233,6 +233,7 @@ dependencies(WorkImage *w,char *dir)
             if(!ok || d.interp[0])return "invalid shared object metadata";
             for(j=0;j<d.n;j++)if(!addlib(&libs,d.name[j]))return "invalid transitive library";
         }
+        if(resolved){*resolved=&libs;return 0;}
         for(i=0;i<libs.n;i++)workprint("%s\n",libs.name[i]);
     }else{
         if(d.interp[0])workprint("loader %s\n",d.interp);

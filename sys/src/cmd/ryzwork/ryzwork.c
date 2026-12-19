@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Header routing only. The selected interpreter must revalidate its own input. */
+/* Routing and launch policy. The interpreter revalidates its input. */
 #ifdef RYZ_PLAN9
 #include <u.h>
 #include <libc.h>
@@ -144,11 +144,74 @@ inspect(WorkImage *w)
 #include "deps.h"
 #include "workspace.h"
 
-static int
-validargs(int argc,char **argv)
+/* The inspector and K1 planner use one descriptor until routing is done. */
+static char*
+openimage(WorkImage *w, char *path)
 {
-    if(argc==4)return !strcmp(argv[1],"libs");
-    return argc==3 && (!strcmp(argv[1],"route") || !strcmp(argv[1],"inspect") || !strcmp(argv[1],"deps"));
+#ifdef RYZ_PLAN9
+	Dir *d;
+
+	w->fd = open(path, OREAD);
+	if(w->fd < 0)
+		return "application file missing";
+	d = dirfstat(w->fd);
+	if(!d || (d->mode&DMDIR) || d->length < 0){
+		free(d);
+		close(w->fd);
+		return "expected readable application file";
+	}
+	w->bytes = d->length;
+	free(d);
+#else
+	struct stat st;
+
+	w->fd = open(path, O_RDONLY|O_NONBLOCK);
+	if(w->fd < 0)
+		return "application file missing";
+	if(fstat(w->fd, &st) || !S_ISREG(st.st_mode) || st.st_size < 0){
+		close(w->fd);
+		return "expected readable application file";
+	}
+	w->bytes = st.st_size;
+#endif
+	return 0;
+}
+
+#include "launch.h"
+
+static char*
+command(int argc, char **argv)
+{
+	static WorkImage w;
+	char *err, *op;
+
+	if(argc < 2)
+		return "expected ryzwork command";
+	op = argv[1];
+	if(!strcmp(op, "plan") || !strcmp(op, "launch"))
+		return corelaunch(argc-2, argv+2, !strcmp(op, "plan"));
+	if(!(!strcmp(op, "libs") && argc == 4) &&
+	   !(argc == 3 && (!strcmp(op, "route") || !strcmp(op, "inspect") || !strcmp(op, "deps"))))
+		return "usage: ryzwork inspect|route|deps FILE | libs FILE DIR | plan|launch TARGET [OPTIONS] IMAGE [ARGS...]";
+	err = openimage(&w, argv[2]);
+	if(err)
+		return err;
+	err = inspect(&w);
+	if(!err && (!strcmp(op, "deps") || argc == 4))
+		err = dependencies(&w, argc == 4 ? argv[3] : 0, 0);
+	close(w.fd);
+	if(err || !strcmp(op, "deps") || argc == 4)
+		return err;
+	if(!strcmp(op, "route"))
+		workprint("%s\n", w.target);
+	else
+#ifdef RYZ_PLAN9
+		print("target=%s format=%s cpu=%s bytes=%llud mode=%s execution=compact check=header\n",
+#else
+		printf("target=%s format=%s cpu=%s bytes=%llu mode=%s execution=compact check=header\n",
+#endif
+			w.target, w.format, w.cpu, w.bytes, w.mode);
+	return 0;
 }
 
 #ifdef RYZ_PLAN9
@@ -201,70 +264,34 @@ probe(void)
 void
 main(int argc, char **argv)
 {
-	WorkImage w;
-	Dir *d;
 	char *err;
+	int state;
 
-	int state=workspace(argc,argv);
-	if(state==0)sysfatal("invalid, missing or conflicting workspace");
-	if(state==1)exits(nil);
+	state = workspace(argc, argv);
+	if(state == 0)
+		sysfatal("invalid, missing or conflicting workspace");
+	if(state == 1)
+		exits(nil);
 	if(argc == 2 && strcmp(argv[1], "probe") == 0)
 		probe();
-	if(!validargs(argc,argv))
-		sysfatal("usage: ryzwork inspect|route|deps FILE | libs FILE DIR");
-	w.fd = open(argv[2], OREAD);
-	if(w.fd < 0)
-		sysfatal("open application: %r");
-	d = dirfstat(w.fd);
-	if(d == nil || (d->mode&DMDIR) || d->length < 0)
-		sysfatal("expected readable application file");
-	w.bytes = d->length;
-	free(d);
-	err = inspect(&w);
-	if(!err && (!strcmp(argv[1],"deps") || argc==4))
-		err=dependencies(&w,argc==4?argv[3]:0);
-	close(w.fd);
+	err = command(argc, argv);
 	if(err)
 		sysfatal("%s", err);
-	if(!strcmp(argv[1],"deps") || argc==4)exits(nil);
-	if(strcmp(argv[1], "route") == 0)
-		print("%s\n", w.target);
-	else
-		print("target=%s format=%s cpu=%s bytes=%llud mode=%s execution=compact check=header\n",
-			w.target, w.format, w.cpu, w.bytes, w.mode);
 	exits(nil);
 }
 #else
-/* Host differential harness for the same inspector. */
 int
 main(int argc, char **argv)
 {
-	WorkImage w;
-	struct stat st;
 	char *err;
+	int state;
 
-	int state=workspace(argc,argv);
-	if(state>=0)return !state;
-	if(!validargs(argc,argv))
-		return 2;
-	w.fd = open(argv[2], O_RDONLY);
-	if(w.fd < 0 || fstat(w.fd, &st) || !S_ISREG(st.st_mode))
-		return 2;
-	w.bytes = st.st_size;
-	err = inspect(&w);
-	if(!err && (!strcmp(argv[1],"deps") || argc==4))
-		err=dependencies(&w,argc==4?argv[3]:0);
-	close(w.fd);
-	if(err){
+	state = workspace(argc, argv);
+	if(state >= 0)
+		return !state;
+	err = command(argc, argv);
+	if(err)
 		fprintf(stderr, "%s\n", err);
-		return 1;
-	}
-	if(!strcmp(argv[1],"deps") || argc==4)return 0;
-	if(strcmp(argv[1], "route") == 0)
-		puts(w.target);
-	else
-		printf("target=%s format=%s cpu=%s bytes=%llu mode=%s execution=compact check=header\n",
-			w.target, w.format, w.cpu, w.bytes, w.mode);
-	return 0;
+	return err != 0;
 }
 #endif
