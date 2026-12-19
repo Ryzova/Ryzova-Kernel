@@ -15,7 +15,8 @@ restore(void)
 {
 	if(ctl >= 0){
 		fprint(2,"\033[?2004l");
-		write(ctl,"rawoff",6);
+		if(write(ctl,"rawoff",6) != 6)
+			fprint(2,"ryzline: could not restore console mode\n");
 		close(ctl);
 		ctl = -1;
 	}

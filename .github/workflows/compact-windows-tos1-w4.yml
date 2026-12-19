@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'ryzova/compat/windows/**'
+      - 'sys/include/ryzw11.h'
       - 'tests/fixtures/windows_w4_tos1_*'
       - 'tests/fixtures/windows_w3_tos1_echo.py'
       - 'tests/test_compact_windows_w4_tos1_stdin.py'
@@ -33,6 +34,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             ryzova/compat/windows
+            sys/include
             scripts
             tests/fixtures
       - uses: actions/setup-python@v5
