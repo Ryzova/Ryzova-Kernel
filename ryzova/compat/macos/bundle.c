@@ -247,6 +247,8 @@ parse_xml(Metadata *m, char *data, unsigned bytes)
 }
 #endif
 
+#include "bundle_binary.h"
+
 const char *
 mac_bundle_name(char *data, unsigned bytes, char *name)
 {
@@ -257,13 +259,15 @@ mac_bundle_name(char *data, unsigned bytes, char *name)
 
     if(bytes > PlistLimit)
         return "Info.plist exceeds 64 KiB";
-    if(bytes >= 6 && !memcmp(data, "bplist", 6))
-        return "binary Info.plist unsupported";
-    if(memchr(data, 0, bytes))
-        return "expected UTF-8 XML without NUL bytes";
-    data[bytes] = 0;
     m.name = name;
-    error = parse_xml(&m, data, bytes);
+    if(bytes >= 6 && !memcmp(data, "bplist", 6))
+        error = parse_binary(&m, (const unsigned char*)data, bytes);
+    else{
+        if(memchr(data, 0, bytes))
+            return "expected UTF-8 XML without NUL bytes";
+        data[bytes] = 0;
+        error = parse_xml(&m, data, bytes);
+    }
     if(error)
         return error;
     if(!m.found)

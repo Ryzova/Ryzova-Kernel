@@ -5,6 +5,7 @@ import hashlib
 import json
 import platform
 from pathlib import Path
+import plistlib
 import struct
 import subprocess
 import tempfile
@@ -48,6 +49,19 @@ def expected_cases():
                        input_unchanged=True) for name, (argv, stdout) in CASES.items()}
 
 
+def bundle_metadata(arch):
+    return {'CFBundleName': 'Signal & පරීක්ෂණය 🧭', 'ReferenceHost': arch,
+            'Options': [True, 42, {'CFBundleExecutable': 'decoy'}, bytes(256)],
+            'CFBundleExecutable': 'Engine 42'}
+
+
+def verified_plist(arch, data, digest):
+    if (len(data) > 65536 or not data.startswith(b'bplist00') or sha256(data) != digest or
+            plistlib.loads(data) != bundle_metadata(arch)):
+        raise ValueError(f'{arch}: binary Info.plist reference mismatch')
+    return data
+
+
 def capture(arch, out):
     if platform.system() != 'Darwin' or platform.machine() != arch:
         raise ValueError(f'{arch}: macOS reference host architecture mismatch')
@@ -73,8 +87,16 @@ def capture(arch, out):
         output = subprocess.check_output([*tool, binary], timeout=15)
         (out/f'{name}.txt').write_bytes(output)
         hashes[name] = sha256(output)
+    # Pass the actual Apple writer's bytes through to the rebooted guest.
+    info = out/'Info.plist'
+    info.write_bytes(plistlib.dumps(bundle_metadata(arch)))
+    subprocess.run(['/usr/bin/plutil', '-convert', 'binary1', info], check=True, timeout=15)
+    data = info.read_bytes()
+    plist_sha = sha256(data)
+    verified_plist(arch, data, plist_sha)
     save_json(out/'reference.json', dict(schema='compact-macos-m8-jq-reference/v1',
               source_commit=source_head(), architecture=arch, platform=platform.platform(),
+              bundle_plist_sha256=plist_sha,
               sha256=digest, input_sha256=sha256(INPUT), cases=cases, inventory_sha256=hashes))
 
 

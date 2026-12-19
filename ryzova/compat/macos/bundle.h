@@ -4,7 +4,7 @@
 
 enum { PlistLimit = 64*1024, NameLimit = 255 };
 
-/* The caller reserves one spare byte after the XML and NameLimit+1
+/* The caller reserves one spare byte after the plist and NameLimit+1
  * bytes for the result. A nonzero return is a static diagnostic. */
 const char *mac_bundle_name(char *data, unsigned bytes, char *name);
 

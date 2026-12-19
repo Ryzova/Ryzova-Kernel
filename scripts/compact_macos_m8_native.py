@@ -17,7 +17,7 @@ from compact_c1_jq_contract import INPUT, INPUT_NAME, QUERY
 from compact_c2_file_contract import CANARY, CANARY_NAME, CANARY_SHA256, CREATED_NAME, MUTATION_OPERATIONS, PARENT_ESCAPE
 from compact_c2_macos_fixture import fixture as mutation_fixture
 from compact_c3_remote import RESOURCE, SECONDARY_RESOURCE, mount_commands, payload, recovery_commands, route_fixture, transport_evidence
-from compact_macos_m8_jq import TARGETS, expected_cases, source_head, verified_image
+from compact_macos_m8_jq import TARGETS, expected_cases, source_head, verified_image, verified_plist
 from compact_windows_w6_native import bootstrap_provenance, extract_kernel, session, summarize_warm
 
 
@@ -30,7 +30,7 @@ def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def bundle_checks(commands, markers, output, url, binaries):
+def bundle_checks(commands, markers, output, url, binaries, plists):
     """Use the same verified thin images and direct captures after reboot."""
     from work_v1 import universal
 
@@ -38,6 +38,10 @@ def bundle_checks(commands, markers, output, url, binaries):
     fixtures = {
         'tos1-info': plistlib.dumps({'CFBundleName': 'Signal & පරීක්ෂණය', 'Options': [True, 42],
                                      'CFBundleExecutable': 'Engine 42'}),
+        'tos1-bplist-x86_64': plists['x86_64'],
+        'tos1-bplist-arm64': plists['arm64'],
+        'tos1-bad': plists['x86_64'][:-8] + bytes(8),  # offset table in the file header
+        'tos1-escape': plistlib.dumps({'CFBundleExecutable': '../outside'}, fmt=plistlib.FMT_BINARY),
         'm8-fat32': universal(slices),
         'm8-fat64': universal(slices, True),
     }
@@ -134,6 +138,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
     commit = source_head()
     cases_by_arch = {}
     binaries = {}
+    plists = {}
     mutations = {}
     if sqlite:
         from compact_macos_m92_sqlite import IMAGE_SHA256, check_cases, inventory
@@ -171,6 +176,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
             if (receipt['source_commit'], receipt['sha256'], receipt['architecture'], cases) != (
                     commit, digest, arch, expected_cases()):
                 raise ValueError(f'{arch}: native reference evidence mismatch')
+            plists[arch] = verified_plist(arch, (ref/'Info.plist').read_bytes(), receipt['bundle_plist_sha256'])
             cases_by_arch[arch] = cases
             binaries[arch] = name, digest
 
@@ -285,7 +291,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
                     commands.append(f'if({launch} >{prefix}.out >[2]{prefix}.err) echo {marker}; if not cat {prefix}.err')
                     commands.append(f'sha1sum -2 256 {prefix}.out {prefix}.err')
             if not sqlite:
-                bundle_hashes = bundle_checks(commands, markers, output, url, binaries)
+                bundle_hashes = bundle_checks(commands, markers, output, url, binaries, plists)
                 commands.append(f'if(! test -e /tmp/c2m/{CREATED_NAME}) echo M8_C2_CREATED_ABSENT')
                 commands.append(f'sha1sum -2 256 {GUEST_INPUT} {CANARY_PATH}')
             if sqlite:
@@ -430,12 +436,14 @@ def verify(image, bootstrap, references, output, sqlite=False):
             if digest_line(run, path) != digest:
                 raise ValueError(f'guest bundle fixture differs: {path}')
         formats = ['x86_64', 'arm64', 'fat32', 'fat64']
-        for marker in [*('OK '+fmt for fmt in formats), 'BIND_OK', 'RECOVERY_OK']:
-            if not re.search(rb'(?m)^TOS1_M2_' + re.escape(marker.encode()) + rb'\r?$', run):
-                raise ValueError(f'missing native bundle check: {marker}')
-        receipt['tos1_m2'] = dict(formats=formats, sha256=bundle_hashes,
-                                  direct_parity=['version', 'query', 'missing_grant'],
-                                  nested_bind_ignored=True, recovery=True)
+        for stage, encoding in [('TOS1_M2', 'xml'), ('TOS1_M3', 'bplist00')]:
+            for check in [*('OK '+fmt for fmt in formats), 'BIND_OK', 'RECOVERY_OK']:
+                marker = stage+'_'+check
+                if not re.search(rb'(?m)^' + re.escape(marker.encode()) + rb'\r?$', run):
+                    raise ValueError(f'missing native bundle check: {marker}')
+            receipt[stage.lower()] = dict(formats=formats, sha256=bundle_hashes, plist=encoding,
+                                          direct_parity=['version', 'query', 'missing_grant'],
+                                          nested_bind_ignored=True, recovery=True)
         input_digest = hashlib.sha256(INPUT).hexdigest()
         if any(digest_line(run, name) != input_digest for name in ('/tmp/m8-input-original', GUEST_INPUT)):
             raise ValueError('native input digest changed')

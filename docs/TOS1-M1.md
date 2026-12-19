@@ -21,8 +21,9 @@ cc -std=c11 -Wall -Wextra -Werror -pedantic -O2 \
 
 - Read at most 64 KiB of UTF-8 XML 1.0 plus one overflow byte. Allow the
   conventional Apple plist 1.0 doctype without fetching it. Expat handles
-  comments, CDATA, predefined entities and numeric references. Reject binary
-  plists, custom DTDs, skipped entities and processing instructions.
+  comments, CDATA, predefined entities and numeric references. Reject custom
+  DTDs, skipped entities and processing instructions. [M3](TOS1-M3.md) adds
+  a separate binary plist reader before XML dispatch.
 - Require one root dictionary under `plist`, depth at most 16 including
   `plist`, top-level keys at most 255 bytes, and one top-level
   `CFBundleExecutable` string. Arrays, dictionaries, strings, booleans,

@@ -60,7 +60,7 @@ def echo_image():
     return ((header+table).ljust(entry, b'\0')+code).ljust(3*page, b'\0')+bind
 
 
-class Bundles(unittest.TestCase):
+class BundleFixture(unittest.TestCase):
     xml_flags = ('-lexpat',)
 
     @classmethod
@@ -107,6 +107,19 @@ class Bundles(unittest.TestCase):
         self.assertEqual((status, out), (125, b''), err)
         self.assertIn(message, err)
 
+    def check_pinned_jq(self):
+        root = Path(os.environ['MAC_M8_REFERENCES'])
+        images = [verified_image(arch, (root / ('macos-m8-jq-'+arch) / spec[0]).read_bytes())
+                  for arch, spec in TARGETS.items()]
+        for data in [*images, universal(images[::-1]), universal(images[::-1], True)]:
+            with self.subTest(length=len(data)):
+                self.exe.write_bytes(data)
+                self.compare((0, b'jq-1.8.1\n', b''), ('jq', '--version'))
+                self.compare((2, b'', b'jq: error: Could not open file input.json: No such file or directory\n'),
+                             ('jq', '-c', '.items', 'input.json'))
+
+
+class Bundles(BundleFixture):
     def test_thin_and_standard_metadata(self):
         # plistlib emits the Apple doctype, nested values and escaped text.
         self.info.write_bytes(plistlib.dumps({
@@ -162,8 +175,10 @@ class Bundles(unittest.TestCase):
             with self.subTest(data=data):
                 self.info.write_bytes(data)
                 self.reject(b'XML')
-        self.info.write_bytes(plistlib.dumps({KEY: NAME}, fmt=plistlib.FMT_BINARY))
-        self.reject(b'binary')
+        binary = plistlib.dumps({KEY: NAME}, fmt=plistlib.FMT_BINARY)
+        for unsupported in (binary[:8], b'bplist01'+binary[8:]):
+            self.info.write_bytes(unsupported)
+            self.reject(b'binary')
 
     def test_no_custom_doctypes_or_entities(self):
         for doctype in (
@@ -286,12 +301,4 @@ class Bundles(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get('MAC_M8_REFERENCES'), 'set MAC_M8_REFERENCES for jq')
     def test_pinned_jq_both_architectures(self):
-        root = Path(os.environ['MAC_M8_REFERENCES'])
-        images = [verified_image(arch, (root / ('macos-m8-jq-'+arch) / spec[0]).read_bytes())
-                  for arch, spec in TARGETS.items()]
-        for data in [*images, universal(images[::-1]), universal(images[::-1], True)]:
-            with self.subTest(length=len(data)):
-                self.exe.write_bytes(data)
-                self.compare((0, b'jq-1.8.1\n', b''), ('jq', '--version'))
-                self.compare((2, b'', b'jq: error: Could not open file input.json: No such file or directory\n'),
-                             ('jq', '-c', '.items', 'input.json'))
+        self.check_pinned_jq()
