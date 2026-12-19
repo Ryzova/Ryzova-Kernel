@@ -271,6 +271,12 @@ static int stream_output(CwServices *s,unsigned int fd,const unsigned char *data
 }
 
 static int read_stream(CwMachine *m,CwCrtStream *stream) {
+    if(stream==&m->services->crt_streams[0]) {
+        /* Never prefetch bytes past the cursor shared with Win32 ReadFile. */
+        CwStdin *input=m->services->standard_input;
+        if(input->position==input->size){stream->eof=1;return -1;}
+        return input->data[input->position++];
+    }
     if(stream->start==stream->end) {
         uint32_t n,error;
         error=cw_file_read_bytes(m,stream->handle,stream->buffer,sizeof(stream->buffer),&n);
@@ -291,7 +297,10 @@ static int stream_byte(CwMachine *m,CwCrtStream *stream) {
         if(value=='\r'){
             next=read_stream(m,stream);
             if(next=='\n')return '\n';
-            if(next>=0)stream->start--;
+            if(next>=0){
+                if(stream==&m->services->crt_streams[0])m->services->standard_input->position--;
+                else stream->start--;
+            }
         }
     }
     return value;
@@ -306,6 +315,10 @@ static uint32_t file_errno(uint32_t error) {
     case 87:case 123:return 22;
     default:return 5;
     }
+}
+
+static int standard_closed(const CwServices *s,uint32_t fd) {
+    return fd<3 && (s->console_closed&(fd?1U<<(fd-1):CW_STDIN_CLOSED));
 }
 
 static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *result) {
@@ -343,7 +356,7 @@ static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *r
     case CW_CRT_SETMODE:case CW_CRT_ISATTY:case CW_CRT_OSFHANDLE:case CW_CRT_WRITE:
         fd=(uint32_t)a[0];
         stream=fd<3?standard_stream(s,fd):fd<CW_CRT_STREAMS?&s->crt_streams[fd]:NULL;
-        if(!stream || !stream->token || (fd>=1 && fd<=2 && (s->console_closed&(1U<<(fd-1))))){error_number(s,9);*result=id==CW_CRT_ISATTY?0:UINT64_MAX;return CW_OK;}
+        if(!stream || !stream->token || standard_closed(s,fd)){error_number(s,9);*result=id==CW_CRT_ISATTY?0:UINT64_MAX;return CW_OK;}
         if(id==CW_CRT_SETMODE){
             mode=(uint32_t)a[1];
             if(mode!=CRT_BINARY && mode!=CRT_TEXT){error_number(s,22);*result=UINT32_MAX;return CW_OK;}
@@ -353,8 +366,8 @@ static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *r
         }
         if(id==CW_CRT_ISATTY)return CW_OK; /* Captured streams and granted files are not terminals. */
         if(id==CW_CRT_OSFHANDLE){
-            if(fd==0){*result=UINT64_MAX;error_number(s,9);}
-            else *result=fd<3?0x10000U+fd:stream->handle;
+            if(!fd && !cw_stdin_open(s)){*result=UINT64_MAX;error_number(s,9);}
+            else *result=fd<3?CW_STDIN_HANDLE+fd:stream->handle;
             return CW_OK;
         }
         n=(uint32_t)a[2];
@@ -379,7 +392,7 @@ static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *r
     fd=(uint32_t)(token&255);
     switch(id) {
     case CW_CRT_FILENO:
-        if(fd>=1 && fd<=2 && (s->console_closed&(1U<<(fd-1)))){error_number(s,9);*result=UINT32_MAX;}
+        if(standard_closed(s,fd)){error_number(s,9);*result=UINT32_MAX;}
         else *result=fd;
         return CW_OK;
     case CW_CRT_FERROR:*result=stream->error;return CW_OK;
@@ -387,16 +400,15 @@ static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *r
     case CW_CRT_CLEARERR:stream->error=stream->eof=0;return CW_OK;
     case CW_CRT_FFLUSH:
         if(fd>=3)return CW_CRT; /* Input-buffer synchronization is outside this profile. */
-        if(fd>=1 && (s->console_closed&(1U<<(fd-1)))){error_number(s,9);*result=UINT32_MAX;}
+        if(standard_closed(s,fd)){error_number(s,9);*result=UINT32_MAX;}
         return CW_OK;
     case CW_CRT_FCLOSE:
-        if(!fd){error_number(s,9);*result=UINT32_MAX;return CW_OK;}
-        args[0]=fd<3?0x10000U+fd:stream->handle;
+        args[0]=fd<3?CW_STDIN_HANDLE+fd:stream->handle;
         if(!cw_file_call(m,CW_CLOSE_HANDLE,args)){error_number(s,file_errno(s->last_error));*result=UINT32_MAX;}
         if(fd>=3)memset(stream,0,sizeof(*stream));
         return CW_OK;
     case CW_CRT_GETC:case CW_CRT_FREAD:case CW_CRT_FGETS:
-        if(fd<3){error_number(s,9);stream->error=1;*result=id==CW_CRT_GETC?UINT32_MAX:0;return CW_OK;}
+        if(fd<3 && (fd || !cw_stdin_open(s))){error_number(s,9);stream->error=1;*result=id==CW_CRT_GETC?UINT32_MAX:0;return CW_OK;}
         if(id==CW_CRT_GETC){*result=(uint32_t)stream_byte(m,stream);return CW_OK;}
         if(id==CW_CRT_FREAD) {
             if(!a[1] || !a[2])return CW_OK;

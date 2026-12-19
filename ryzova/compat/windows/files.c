@@ -2,8 +2,43 @@
 #include "api.h"
 #include "files.h"
 #ifndef CW_PLAN9
+#include <errno.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #endif
+
+/* Capture only on explicit request, after PE and grants are checked. Publish
+   at EOF so neither short reads nor a truncated prefix reach the guest. */
+const char *cw_capture_stdin(CwMachine *m,int fd) {
+    CwServices *s;
+    CwStdin *input;
+    unsigned char extra;
+    long n;
+    if(!m || !(s=m->services) || s->bound_machine!=m || s->standard_input ||
+       s->files || m->instructions || m->exited)return "invalid stdin attachment";
+    input=malloc(sizeof(*input));
+    if(!input)return "stdin allocation failed";
+    input->size=input->position=0;
+    for(;;) {
+        if(input->size==CW_STDIN_LIMIT)n=read(fd,&extra,1);
+        else n=read(fd,input->data+input->size,CW_STDIN_LIMIT-input->size);
+#ifndef CW_PLAN9
+        if(n<0 && errno==EINTR)continue;
+#endif
+        if(n<0){free(input);return "stdin read failed";}
+        if(!n)break;
+        if(input->size==CW_STDIN_LIMIT){free(input);return "stdin exceeds 65536 bytes";}
+        input->size+=(uint32_t)n;
+    }
+    s->standard_input=input;
+    return NULL;
+}
+
+int cw_stdin_open(const CwServices *s) {
+    return s->standard_input && !(s->console_closed&CW_STDIN_CLOSED);
+}
+
 static uint64_t failed(CwServices *s,uint32_t error,int create) { s->last_error=error;return create?UINT64_MAX:0; }
 static int overlap(const void *a,size_t an,const void *b,size_t bn) {
     uintptr_t x=(uintptr_t)a,y=(uintptr_t)b;
@@ -75,7 +110,7 @@ static CwFileHandle *handle(CwFileNamespace *ns,uint64_t token) {
 static void put(unsigned char *out,uint64_t value,unsigned int n) { unsigned int i;for(i=0;i<n;i++)out[i]=(unsigned char)(value>>(i*8)); }
 static uint64_t create_file(CwMachine *m,const uint64_t *a) {
     CwServices *s=m->services;CwFileNamespace *ns=namespace_for(m);uint16_t wide[CW_PATH_LIMIT+1];char path[CW_PATH_LIMIT+1];
-    uint32_t i,drive,access=0,share=(uint32_t)a[2],mode=(uint32_t)a[4],rights,error,notice=0,slot;
+    uint32_t i,drive,access=0,share=(uint32_t)a[2],mode=(uint32_t)a[4],rights,error,notice=0,slot,limit;
     uint64_t resource=0;
     if(!ns)return failed(s,5,1);
     if(((uint32_t)a[1]&~0xc0000000U) || share&~3U || a[3] || a[6] || ((uint32_t)a[5]!=0 && (uint32_t)a[5]!=0x80) || mode<1 || mode>5)return failed(s,87,1);
@@ -93,8 +128,10 @@ static uint64_t create_file(CwMachine *m,const uint64_t *a) {
     if(i==ns->mount_count)return failed(s,5,1);
     rights=ns->mounts[i].rights;
     if((access&~rights&3U) || (!access && !(rights&CW_GRANT_METADATA)) || ((mode==2 || mode==5) && !(rights&CW_GRANT_WRITE)))return failed(s,5,1);
-    for(slot=0;slot<CW_FILE_HANDLES;slot++)if(!ns->handles[slot].token)break;
-    if(slot==CW_FILE_HANDLES || ns->serial==UINT32_MAX)return failed(s,4,1);
+    /* Keep the combined standard stream and provider handle limit at 32. */
+    limit=CW_FILE_HANDLES-(s->standard_input?1U:0U);
+    for(slot=0;slot<limit;slot++)if(!ns->handles[slot].token)break;
+    if(slot==limit || ns->serial==UINT32_MAX)return failed(s,4,1);
     error=ns->ops->open(ns->context,i,path,access,share,mode,rights,&resource,&notice);
     if(error)return failed(s,error,1);
     ns->handles[slot].token=UINT64_C(0x0200000000000000)|((uint64_t)++ns->serial<<8)|slot;
@@ -131,6 +168,21 @@ uint64_t cw_file_call(CwMachine *m,unsigned int id,const uint64_t *a) {
     if(id==CW_READ_FILE || id==CW_WRITE_FILE) {
         count=cw_memory(m,a[3],4,CW_W);if(!count)return failed(s,a[3]?998:87,0);
         put(count,0,4);
+    }
+    if(a[0]==CW_STDIN_HANDLE) {
+        CwStdin *in=s->standard_input;
+        if(!cw_stdin_open(s))return failed(s,6,0);
+        if(id==CW_CLOSE_HANDLE){s->console_closed|=CW_STDIN_CLOSED;return 1;}
+        if(id==CW_WRITE_FILE)return failed(s,5,0);
+        if(id!=CW_READ_FILE || a[4])return failed(s,50,0);
+        if(n>CW_STDIN_LIMIT)return failed(s,87,0);
+        if(n && !(buffer=cw_memory(m,a[1],n,CW_W)))return failed(s,998,0);
+        actual=in->size-in->position;
+        if(actual>n)actual=n;
+        if(actual)memcpy(buffer,in->data+in->position,actual);
+        in->position+=actual;
+        put(count,actual,4);
+        return 1;
     }
     h=handle(ns,a[0]);if(!h)return failed(s,6,0);
     if(id==CW_CLOSE_HANDLE) {

@@ -7,13 +7,17 @@ static int random_bytes(void *context,unsigned char *out,size_t n) {
     while(at<n){got=read(fd,out+at,n-at);if(got<=0)return 0;at+=got;}
     return 1;
 }
-static unsigned char *readimage(char *path,size_t *size) {
-    Dir *d;unsigned char *bytes;int fd;long n;size_t got=0;
+static void readimage(char *path,int mode,CwInput *input) {
+    int fd,status;
     fd=open(path,OREAD);if(fd<0)sysfatal("executable capability: %r");
-    d=dirfstat(fd);if(!d || d->length<=0 || d->length>CW_MAX_FILE){print("CW_NATIVE status=1 executed=0 admission=1\n");exits("image size");}
-    *size=d->length;free(d);bytes=malloc(*size);if(!bytes)sysfatal("input buffer");
-    while(got<*size){n=read(fd,bytes+got,*size-got);if(n<=0)sysfatal("executable read: %r");got+=n;}
-    close(fd);return bytes;
+    /* Terminal app launches use -argv. Keep the legacy W6 receipt file cap. */
+    status=cw_read_image(fd,mode,input);
+    close(fd);
+    if(status){
+        if(mode!=CW_INPUT_LEGACY || status<0 || status==CW_MEMORY)sysfatal("Windows PE input: %s",input->error);
+        print("CW_NATIVE status=%d executed=0 admission=1\n",status);
+        exits("image size");
+    }
 }
 static void reportadmission(const unsigned char *file,size_t size,int status) {
     uint32_t pe;
@@ -27,38 +31,10 @@ static void reportadmission(const unsigned char *file,size_t size,int status) {
     if(machine!=0x8664)sysfatal("unsupported PE machine 0x%ux: expected AMD64",machine);
     sysfatal("Windows PE admission: %s",cw_status_name(status));
 }
-static void text16(uint16_t *out,const char *in,size_t capacity) {
-    size_t i;for(i=0;in[i];i++){if(i+1>=capacity || (unsigned char)in[i]>=128)sysfatal("ASCII launch argument exceeds contract");out[i]=(unsigned char)in[i];}out[i]=0;
-}
-/* Quote one argument at a time using Windows CRT backslash rules. */
-static void putunit(uint16_t *out, size_t *at, unsigned char ch) {
-    if(ch>=128 || *at>=CW_COMMAND_UNITS-1)
-        sysfatal("Windows command line exceeds ASCII launch contract");
-    out[(*at)++]=ch;
-}
-static void argv16(uint16_t *out,int argc,char **argv) {
-    size_t at=0,slashes;
-    int i;
-    char *p;
-    for(i=0;i<argc;i++){
-        if(i)putunit(out,&at,' ');
-        putunit(out,&at,'"');
-        p=argv[i];
-        for(;;){
-            for(slashes=0;*p=='\\';p++)slashes++;
-            if(*p=='"' || !*p)slashes*=2;
-            while(slashes>0){putunit(out,&at,'\\');slashes--;}
-            if(!*p)break;
-            if(*p=='"')putunit(out,&at,'\\');
-            putunit(out,&at,*p++);
-        }
-        putunit(out,&at,'"');
-    }
-    out[at]=0;
-}
 void main(int argc,char **argv) {
     CwMachine *m;CwServices *s;CwLaunch *launch;CwFileNamespace *ns=nil;CwFileNative *provider=nil;
-    CwDirectoryGrant grant;CwPlan plan;unsigned char *file,*arena,*heap;size_t size,owned;
+    CwDirectoryGrant grant;CwPlan plan;CwInput input;unsigned char *arena,*heap;size_t owned;
+    int mode=CW_INPUT_LEGACY,capture=0;
     uint32_t budget=CW_MAX_STEPS,rights=31,apis=CW_LEGACY_APIS,api_hi=0,api_words[CW_API_WORDS-1]={0},profile=0,heap_limit,word,committed=0;int imagearg,useargv=0,stdio=0,status,syncfd=-1,randomfd=-1,i=1;char *root=nil,*syncpath=nil,*end,*command="flex.exe --w3-test two words",capability[512];
     char *names[CW_ENV_COUNT],*values[CW_ENV_COUNT],*p;
     unsigned int envc=0,j;
@@ -74,8 +50,10 @@ void main(int argc,char **argv) {
                      (*p>='0' && *p<='9') || *p=='_'))sysfatal("invalid environment name");
             values[envc++]=argv[++i];
         }
+        else if(!strcmp(argv[i],"-sections"))mode=CW_INPUT_SECTIONS;
         else if(!strcmp(argv[i],"-argv")){useargv=1;i++;break;}
         else if(!strcmp(argv[i],"-stdio"))stdio=1;
+        else if(!strcmp(argv[i],"-stdin"))capture=1;
         else if(!strcmp(argv[i],"-c") && i+1<argc)command=argv[++i];
         else if(!strcmp(argv[i],"-P") && i+1<argc){if(strcmp(argv[++i],"trace"))sysfatal("execution profile");profile=CW_PROFILE_TRACE;}
         else if(!strcmp(argv[i],"-g") && i+1<argc){
@@ -87,30 +65,35 @@ void main(int argc,char **argv) {
         else if(!strcmp(argv[i],"-R") && i+1<argc){rights=strtoul(argv[++i],&end,0);if(*end || !rights || rights>31)sysfatal("rights");}
         else if(!strcmp(argv[i],"-a") && i+1<argc){apis=strtoul(argv[++i],&end,0);if(*end || apis>CW_LOW_API_MASK)sysfatal("API mask");}
         else if(!strcmp(argv[i],"-A") && i+1<argc){api_hi=strtoul(argv[++i],&end,0);if(*end || (api_hi&~cw_api_word_mask(1)))sysfatal("high API mask");}
-        else sysfatal("usage: compact-windows [-env NAME VALUE] [-stdio] [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c ASCII-command-line] PE");
+        else sysfatal("usage: compact-windows [-env NAME VALUE] [-stdio] [-stdin] [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c UTF-8-command-line] [PE | [-sections] -argv PE [args...]]");
         i++;
     }
     heap_limit=CW_HEAP_LIMIT_FOR(profile);
     if(budget>CW_STEP_LIMIT(profile))sysfatal("instruction limit");
     if(i>=argc || (!useargv && i!=argc-1) || (syncpath && !root))sysfatal("executable or grant arguments");
+    if(mode==CW_INPUT_SECTIONS && !useargv)sysfatal("-sections requires -argv");
+    if(useargv && mode==CW_INPUT_LEGACY)mode=CW_INPUT_PREFIX;
     imagearg=i;
     if(rfork(RFNAMEG|RFENVG)<0)sysfatal("private namespace: %r");
-    file=readimage(argv[i],&size);api_words[0]=api_hi;status=cw_plan_profile(file,size,0,&plan,profile);
+    readimage(argv[i],mode,&input);api_words[0]=api_hi;status=cw_plan_input(&input,0,&plan,profile);
     if(!status){
         if(plan.api_mask&~apis)status=CW_API;
         for(i=0;i<CW_API_WORDS-1;i++)if(plan.api_mask_high[i]&~api_words[i])status=CW_API;
     }
     if(status) {
-        if(useargv)reportadmission(file,size,status);
-        print("CW_NATIVE status=%d executed=0 admission=1\n",status);free(file);exits("admission");
+        if(useargv)reportadmission(input.bytes,input.size,status);
+        print("CW_NATIVE status=%d executed=0 admission=1\n",status);free(input.bytes);exits("admission");
     }
     if((size_t)plan.image_bytes+CW_STACK+4096+heap_limit>CW_MAX_MEMORY)sysfatal("guest memory admission");
     m=mallocz(sizeof(*m),1);s=mallocz(sizeof(*s),1);launch=mallocz(sizeof(*launch),1);
     arena=malloc((size_t)plan.image_bytes+CW_STACK);heap=malloc(heap_limit);
     if(!m || !s || !launch || !arena || !heap)sysfatal("bounded runtime allocation");
     launch->api_mask=apis;launch->profile_flags=profile;for(i=0;i<CW_API_WORDS-1;i++)launch->api_mask_high[i]=api_words[i];launch->console_mask=3;
-    if(useargv)argv16(launch->command_line,argc-imagearg,argv+imagearg);
-    else text16(launch->command_line,command,CW_COMMAND_UNITS);
+    if(useargv){
+        if(!cw_launch_argv(launch->command_line,argc-imagearg,argv+imagearg))
+            sysfatal("invalid UTF-8, unquotable path or Windows command line too long");
+    }else if(!cw_launch_text(command,launch->command_line,CW_COMMAND_UNITS))
+        sysfatal("invalid UTF-8 or Windows command line too long");
     if(!envc){
         names[0]="FLEX_W3_PROBE";
         values[0]="ready";
@@ -118,11 +101,16 @@ void main(int argc,char **argv) {
     }
     launch->environment_count=envc;
     for(j=0;j<envc;j++){
-        text16(launch->environment[j].name,names[j],64);
-        text16(launch->environment[j].value,values[j],256);
+        if(!cw_launch_text(names[j],launch->environment[j].name,64) ||
+           !cw_launch_text(values[j],launch->environment[j].value,256))
+            sysfatal("invalid UTF-8 or Windows environment entry too long");
     }
-    status=cw_load_profile(file,size,0,arena,(size_t)plan.image_bytes+CW_STACK,m,profile);
+    status=cw_load_input(&input,0,arena,(size_t)plan.image_bytes+CW_STACK,m,profile);
     if(!status)status=cw_attach_services(m,s,launch,heap,heap_limit);
+    if(!status && capture) {
+        const char *error=cw_capture_stdin(m,0);
+        if(error)sysfatal("%s",error);
+    }
     if(root && !status) {
         ns=mallocz(sizeof(*ns),1);if(!ns)sysfatal("namespace state");
         if(syncpath) {
@@ -135,7 +123,8 @@ void main(int argc,char **argv) {
         memset(&grant,0,sizeof grant);strcpy(grant.ref,"work");grant.drive='C';grant.rights=rights;
         status=cw_attach_files(m,ns,&grant,1,cw_file_native_ops(),provider);
     }
-    owned=size+plan.image_bytes+CW_STACK+heap_limit+sizeof(*m)+sizeof(*s)+sizeof(*launch)+(ns?sizeof(*ns):0);
+    owned=input.size+plan.image_bytes+CW_STACK+heap_limit+sizeof(*m)+sizeof(*s)+sizeof(*launch)+(ns?sizeof(*ns):0)
+        +(s->standard_input?sizeof(*s->standard_input):0);
     if(!status && profile){randomfd=open("/dev/random",OREAD);if(randomfd>=0){s->random_read=random_bytes;s->random_context=&randomfd;}}
     if(!status)status=cw_run(m,budget);
     if(randomfd>=0)close(randomfd);
@@ -145,7 +134,7 @@ void main(int argc,char **argv) {
             exits(smprint("Windows status=%d pc=%llux import=%ud",status,m->last_guest_ip,m->stop_import));
         if(useargv && status==CW_UNIMPLEMENTED){
             char module[64],symbol[128];
-            if(cw_import_label(file,&plan,m->stop_import,module,symbol))
+            if(cw_import_label(input.bytes,&plan,m->stop_import,module,symbol))
                 sysfatal("unimplemented Windows import %s!%s (slot %ud)",module,symbol,m->stop_import);
             sysfatal("unimplemented Windows import at slot %ud",m->stop_import);
         }
@@ -163,6 +152,6 @@ void main(int argc,char **argv) {
     print("CW_PROFILE flags=%ud unresolved=%ud stop_import=%ud\n",profile,plan.unresolved_imports,m->stop_import);
     print("CW_OUT ");for(i=0;i<(int)s->output_bytes[0];i++)print("%02ux",s->output[0][i]);print("\nCW_ERR ");for(i=0;i<(int)s->output_bytes[1];i++)print("%02ux",s->output[1][i]);print("\n");
     for(i=0;i<CW_API_COUNT;i++)if(s->calls[i])print("CW_CALL %s %ud\n",cw_api_name(i),s->calls[i]);
-    cw_files_close_all(m);cw_file_native_destroy(provider);free(ns);free(heap);free(arena);free(launch);free(s);free(m);free(file);
+    cw_files_close_all(m);cw_file_native_destroy(provider);free(ns);free(heap);free(arena);free(launch);free(s->standard_input);free(s);free(m);free(input.bytes);
     exits(status?"guest stopped":nil);
 }
