@@ -25,25 +25,29 @@ def integration_checks(files, url, out):
     (files / 'k13-header').write_bytes(header)
     (files / 'k13-code').write_bytes(plain[512:])
     (files / 'k13-plain').write_bytes(plain)
-    commands = []
     for level in (3, 5, 6):
         fixture = f'tos1_t{level}_guest.rc'
         (files / fixture).write_bytes((Path('tests') / fixture).read_bytes())
-        commands.append(f'hget {url}/{fixture} >/tmp/{fixture} && . /tmp/{fixture} || exit t{level}')
+    return integration_script(url)
+
+
+def integration_script(url):
+    commands = [f'hget {url}/tos1_t{n}_guest.rc >/tmp/t{n}.rc && . /tmp/t{n}.rc || exit t{n}'
+                for n in (3, 5, 6)]
     return commands + [
         '@{',
         'mkdir /tmp/k13 && cd /tmp/k13 || exit setup',
         f'hget {url}/k13-plain >prefix && hget {url}/k13-header >sparse && hget {url}/k13-code >code || exit pe',
         'dd -if code -of prefix -bs 512 -seek 16384 -trunc 0 || exit overlay',
         'dd -if code -of sparse -bs 512 -seek 16384 -trunc 0 || exit section',
-        'ryz plan prefix >plan && grep mode=prefix plan && ryz open prefix || exit prefix',
-        'ryz plan sparse >plan && grep mode=sections plan && ryz open sparse || exit sections',
+        "ryz plan prefix >plan && grep 'mode=prefix' plan && ryz open prefix || exit prefix",
+        "ryz plan sparse >plan && grep 'mode=sections' plan && ryz open sparse || exit sections",
         'echo K11_PE_OK',
         'mkdir -p Filter.app/Contents/MacOS || exit layout',
         f'hget {url}/k13-info >Filter.app/Contents/Info.plist || exit metadata',
         'if(ryz plan Filter.app) exit missing',
         "cp /tmp/u1-macos 'Filter.app/Contents/MacOS/සිංහල 42' || exit bundle",
-        'ryz plan --stdin Filter.app >plan && grep mode=bundle plan && grep stdin=65536 plan || exit plan',
+        "ryz plan --stdin Filter.app >plan && grep 'mode=bundle' plan && grep 'stdin=65536' plan || exit plan",
         'if(ryz app drive windows Filter.app) exit target',
         f'hget {url}/k13-busybox >busybox && sha1sum -2 256 busybox | grep {BUSYBOX_SHA} || exit busybox',
         f'hget {url}/k13-excess >excess || exit get',

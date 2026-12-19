@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 from phase9_compact_native import fixtures
+from work_v1 import integration_script
 
 
 class WorkspaceShellCase(unittest.TestCase):
@@ -52,6 +53,12 @@ class WorkspaceShellCase(unittest.TestCase):
 
 
 class WorkspaceShellTests(WorkspaceShellCase):
+    def test_guest_pipeline_parses_in_rc(self):
+        # Parse without running the guest-only tools or opening a network path.
+        body = '\n'.join(integration_script('http://10.0.2.2:8080'))
+        p = self.shell('fn guestproof {\n' + body + '\n}\necho parsed')
+        self.assertEqual((p.stdout, p.stderr), ('parsed\n', ''))
+
     def test_bare_and_scripted_list(self):
         self.assertEqual(self.shell('ryz work list').stdout, '')
         empty = self.shell('ryz work')
