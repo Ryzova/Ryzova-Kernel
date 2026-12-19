@@ -5,6 +5,7 @@ import functools
 import hashlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
+import plistlib
 import re
 from pathlib import Path
 import subprocess
@@ -16,7 +17,9 @@ from compact_c1_jq_contract import INPUT, INPUT_NAME, QUERY
 from compact_c2_file_contract import CANARY, CANARY_NAME, CANARY_SHA256, CREATED_NAME, MUTATION_OPERATIONS, PARENT_ESCAPE
 from compact_c2_macos_fixture import fixture as mutation_fixture
 from compact_c3_remote import RESOURCE, SECONDARY_RESOURCE, mount_commands, payload, recovery_commands, route_fixture, transport_evidence
-from compact_macos_m8_jq import TARGETS, expected_cases, source_head, verified_image
+from compact_macos_m8_jq import (M4_EXECUTABLE, STDIN_CASES, TARGETS, bundle_metadata,
+                                 expected_cases, expected_stdin, source_head,
+                                 verified_image, verified_plist)
 from compact_windows_w6_native import bootstrap_provenance, extract_kernel, session, summarize_warm
 
 
@@ -27,6 +30,78 @@ DENIALS = {"missing_grant": INPUT_NAME, "parent_escape": PARENT_ESCAPE}
 
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def bundle_checks(commands, markers, output, url, binaries, plists):
+    """Use the same verified thin images and direct captures after reboot."""
+    from work_v1 import universal
+
+    slices = [(output/binaries[arch][0]).read_bytes() for arch in ('arm64', 'x86_64')]
+    xml = plistlib.dumps(bundle_metadata('guest', M4_EXECUTABLE)).decode()
+    wide = '\ufeff'+xml.replace('encoding="UTF-8"', 'encoding="UTF-16"')
+    fixtures = {
+        'tos1-info': plistlib.dumps({'CFBundleName': 'Signal & පරීක්ෂණය', 'Options': [True, 42],
+                                     'CFBundleExecutable': 'Engine 42'}),
+        'tos1-bplist-x86_64': plists['x86_64'],
+        'tos1-bplist-arm64': plists['arm64'],
+        'tos1-bad': plists['x86_64'][:-8] + bytes(8),  # offset table in the file header
+        'tos1-escape': plistlib.dumps({'CFBundleExecutable': '../outside'}, fmt=plistlib.FMT_BINARY),
+        'tos1-m4-x86_64': plists['unicode-x86_64'],
+        'tos1-m4-arm64': plists['unicode-arm64'],
+        'tos1-m4-fat32': wide.encode('utf-16le'),
+        'tos1-m4-fat64': wide.encode('utf-16be'),
+        'tos1-m4-wrong': ('\ufeff'+xml).encode('utf-16le'),
+        'm8-fat32': universal(slices),
+        'm8-fat64': universal(slices, True),
+    }
+    script = '/sys/src/cmd/compact-m8/macos/tos1_m2_check.rc'
+    expected = {script: sha256(Path('ryzova/compat/macos/tos1_m2_check.rc'))}
+    for name, data in fixtures.items():
+        (output/name).write_bytes(data)
+        expected['/tmp/'+name] = hashlib.sha256(data).hexdigest()
+        commands.append(f'hget {url}/{name} >/tmp/{name} && sha1sum -2 256 /tmp/{name}')
+    commands.append(f'sha1sum -2 256 {script}')
+    markers[len(commands)] = 'TOS1_M2_COMPLETE'
+    commands.append(f'if(rc {script}) echo TOS1_M2_COMPLETE; if not echo TOS1_M2_FAILED $status')
+    return expected
+
+
+def stdin_checks(commands, markers, output, url):
+    script = '/sys/src/cmd/compact-m8/macos/tos1_m5_check.rc'
+    hashes = {script: sha256(Path('ryzova/compat/macos/tos1_m5_check.rc'))}
+    for case in ('many', 'invalid'):
+        name = 'm5-'+case
+        path = '/tmp/'+name
+        (output/name).write_bytes(STDIN_CASES[case][1])
+        hashes[path] = sha256(output/name)
+        commands.append(f'hget {url}/{name} >{path} && sha1sum -2 256 {path}')
+    commands.append(f'sha1sum -2 256 {script}')
+    markers[len(commands)] = 'TOS1_M5_COMPLETE'
+    commands.append(f'if(rc {script}) echo TOS1_M5_COMPLETE; if not echo TOS1_M5_FAILED $status')
+    return hashes
+
+
+def stdin_receipt(run, formats, hashes):
+    for path, digest in hashes.items():
+        if digest_line(run, path) != digest:
+            raise ValueError(f'guest stdin fixture differs: {path}')
+    for check in [*('OK '+fmt for fmt in formats), 'PIPE_OK', 'DENIAL_OK', 'RECOVERY_OK']:
+        marker = 'TOS1_M5_'+check
+        if not re.search(rb'(?m)^' + re.escape(marker.encode()) + rb'\r?$', run):
+            raise ValueError(f'missing native stdin check: {marker}')
+    # Query bytes are compared in rc to the already verified direct captures.
+    # Check both streams of every other case against the two macOS references.
+    cases = expected_stdin()
+    for case, result in cases.items():
+        if case == 'query':
+            continue
+        for stream in ('out', 'err'):
+            digest = hashlib.sha256(bytes.fromhex(result['std'+stream+'_hex'])).hexdigest()
+            if digest_line(run, f'/tmp/m5-{case}.{stream}') != digest:
+                raise ValueError(f'guest stdin result differs: {case}.{stream}')
+    return dict(launcher='--stdin', formats=formats, sha256=hashes, cases=cases,
+                pipeline=['x86_64', 'arm64'], missing_grant_exit=2, limit_bytes=65536,
+                oversized_rejected=True, recovery=True)
 
 
 def qualify_guest_commit(image, output, binaries, url, setup, program, runner_sha, resource):
@@ -110,6 +185,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
     commit = source_head()
     cases_by_arch = {}
     binaries = {}
+    plists = {}
     mutations = {}
     if sqlite:
         from compact_macos_m92_sqlite import IMAGE_SHA256, check_cases, inventory
@@ -147,6 +223,11 @@ def verify(image, bootstrap, references, output, sqlite=False):
             if (receipt['source_commit'], receipt['sha256'], receipt['architecture'], cases) != (
                     commit, digest, arch, expected_cases()):
                 raise ValueError(f'{arch}: native reference evidence mismatch')
+            if receipt['stdin_cases'] != expected_stdin():
+                raise ValueError(f'{arch}: native stdin reference evidence mismatch')
+            plists[arch] = verified_plist(arch, (ref/'Info.plist').read_bytes(), receipt['bundle_plist_sha256'])
+            plists['unicode-'+arch] = verified_plist(
+                arch, (ref/'Unicode.plist').read_bytes(), receipt['unicode_plist_sha256'], M4_EXECUTABLE)
             cases_by_arch[arch] = cases
             binaries[arch] = name, digest
 
@@ -261,6 +342,8 @@ def verify(image, bootstrap, references, output, sqlite=False):
                     commands.append(f'if({launch} >{prefix}.out >[2]{prefix}.err) echo {marker}; if not cat {prefix}.err')
                     commands.append(f'sha1sum -2 256 {prefix}.out {prefix}.err')
             if not sqlite:
+                bundle_hashes = bundle_checks(commands, markers, output, url, binaries, plists)
+                stdin_hashes = stdin_checks(commands, markers, output, url)
                 commands.append(f'if(! test -e /tmp/c2m/{CREATED_NAME}) echo M8_C2_CREATED_ABSENT')
                 commands.append(f'sha1sum -2 256 {GUEST_INPUT} {CANARY_PATH}')
             if sqlite:
@@ -401,6 +484,21 @@ def verify(image, bootstrap, references, output, sqlite=False):
         receipt['imported_database_reopened_after_reboot'] = True
         receipt['native_database_commit'] = guest_commit
     else:
+        for path, digest in bundle_hashes.items():
+            if digest_line(run, path) != digest:
+                raise ValueError(f'guest bundle fixture differs: {path}')
+        formats = ['x86_64', 'arm64', 'fat32', 'fat64']
+        m4_formats = dict(x86_64='bplist00', arm64='bplist00', fat32='utf-16le', fat64='utf-16be')
+        for stage, encoding in [('TOS1_M2', 'xml'), ('TOS1_M3', 'bplist00'), ('TOS1_M4', m4_formats)]:
+            for check in [*('OK '+fmt for fmt in formats), 'BIND_OK', 'RECOVERY_OK']:
+                marker = stage+'_'+check
+                if not re.search(rb'(?m)^' + re.escape(marker.encode()) + rb'\r?$', run):
+                    raise ValueError(f'missing native bundle check: {marker}')
+            receipt[stage.lower()] = dict(formats=formats, sha256=bundle_hashes, plist=encoding,
+                                          direct_parity=['version', 'query', 'missing_grant'],
+                                          nested_bind_ignored=True, recovery=True)
+        receipt['tos1_m4']['executable'] = M4_EXECUTABLE
+        receipt['tos1_m5'] = stdin_receipt(run, formats, stdin_hashes)
         input_digest = hashlib.sha256(INPUT).hexdigest()
         if any(digest_line(run, name) != input_digest for name in ('/tmp/m8-input-original', GUEST_INPUT)):
             raise ValueError('native input digest changed')

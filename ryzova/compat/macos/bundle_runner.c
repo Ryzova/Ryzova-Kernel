@@ -1,0 +1,79 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Portable host proof of M8 admission and execution without file grants. */
+#define _POSIX_C_SOURCE 200809L
+#define _FILE_OFFSET_BITS 64
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "bundle.h"
+#include "m8_start.h"
+#include "m8_stdin.h"
+#include "universal.h"
+
+static unsigned char image[Mac8Limit], arena[Mac8ArenaBytes];
+
+static const char *
+read_image(int fd, unsigned *bytes)
+{
+    struct stat st;
+    FatOffset base, size;
+
+    if(fstat(fd, &st) || st.st_size < 0)
+        return "cannot measure Mach-O image";
+    if(fat_select(fd, st.st_size, Mac8Limit, &base, &size) < 0)
+        return "invalid or unsupported universal Mach-O";
+    if(size < 32 || size > Mac8Limit)
+        return "invalid Mach-O size (32 bytes to 4 MiB)";
+    if(!fat_read(fd, base, image, size))
+        return "short Mach-O read";
+    if(memcmp(image, "\xcf\xfa\xed\xfe", 4))
+        return "expected 64-bit little-endian Mach-O";
+    if(memcmp(image+4, "\x07\x00\x00\x01", 4) && memcmp(image+4, "\x0c\x00\x00\x01", 4))
+        return "unsupported Mach-O CPU (expected x86-64 or arm64)";
+    *bytes = size;
+    return NULL;
+}
+
+int
+main(int argc, char **argv)
+{
+    const char *error;
+    unsigned bytes = 0, input_bytes = 0;
+    unsigned char *input = NULL;
+    int fd, status, at = 1;
+    Mac8Stop result = {0};
+
+    if(argc>2 && !strcmp(argv[1], "--stdin") && strcmp(argv[2], "--"))
+        at++;
+    if(argc-at < 3 || strcmp(argv[at+1], "--") || !argv[at+2][0]){
+        fputs("usage: bundle-runner [--stdin] IMAGE|BUNDLE.app -- ARGV0 [ARG ...]\n", stderr);
+        return 64;
+    }
+    fd = mac_bundle_open(argv[at], &error);
+    if(fd >= 0){
+        error = read_image(fd, &bytes);
+        close(fd);
+    }
+    if(!error && at==2)
+        error = stdin_snapshot(&input, &input_bytes);
+    if(fd < 0 || error){
+        fprintf(stderr, "%s\n", error);
+        return 125;
+    }
+    /* Same deterministic guest guard as the hosted M8 loader checks. */
+    at += 2;
+    status = (input ? mac9_run_stdin : mac8_run)(
+        image, bytes, arena, sizeof arena, 0x1234567800000000ULL,
+        argc-at, (const char *const *)(argv+at), Mac8MaxBudget, input, input_bytes, &result);
+    free(input);
+    if(status != 2){
+        fputs(status == 1 ? "unimplemented Mach-O import\n" : "M8 rejected image or execution stopped\n", stderr);
+        return 125;
+    }
+    if(fwrite(result.stdout_data, 1, result.stdout_bytes, stdout) != result.stdout_bytes ||
+       fwrite(result.stderr_data, 1, result.stderr_bytes, stderr) != result.stderr_bytes ||
+       fflush(stdout) || fflush(stderr))
+        return 125;
+    return result.exit_code & 255;
+}

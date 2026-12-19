@@ -5,6 +5,7 @@ import hashlib
 import json
 import platform
 from pathlib import Path
+import plistlib
 import struct
 import subprocess
 import tempfile
@@ -18,6 +19,16 @@ TARGETS = {
 CASES = {
     'version': (['--version'], VERSION_STDOUT),
     'query': (QUERY_ARGS, QUERY_STDOUT),
+}
+STDIN_CASES = {
+    # argv, exact input, exit status, stdout, stderr
+    'query': (QUERY_ARGS[:-1], INPUT, 0, QUERY_STDOUT, b''),
+    'items': (['-c', '.items'], INPUT, 0, b'[2,3,5]\n', b''),
+    'sum': (['-c', 'add'], b'[2,3,5]\n', 0, b'10\n', b''),
+    'empty': (['-c', '.'], b'', 0, b'', b''),
+    'many': (['-c', '.', '-'], b'12\n13\n14', 0, b'12\n13\n14\n', b''),
+    'invalid': (['-c', '.'], b'{"a":', 5, b'',
+                b'jq: parse error: Unfinished JSON term at EOF at line 1, column 5\n'),
 }
 TOOLS = {'load-commands': ['otool', '-l'], 'libraries': ['otool', '-L'], 'imports': ['nm', '-m', '-u']}
 
@@ -48,6 +59,28 @@ def expected_cases():
                        input_unchanged=True) for name, (argv, stdout) in CASES.items()}
 
 
+def expected_stdin():
+    return {name: dict(argv=argv, stdin_sha256=sha256(data), exit_code=status,
+                       stdout_hex=out.hex(), stderr_hex=err.hex())
+            for name, (argv, data, status, out, err) in STDIN_CASES.items()}
+
+
+M4_EXECUTABLE = 'සිංහල 42'
+
+
+def bundle_metadata(arch, executable='Engine 42'):
+    return {'CFBundleName': 'Signal & පරීක්ෂණය 🧭', 'ReferenceHost': arch,
+            'Options': [True, 42, {'CFBundleExecutable': 'decoy'}, bytes(256)],
+            'CFBundleExecutable': executable}
+
+
+def verified_plist(arch, data, digest, executable='Engine 42'):
+    if (len(data) > 65536 or not data.startswith(b'bplist00') or sha256(data) != digest or
+            plistlib.loads(data) != bundle_metadata(arch, executable)):
+        raise ValueError(f'{arch}: binary Info.plist reference mismatch')
+    return data
+
+
 def capture(arch, out):
     if platform.system() != 'Darwin' or platform.machine() != arch:
         raise ValueError(f'{arch}: macOS reference host architecture mismatch')
@@ -68,14 +101,35 @@ def capture(arch, out):
                                stderr_hex=run.stderr.hex(), input_unchanged=path.read_bytes()==INPUT)
     if cases != expected_cases():
         raise ValueError(f'{arch}: macOS reference differs: {cases}')
+    streams = {}
+    with tempfile.TemporaryDirectory() as work:
+        for case, (argv, data, _, _, _) in STDIN_CASES.items():
+            run = subprocess.run([binary, *argv], cwd=work, env={'LC_ALL': 'C'},
+                                 input=data, capture_output=True, timeout=15)
+            streams[case] = dict(argv=argv, stdin_sha256=sha256(data), exit_code=run.returncode,
+                                 stdout_hex=run.stdout.hex(), stderr_hex=run.stderr.hex())
+    if streams != expected_stdin():
+        raise ValueError(f'{arch}: macOS stdin results differ: {streams}')
     hashes = {}
     for name, tool in TOOLS.items():
         output = subprocess.check_output([*tool, binary], timeout=15)
         (out/f'{name}.txt').write_bytes(output)
         hashes[name] = sha256(output)
+    # Pass the actual Apple writer's bytes through to the rebooted guest.
+    plist_hashes = {}
+    for filename, executable, field in (
+            ('Info.plist', 'Engine 42', 'bundle_plist_sha256'),
+            ('Unicode.plist', M4_EXECUTABLE, 'unicode_plist_sha256')):
+        info = out/filename
+        info.write_bytes(plistlib.dumps(bundle_metadata(arch, executable)))
+        subprocess.run(['/usr/bin/plutil', '-convert', 'binary1', info], check=True, timeout=15)
+        data = info.read_bytes()
+        plist_hashes[field] = sha256(data)
+        verified_plist(arch, data, plist_hashes[field], executable)
     save_json(out/'reference.json', dict(schema='compact-macos-m8-jq-reference/v1',
               source_commit=source_head(), architecture=arch, platform=platform.platform(),
-              sha256=digest, input_sha256=sha256(INPUT), cases=cases, inventory_sha256=hashes))
+              sha256=digest, input_sha256=sha256(INPUT), cases=cases, inventory_sha256=hashes,
+              stdin_cases=streams, **plist_hashes))
 
 
 def audit(references, runner, out, limits):

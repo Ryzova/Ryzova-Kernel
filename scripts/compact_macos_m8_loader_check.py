@@ -9,7 +9,7 @@ import struct
 
 from compact_c2_file_contract import MUTATION_OPERATIONS, PARENT_ESCAPE
 from compact_c2_macos_fixture import fixture as mutation_fixture
-from compact_macos_m8_jq import INPUT, TARGETS, save_json, sha256, source_head, verified_image
+from compact_macos_m8_jq import INPUT, STDIN_CASES, TARGETS, save_json, sha256, source_head, verified_image
 
 
 CAP = 1024 * 1024
@@ -249,6 +249,41 @@ def check_mutation(lib, arch, image, alias):
                 fixture_sha256=sha256(probe), exit_code=0)
 
 
+def check_stdin(lib, arch, image):
+    """Reuse one arena across errors and EOF. Stdin is never a file grant."""
+    arena = C.create_string_buffer(ARENA)
+    limit = 64*1024
+    budget = 16777216
+    args = (C.c_char_p*3)(b'jq', b'-c', b'.')
+    full = C.create_string_buffer(b' '*limit+b'1')
+    for guard, buf, size, steps in ((GUARD, None, 0, budget), (0, full, 1, budget),
+                                    (GUARD, full, limit+1, budget), (GUARD, full, 1, budget+1)):
+        rejected = Stop()
+        if lib.mac9_run_stdin(image, len(image), arena, ARENA, guard, 3, args, steps,
+                              buf, size, C.byref(rejected)) or rejected.steps:
+            raise ValueError(f'{arch}: invalid stdin parameters admitted')
+
+    cases = dict(STDIN_CASES)
+    cases['ungranted'] = (['-c', '.', 'input.json'], INPUT, 2, b'',
+                          b'jq: error: Could not open file input.json: No such file or directory\n')
+    cases['recovery'] = cases['query']
+    results = {}
+    for name, (options, data, code, out, err) in cases.items():
+        argv = [b'jq', *(s.encode() for s in options)]
+        args = (C.c_char_p*len(argv))(*argv)
+        payload = C.create_string_buffer(data)
+        stop = Stop()
+        status = lib.mac9_run_stdin(image, len(image), arena, ARENA, GUARD, len(argv), args,
+                                    budget, payload, len(data), C.byref(stop))
+        if (status, stop.exit_code, bytes(stop.stdout_data[:stop.stdout_bytes]),
+                bytes(stop.stderr_data[:stop.stderr_bytes]), stop.file_opens,
+                stop.file_reads, payload.raw) != (2, code, out, err, 0, 0, data+b'\0'):
+            raise ValueError(f'{arch}: redirected stdin mismatch for {name} at {stop.last_pc:#x}')
+        results[name] = dict(exit_code=code, steps=stop.steps, stdin_sha256=sha256(data),
+                             stdout_hex=out.hex(), stderr_hex=err.hex(), file_opens=0, file_reads=0)
+    return results
+
+
 def check_launcher(lib, arch, image):
     arena = C.create_string_buffer(ARENA)
     source = C.create_string_buffer(INPUT)
@@ -341,6 +376,7 @@ def main():
     lib.mac8_run.argtypes = [C.c_void_p, C.c_uint, C.c_void_p, C.c_uint, C.c_ulonglong,
                             C.c_uint, C.POINTER(C.c_char_p), C.c_uint, C.c_void_p, C.c_uint,
                             C.POINTER(Stop)]
+    lib.mac9_run_stdin.argtypes = lib.mac8_run.argtypes
     lib.mac9_grant_name.argtypes = [C.c_char_p]
     lib.mac9_run.argtypes = lib.mac8_run.argtypes[:-3]+[C.c_char_p]+lib.mac8_run.argtypes[-3:]
     check_heap(lib)
@@ -357,9 +393,11 @@ def main():
         report[arch]['parent_escape'] = check_parent_escape(lib, arch, image, cases['query'])
         report[arch]['mutation'] = check_mutation(lib, arch, image, cases['query']['argv'][-1])
         report[arch]['launcher'] = check_launcher(lib, arch, image)
+        report[arch]['stdin'] = check_stdin(lib, arch, image)
         print(f'{arch}: mapped {report[arch]["mapped_bytes"]} bytes, checked '
               f'{len(report[arch]["rejected"])} malformed images and traced '
-              f'{report[arch]["startup"]["steps"]} instructions to the first import. Version and query match.')
+              f'{report[arch]["startup"]["steps"]} instructions to the first import. '
+              'Version, query and redirected stdin match.')
     save_json(args.output, dict(schema='compact-macos-m8-hosted-jq/v1',
                                source_commit=source_head(), architectures=report))
 

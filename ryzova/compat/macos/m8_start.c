@@ -284,11 +284,23 @@ struct Thread {
     GuestMutex mutexes[MutexLimit];
     Word values[KeyLimit];
     Word cleanup[ExitLimit], exit_sp;
-    const unsigned char *input;
+    /* The named file and stdin are mutually exclusive. Only the former
+     * participates in path lookups. Both use the per-run read cursor. */
+    const unsigned char *input, *redirected;
     const char *input_name;
     unsigned int input_bytes, input_offset;
     unsigned int allocated, closed, cleanup_count, input_open, input_eof, input_error, zone, null_open, null_eof;
 };
+
+static const unsigned char *
+readable_stream(Thread *thread, Word handle)
+{
+    if(handle==STREAM_HANDLE && !(thread->closed&1))
+        return thread->redirected;
+    if(handle==INPUT_HANDLE && thread->input_open)
+        return thread->input;
+    return 0;
+}
 
 static int
 database_path(Thread *thread, const unsigned char *path)
@@ -1044,12 +1056,37 @@ service_call(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
             out->file_opens++;
             *result = INPUT_HANDLE;
         }
+    }else if(!strcmp(name, "_fread") && thread->redirected){
+        /* The snapshot is byte-counted. A final partial element advances
+         * the cursor but does not count as a complete element. */
+        left = readable_stream(thread, a3);
+        if(!left)
+            return -1;
+        if(!a1 || !a2)
+            return 1;
+        if(a1>Mac8InputLimit || a2>Mac8InputLimit/a1)
+            return -1;
+        offset = thread->input_offset;
+        i = a1*a2;
+        if(i>thread->input_bytes-offset){
+            i = thread->input_bytes-offset;
+            thread->input_eof = 1;
+        }
+        if(i){
+            dest = guest_write(plan, arena, stack, a0, i, 1);
+            if(!dest)
+                return -1;
+            memcpy(dest, left+offset, i);
+            thread->input_offset += i;
+            *result = i/a1;
+        }
     }else if(!strcmp(name, "_fgets")){
         if(a2==NULL_HANDLE && thread->null_open && a1 && a1<=Mac8InputLimit){
             thread->null_eof = 1;
             return 1;
         }
-        if(a2!=INPUT_HANDLE || !thread->input_open || a1==0 || a1>Mac8InputLimit)
+        left = readable_stream(thread, a2);
+        if(!left || a1==0 || a1>Mac8InputLimit)
             return -1;
         if(thread->input_offset==thread->input_bytes){
             thread->input_eof = 1;
@@ -1057,33 +1094,39 @@ service_call(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
         }
         offset = thread->input_offset;
         for(i=0; i<a1-1 && offset+i<thread->input_bytes; i++)
-            if(thread->input[offset+i]=='\n'){
+            if(left[offset+i]=='\n'){
                 i++;
                 break;
             }
         dest = guest_write(plan, arena, stack, a0, i+1, 1);
         if(!dest)
             return -1;
-        memcpy(dest, thread->input+offset, i);
+        memcpy(dest, left+offset, i);
         dest[i] = 0;
         thread->input_offset += i;
         if(i<a1-1 && offset+i==thread->input_bytes && i && dest[i-1]!='\n')
             thread->input_eof = 1;
-        out->file_reads += i;
+        if(a2==INPUT_HANDLE)
+            out->file_reads += i;
         *result = a0;
+    }else if(!strcmp(name, "_clearerr") && thread->redirected){
+        if(!readable_stream(thread, a0))
+            return -1;
+        /* Clearing EOF must not rewind an exhausted pipe. */
+        thread->input_eof = thread->input_error = 0;
     }else if(!strcmp(name, "_feof")){
         if(a0==NULL_HANDLE && thread->null_open){
             *result = thread->null_eof;
             return 1;
         }
-        if(a0!=INPUT_HANDLE || !thread->input_open)
+        if(!readable_stream(thread, a0))
             return -1;
         *result = thread->input_eof;
     }else if(!strcmp(name, "_fwrite")){
         if(a1 && a2>Mac8OutputLimit/a1)
             return -1;
         i = a1*a2;
-        if(i && a3==INPUT_HANDLE && thread->input_open){
+        if(i && readable_stream(thread, a3)){
             thread->input_error = 1;
             write_le(arena+(ERRNO_ADDRESS-MAC8_BASE), 4, 9); /* EBADF */
             return 1;
@@ -1125,10 +1168,13 @@ service_call(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
                 thread->null_open = 0;
             return 1;
         }
-        if(a0==INPUT_HANDLE && thread->input_open){
-            if(!strcmp(name, "_fclose"))
-                thread->input_open = 0;
-            else if(!strcmp(name, "_ferror"))
+        if(readable_stream(thread, a0)){
+            if(!strcmp(name, "_fclose")){
+                if(a0==STREAM_HANDLE)
+                    thread->closed |= 1;
+                else
+                    thread->input_open = 0;
+            }else if(!strcmp(name, "_ferror"))
                 *result = thread->input_error;
             return 1;
         }
@@ -2342,11 +2388,11 @@ mac9_grant_name(const char *name)
     return 0;
 }
 
-int
-mac9_run_database(const unsigned char *image, unsigned int length, unsigned char *arena,
+static int
+run_image(const unsigned char *image, unsigned int length, unsigned char *arena,
          unsigned int capacity, Word guard, unsigned int argc, const char *const *argv,
          unsigned int budget, const char *input_name, const unsigned char *input,
-         unsigned int input_bytes, Mac9Database *database, Mac8Stop *out)
+         unsigned int input_bytes, Mac9Database *database, int redirected, Mac8Stop *out)
 {
     Mac8Image plan;
     unsigned char *stack;
@@ -2360,9 +2406,13 @@ mac9_run_database(const unsigned char *image, unsigned int length, unsigned char
        (!database->exclusive || !database->journal->open || !database->journal->close ||
         !database->journal->remove || !database->journal->sync))
         return 0;
+    if(redirected){
+        if(!guard || !input || input_bytes>Mac8StdinLimit || input_name || database)
+            return 0;
+    }else if(input_bytes>Mac8InputLimit || (input ? !mac9_grant_name(input_name) : input_name || input_bytes))
+        return 0;
     if(!out || !arena || capacity<StackBytes || !argc || argc>(Envp-Argv)/8-1 ||
-       !argv || !budget || budget>Mac8MaxBudget || input_bytes>Mac8InputLimit ||
-       (input ? !mac9_grant_name(input_name) : input_name || input_bytes))
+       !argv || !budget || budget>Mac8MaxBudget)
         return 0;
     image_capacity = capacity-StackBytes;
     if(guard && image_capacity<ServiceExtent)
@@ -2405,7 +2455,10 @@ mac9_run_database(const unsigned char *image, unsigned int length, unsigned char
     heap->count = 0;
     thread.journal_fd = -1;
     thread.database = database;
-    thread.input = input;
+    if(redirected)
+        thread.redirected = input;
+    else
+        thread.input = input;
     thread.input_name = input_name;
     thread.input_bytes = input_bytes;
     if(plan.cpu==Intel64)
@@ -2418,6 +2471,25 @@ mac9_run_database(const unsigned char *image, unsigned int length, unsigned char
     return status;
 }
 
+
+int
+mac9_run_stdin(const unsigned char *image, unsigned int length, unsigned char *arena,
+         unsigned int capacity, Word guard, unsigned int argc, const char *const *argv,
+         unsigned int budget, const unsigned char *input, unsigned int input_bytes, Mac8Stop *out)
+{
+    return run_image(image, length, arena, capacity, guard, argc, argv, budget,
+                     0, input, input_bytes, 0, 1, out);
+}
+
+int
+mac9_run_database(const unsigned char *image, unsigned int length, unsigned char *arena,
+         unsigned int capacity, Word guard, unsigned int argc, const char *const *argv,
+         unsigned int budget, const char *input_name, const unsigned char *input,
+         unsigned int input_bytes, Mac9Database *database, Mac8Stop *out)
+{
+    return run_image(image, length, arena, capacity, guard, argc, argv, budget,
+                     input_name, input, input_bytes, database, 0, out);
+}
 
 int
 mac9_run(const unsigned char *image, unsigned int length, unsigned char *arena,
