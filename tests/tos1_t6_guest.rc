@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Source in rc after loading /rc/lib/ryz-env. Keep captures outside the search.
+@{
+	scratch=/tmp/tos1-t6-^$pid
+	mkdir $scratch && cd $scratch && mkdir data && cd data || exit setup
+	ryz env trans windows linux && mkdir 'Project A' || exit setup
+	echo abc >short.txt && echo abcdefghi >'Project A/long.txt' || exit fixture
+	ryz cmd 'count folders named "Project A"' >../count && grep '^1$' ../count >/dev/null || exit folders
+	ryz cmd 'count files ending with .txt' >../count && grep '^2$' ../count >/dev/null || exit files
+	ryz cmd 'find files ending with .txt and larger than 4 bytes' >../found || exit find
+	grep '^Project A/long.txt$' ../found >/dev/null || exit path
+	ryz cmd 'show 1 largest files' >../top && grep '^10.Project A/long.txt$' ../top >/dev/null || exit top
+	ryz cmd 'explain count files' >../why && grep 'Preview only' ../why >/dev/null || exit explain
+	if(ryz cmd 'find folders named missing' >../none >[2]../err) exit missing
+	test -s ../err && ! test -s ../none && ~ $ryzworkflow windows && ~ $ryzenv linux || exit state
+	cd /tmp && rm -r $scratch || exit cleanup
+	echo TOS1_T6_SEARCH_OK
+}

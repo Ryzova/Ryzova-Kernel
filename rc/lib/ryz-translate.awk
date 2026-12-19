@@ -68,6 +68,12 @@ function question(s,    example) {
     else if (s=="change folders" || s=="change directory") example="go to \"Project A\""
     else if (s=="list files" || s=="show files") example="show all files"
     else if (s=="find a file") example="find file notes.txt"
+    else if (s=="count files") example="count files"
+    else if (s=="count folders") example="count folders"
+    else if (s=="find folders") example="find folders named Reports"
+    else if (s=="find files by name") example="find files ending with .txt"
+    else if (s=="find large files") example="find files larger than 1 MB"
+    else if (s=="find the largest files") example="show 5 largest files"
     else if (s=="save a workspace") example="save workspace David"
     else if (s=="list workspaces") example="list workspaces"
     else if (s=="switch workspaces" || s=="switch to a workspace") example="switch to David"
@@ -167,6 +173,70 @@ function suggestion(v,w,    example) {
     else return ""
     return "ryz-suggest " quote(example)
 }
+# Keep scaled sizes within the exact integer range of awk numbers.
+function searchbytes(amount,unit,    digits,scale) {
+    if (!match(amount,/^[0-9]+/)) fail()
+    digits=substr(amount,1,RLENGTH)
+    if (RLENGTH<length(amount)) {
+        if (length(unit)) fail()
+        unit=substr(amount,RLENGTH+1)
+    }
+    unit=tolower(unit)
+    if (unit=="" || unit=="b" || unit=="byte" || unit=="bytes") {
+        if (length(digits)>15) fail()
+        return digits
+    }
+    if (length(digits)>6) fail()
+    if (unit=="kb") scale=1000
+    else if (unit=="mb") scale=1000000
+    else if (unit=="gb") scale=1000000000
+    else if (unit=="kib") scale=1024
+    else if (unit=="mib") scale=1048576
+    else if (unit=="gib") scale=1073741824
+    else fail()
+    return sprintf("%.0f", digits*scale)
+}
+# Parse one optional name filter and one optional size filter, in that order.
+# Only a fixed helper receives the query. No path or term becomes rc syntax.
+function searchphrase(action,    p,type,mode,term,cmp,bytes,cmd,msg) {
+    p=2
+    if (action=="show") {
+        action="5"
+        if (word[p] ~ /^[0-9]+$/) {
+            action=word[p++]
+            if (action !~ /^([1-9]|1[0-9]|20)$/) fail()
+        }
+        if (tolower(word[p++])!="largest" || tolower(word[p])!="files") fail()
+        msg="Show the largest matching files by byte size."
+    }
+    type=tolower(word[p++])
+    if (type!="files" && type!="folders") fail()
+    if (action=="count") msg=type=="files" ? "Count matching files." : "Count matching folders."
+    if (action=="find") msg=type=="files" ? "List matching files." : "List matching folders."
+    mode="all"; term="-"; cmp="any"; bytes="0"
+    if (p<=n && tolower(word[p]) ~ /^(named|starting|ending)$/) {
+        mode=tolower(word[p++])
+        if (mode!="named" && tolower(word[p++])!="with") fail()
+        term=word[p++]
+        if (!length(term) || term ~ /\// || (win && term ~ /[\\:]/)) fail()
+        msg=msg " Match names literally, including case."
+        if (p<=n) {
+            if (p==n || tolower(word[p])!="and") fail()
+            p++
+        }
+    }
+    if (p<=n) {
+        if (type!="files" || (n-p!=2 && n-p!=3)) fail()
+        cmp=tolower(word[p])
+        if ((cmp!="larger" && cmp!="smaller") || tolower(word[p+1])!="than") fail()
+        if (n-p==3 && !length(word[n])) fail()
+        bytes=searchbytes(word[p+2],n-p==3 ? word[n] : "")
+        if (cmp=="larger") msg=msg " Keep only files above the size limit."
+        else msg=msg " Keep only files below the size limit."
+    }
+    cmd="ryz-search " quote(action) " " quote(type) " " quote(mode) " " quote(term)
+    return effect(msg " Search up to 16 levels.",cmd " " quote(cmp) " " quote(bytes))
+}
 # English phrases occupy a whole line. Keep legacy dialect commands, including
 # Windows copy SRC DST and set NAME=value, on their usual parsing path.
 function phrase(    j,v,w,x,y) {
@@ -179,6 +249,9 @@ function phrase(    j,v,w,x,y) {
                       "ryz-copy-new " path(word[2]) " " path(word[4]))
     }
     for (j=1;j<=n;j++) if (kind[j]!="word") return ""
+    if (v=="count" || (v=="find" && (w=="files" || w=="folders")) ||
+        (v=="show" && (w=="largest" || w ~ /^[0-9]+$/))) return searchphrase(v)
+    if (n==2 && v=="help" && w=="search") return effect("Show file search help.","ryz-search-help")
     if (n==2 && v=="help" && w=="commands") return effect("Show command help.","ryz help cmd")
     if (n==2 && v=="help" && w=="questions") return effect("Show example questions.","ryz-questions")
     if (n==3) {

@@ -173,6 +173,10 @@ complete(void)
 		}
 		workflow = getenv("ryzworkflow");
 		keywords(i,"create go find show help list save switch use set where read copy",1);
+		/* Preserve the T5 "co" shortcut for copy. */
+		if(line.cursor!=i+2 || (line.rune[i]!='c' && line.rune[i]!='C')
+		|| (line.rune[i+1]!='o' && line.rune[i+1]!='O'))
+			keywords(i,"count",1);
 		keywords(i,source==TabExplain ? "last" : "how explain",1);
 		if(workflow && !strcmp(workflow,"windows"))
 			keywords(i,source==TabExplain ? "ryz cd dir type mkdir echo" : "ryz exit cd dir type mkdir echo",0);

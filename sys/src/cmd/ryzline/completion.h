@@ -44,6 +44,49 @@ restorewords(int n, char **w, char **options)
 	return TabNone;
 }
 
+static int
+searchdigits(char *s)
+{
+	return *s && strspn(s,"0123456789")==strlen(s);
+}
+
+/* The caller handles the singular "find file" separately. Search terms
+ * refer to basenames at any depth, so never fill them with local paths. */
+static char*
+searchwords(int n, char **w)
+{
+	int p, files;
+
+	p = 1;
+	if(!strcmp(w[0],"show")){
+		if(p<n && searchdigits(w[p])) p++;
+		if(p==n) return "largest";
+		if(strcmp(w[p++],"largest")) return nil;
+		if(p==n) return "files";
+	}else if(p==n)
+		return "files folders";
+	files = !strcmp(w[p],"files");
+	if(!files && strcmp(w[p],"folders")) return nil;
+	p++;
+	if(p==n)
+		return files ? "ending larger named smaller starting" : "ending named starting";
+	if(!strcmp(w[p],"starting") || !strcmp(w[p],"ending")){
+		if(++p==n) return "with";
+		if(strcmp(w[p],"with")) return nil;
+	}else if(strcmp(w[p],"named"))
+		goto size;
+	if(++p==n || !files) return nil;
+	if(++p==n) return "and";
+	if(strcmp(w[p++],"and")) return nil;
+	if(p==n) return "larger smaller";
+size:
+	if(!files || (strcmp(w[p],"larger") && strcmp(w[p],"smaller"))) return nil;
+	if(++p==n) return "than";
+	if(!strcmp(w[p],"than") && p+2==n && searchdigits(w[p+1]))
+		return "bytes kb mb gb kib mib gib";
+	return nil;
+}
+
 /* Offer only the words of fixed questions, never local file names. */
 static char*
 questionwords(int n, char **w)
@@ -59,27 +102,37 @@ questionwords(int n, char **w)
 	if(strcmp(w[2],"i"))
 		return nil;
 	if(n==3)
-		return "change copy create explain find list read save see switch";
+		return "change copy count create explain find list read save see switch";
 	v = w[3];
 	if(n==4){
 		if(!strcmp(v,"change")) return "folders the";
 		if(!strcmp(v,"list")) return "files workspaces";
+		if(!strcmp(v,"count")) return "files folders";
+		if(!strcmp(v,"find")) return "a files folders large the";
 		if(!strcmp(v,"switch")) return "workspaces";
 		if(!strcmp(v,"see")) return "available";
 		if(!strcmp(v,"copy") || !strcmp(v,"create") || !strcmp(v,"read")
-		|| !strcmp(v,"find") || !strcmp(v,"save") || !strcmp(v,"explain"))
+		|| !strcmp(v,"save") || !strcmp(v,"explain"))
 			return "a";
 	}else if(n==5){
 		if(!strcmp(v,"change") && !strcmp(w[4],"the")) return "build workflow";
 		if(!strcmp(v,"see") && !strcmp(w[4],"available")) return "tools";
+		if(!strcmp(v,"find")){
+			if(!strcmp(w[4],"large")) return "files";
+			if(!strcmp(w[4],"files")) return "by";
+			if(!strcmp(w[4],"the")) return "largest";
+		}
 		if(!strcmp(w[4],"a")){
 			if(!strcmp(v,"copy") || !strcmp(v,"read") || !strcmp(v,"find")) return "file";
 			if(!strcmp(v,"create")) return "folder";
 			if(!strcmp(v,"save")) return "workspace";
 			if(!strcmp(v,"explain")) return "command";
 		}
-	}else if(n==6 && !strcmp(v,"change") && !strcmp(w[4],"the") && !strcmp(w[5],"build"))
-		return "target";
+	}else if(n==6){
+		if(!strcmp(v,"change") && !strcmp(w[4],"the") && !strcmp(w[5],"build")) return "target";
+		if(!strcmp(v,"find") && !strcmp(w[4],"files") && !strcmp(w[5],"by")) return "name";
+		if(!strcmp(v,"find") && !strcmp(w[4],"the") && !strcmp(w[5],"largest")) return "files";
+	}
 	return nil;
 }
 
@@ -89,12 +142,12 @@ static int
 tabcontext(Editline *l, int start, char **options, int *english)
 {
 	static char *next[][2] = {
-		{"create", "folder"}, {"go", "to"}, {"find", "file"},
-		{"read", "file"}, {"help", "commands questions workspaces"}, {"list", "workspaces"},
-		{"save", "workspace"}, {"show", "all available my workspace"},
+		{"create", "folder"}, {"go", "to"},
+		{"read", "file"}, {"help", "commands questions search workspaces"}, {"list", "workspaces"},
+		{"save", "workspace"}, {"show", "all available largest my workspace"},
 		{"switch", "to"}, {"set", "build"}, {"where", "am"},
 	};
-	char text[nelem(l->rune)+1], *words[9], **w, *cmd, *arg;
+	char text[nelem(l->rune)+1], *words[16], **w, *cmd, *arg;
 	int i, n, c, preview;
 
 	*options = nil;
@@ -172,6 +225,20 @@ tabcontext(Editline *l, int start, char **options, int *english)
 		return TabFile;
 	}
 	*english = 1;
+	if(!strcmp(cmd,"find") && n==1){
+		/* Keep "find f" completing to "find file". */
+		if(l->cursor==start+1 && (l->rune[start]=='f' || l->rune[start]=='F'))
+			*options = "file";
+		else
+			*options = "file files folders";
+		return TabNone;
+	}
+	if(!strcmp(cmd,"count")
+	|| (n>=2 && !strcmp(cmd,"find") && (!strcmp(w[1],"files") || !strcmp(w[1],"folders")))
+	|| (n>=2 && !strcmp(cmd,"show") && (searchdigits(w[1]) || !strcmp(w[1],"largest")))){
+		*options = searchwords(n,w);
+		return TabNone;
+	}
 	if(n==1){
 		for(i=0; i<nelem(next); i++)
 			if(!strcmp(cmd,next[i][0])){

@@ -83,7 +83,8 @@ fn ryz-help {
 		echo 'ryz cmd LINE'
 		echo 'In ryz shell, type one command per line. Quote paths with spaces.'
 		echo '  create folder PATH | go to PATH | show all files'
-		echo '  read file PATH | find file NAME'
+		echo '  read file PATH | find file NAME | help search'
+		echo '  find files ending with .txt | count folders | show 5 largest files'
 		echo '  copy SOURCE to DESTINATION (new files only)'
 		echo '  show my current workspace | help workspaces'
 		echo '  use PROFILE commands | set build target to PROFILE'
@@ -116,6 +117,8 @@ fn ryz-questions {
 	echo 'Ask how do I or how can I followed by a topic below.'
 	echo '  read a file | copy a file | find a file | list files'
 	echo '  create a folder | change folders | see available tools'
+	echo '  count files | count folders | find folders | find files by name'
+	echo '  find large files | find the largest files'
 	echo '  save a workspace | list workspaces | switch workspaces'
 	echo '  change the workflow | change the build target | explain a command'
 	echo 'Try how do I read a file? or explain copy notes.txt to backup.txt'
@@ -145,6 +148,20 @@ fn ryz-work-restore {
 		}
 		if not status=workspace
 	}
+}
+fn ryz-search-help {
+	echo 'Search from here through 16 levels, including hidden names.'
+	echo '  find files | find folders | count files | count folders'
+	echo '  show [N] largest files (1 to 20, default 5, sizes in bytes)'
+	echo 'Filter by name with named NAME, starting with TEXT or ending with TEXT.'
+	echo 'For files, use larger than SIZE or smaller than SIZE. Equal sizes are excluded.'
+	echo 'Use bytes or an integer with KB, MB, GB, KiB, MiB or GiB.'
+	echo '  find folders named "Project A"'
+	echo '  count files ending with .txt and larger than 1 KB'
+	echo '  show 3 largest files starting with report'
+}
+fn ryz-search {
+	/amd64/bin/ryzwork search $* || status=search
 }
 # Search by literal basename, including names that look like numbers or regexes.
 fn ryz-find-file {
@@ -196,7 +213,7 @@ fn ryz-explain {
 	case workspace
 		echo 'Type list workspaces and check the saved directory with show workspace NAME.'
 	case search
-		echo 'Use an exact file name, including its extension. Search covers 16 levels.'
+		echo 'Check the name, case and directory access. Search covers 16 levels. Type help search.'
 	case copy
 		echo 'Use a readable file and a new destination name. Existing files are kept.'
 	case *
