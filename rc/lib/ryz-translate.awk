@@ -70,6 +70,60 @@ function workspace(   verb,noun,cmd,j) {
     }
     return cmd
 }
+# Compare only a candidate verb with a fixed keyword. Stop after one edit.
+function nearverb(s,t,    i,a,b) {
+    if (length(s)<3 || length(s)>length(t)+1 || length(t)>length(s)+1 || s==t) return 0
+    for (i=1;i<=length(s) && substr(s,i,1)==substr(t,i,1);i++) {}
+    a=substr(s,i); b=substr(t,i)
+    if (length(a)>length(b)) return substr(a,2)==b
+    if (length(b)>length(a)) return substr(b,2)==a
+    return substr(a,2)==substr(b,2) || (substr(a,1,1)==substr(b,2,1) &&
+           substr(a,2,1)==substr(b,1,1) && substr(a,3)==substr(b,3))
+}
+# A suggestion is a diagnostic only. Never compile the corrected operation.
+function suggestion(v,w,    example) {
+    if (n!=3 || v !~ /^[a-z]+$/) return ""
+    if (w=="to" && nearverb(v,"switch")) {
+        example="switch to NAME"
+        if (length(word[3])<=48 && word[3] ~ /^[A-Za-z0-9_][A-Za-z0-9_-]*$/)
+            example="switch to " word[3]
+    } else if (w=="folder" && nearverb(v,"create")) example="create folder PATH"
+    else if (w=="file" && nearverb(v,"find")) example="find file NAME"
+    else if (w=="workspace" && nearverb(v,"save")) example="save workspace NAME"
+    else if (w=="workspace" && nearverb(v,"show")) example="show workspace NAME"
+    else return ""
+    return "ryz-suggest " quote(example)
+}
+# English phrases occupy a whole line. Keep legacy dialect commands, including
+# Windows copy SRC DST and set NAME=value, on their usual parsing path.
+function phrase(    j,v,w,x,y) {
+    v=tolower(word[1]); w=tolower(word[2]); x=tolower(word[3]); y=tolower(word[4])
+    # Reserve the separator even with a missing destination. A Windows
+    # two-argument copy can spell a literal destination named to as ./to.
+    if (v=="copy" && n>=3 && x=="to") {
+        if (n!=4 || kind[2]!="word" || kind[4]!="word") fail()
+        return "ryz-copy-new " path(word[2]) " " path(word[4])
+    }
+    for (j=1;j<=n;j++) if (kind[j]!="word") return ""
+    if (n==2 && v=="help" && w=="commands") return "ryz help cmd"
+    if (n==3) {
+        if (v=="create" && w=="folder") return "/bin/mkdir " path(word[3])
+        if (v=="go" && w=="to") return "cd " path(word[3]) " || status=directory"
+        if (v=="show" && w=="all" && x=="files") return "/bin/walk -n 1"
+        if (v=="find" && w=="file") {
+            if (!length(word[3]) || word[3] ~ /\// || (win && word[3] ~ /[\\:]/)) fail()
+            return "ryz-find-file " quote(word[3])
+        }
+        if (v=="use" && x=="commands") return "ryz workflow " quote(w)
+        if (v=="show" && w=="available" && x=="tools") return "ryz-tools"
+        if (v=="explain" && w=="last" && x=="error") return "ryz-explain"
+    }
+    if (n==4 && v=="show" && w=="my" && x=="current" && y=="workspace")
+        return "ryz-work-here"
+    if (n==5 && v=="set" && w=="build" && x=="target" && y=="to")
+        return "ryz target " quote(tolower(word[5]))
+    return suggestion(v,w)
+}
 function command(   v,first,count,cmd,j,endopts,name,k,a) {
     if (kind[pos]!="word") fail()
     v=word[pos++]; if (win) v=tolower(v)
@@ -125,6 +179,7 @@ BEGIN { q=sprintf("%c",39); win=(dialect=="windows") }
     }
     line=$0; scan(); if (!n) fail()
     result=workspace()
+    if (!length(result)) result=phrase()
     if (length(result)) next
     pos=1
     while (pos<=n) {

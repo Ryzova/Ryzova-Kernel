@@ -157,6 +157,76 @@ invalid:
     return workspace_error(name,"invalid record, save a new workspace");
 }
 
+/* English copy requests are create-only. The native cp command can truncate
+ * its destination, so acquire the new name exclusively before writing. */
+static int
+workspace_copy(char *src,char *dest)
+{
+    char buf[8192],path[WorkPath],*name;
+    int in,out,isdir,regular,ok;
+    long n,off,k;
+#ifdef RYZ_PLAN9
+    Dir *d;
+#else
+    struct stat st;
+#endif
+
+    if(strncmp(src,"./",2) || strncmp(dest,"./",2) ||
+       !workspace_path(src+1) || !workspace_path(dest+1))
+        return workspace_error("copy","expected relative file names");
+#ifdef RYZ_PLAN9
+    d=dirstat(dest);
+    isdir=d && (d->mode&DMDIR);
+    free(d);
+#else
+    isdir=lstat(dest,&st)==0 && S_ISDIR(st.st_mode);
+#endif
+    if(isdir){
+        name=strrchr(src,'/')+1;
+        if(!*name || strlen(dest)+strlen(name)+2>sizeof path)
+            return workspace_error("copy","invalid destination path");
+        strcpy(path,dest);
+        strcat(path,"/");
+        strcat(path,name);
+        dest=path;
+    }
+#ifdef RYZ_PLAN9
+    in=open(src,OREAD);
+    d=in<0 ? nil : dirfstat(in);
+    regular=d && !(d->mode&DMDIR);
+    free(d);
+#else
+    in=open(src,O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
+    regular=in>=0 && !fstat(in,&st) && S_ISREG(st.st_mode);
+#endif
+    if(!regular){
+        if(in>=0)close(in);
+        return workspace_error("copy","expected a readable source file");
+    }
+#ifdef RYZ_PLAN9
+    out=create(dest,OWRITE|OEXCL,0600);
+#else
+    out=open(dest,O_WRONLY|O_CREAT|O_EXCL,0600);
+#endif
+    if(out<0){
+        close(in);
+        return workspace_error("copy","destination exists or cannot be created");
+    }
+    ok=1;
+    while(ok && (n=read(in,buf,sizeof buf))>0){
+        for(off=0;off<n;off+=k){
+            k=write(out,buf+off,n-off);
+            if(k<=0){ok=0;break;}
+        }
+    }
+    close(in);
+    if(close(out)<0 || n<0 || !ok){
+        remove(dest);
+        return workspace_error("copy","could not complete the file copy");
+    }
+    return 1;
+}
+
 /* Return -1 for regular image commands. Create-only saves preserve existing
  * contexts and exclude two concurrent writers using the same name. */
 static int
@@ -170,6 +240,10 @@ workspace(int argc,char **argv)
     struct stat st;
 #endif
     if(argc<2)return -1;
+    if(!strcmp(argv[1],"copy-new")){
+        if(argc!=4)return workspace_error("copy","expected source and destination");
+        return workspace_copy(argv[2],argv[3]);
+    }
     list=!strcmp(argv[1],"list");
     save=!strcmp(argv[1],"save");
     if(!list && !save && strcmp(argv[1],"show"))return -1;

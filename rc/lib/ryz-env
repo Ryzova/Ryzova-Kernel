@@ -74,12 +74,19 @@ fn ryz-help {
 	case system
 		echo 'ryz system name'
 	case shell
-		echo 'ryz shell (exit returns to rc, type help workspaces for examples)'
+		echo 'ryz shell (exit returns to rc, type help commands for examples)'
 		echo 'ryz shell -i (interactive ANSI console, exit restores rc)'
 	case script
 		echo 'ryz script FILE'
 	case cmd
 		echo 'ryz cmd LINE'
+		echo 'In ryz shell, type one command per line. Quote paths with spaces.'
+		echo '  create folder PATH | go to PATH | show all files'
+		echo '  find file NAME | copy SOURCE to DESTINATION (new files only)'
+		echo '  show my current workspace | help workspaces'
+		echo '  use PROFILE commands | set build target to PROFILE'
+		echo '  show available tools | explain last error'
+		echo 'Profiles are native, windows, linux and macos.'
 	case run
 		echo 'ryz run [LAUNCHER_ARGS...]'
 	case *
@@ -126,16 +133,75 @@ fn ryz-work-restore {
 		if not status=workspace
 	}
 }
+# Search by literal basename, including names that look like numbers or regexes.
+fn ryz-find-file {
+	ryzneedle=$1 {
+		/bin/walk -f -n 16 | /bin/awk -F/ '
+			("x" $NF) == ("x" ENVIRON["ryzneedle"]) {print; found=1}
+			END {if (!found) exit 1}
+		' || {
+			echo 'no matching file found or search failed' >[1=2]
+			status=search
+		}
+	}
+}
+fn ryz-copy-new {
+	/amd64/bin/ryzwork copy-new $1 $2 || status=copy
+}
+# Probe installed programs without starting them.
+fn ryz-tools {
+	ryztool=() {
+		for(ryztool in rc awk cat cp ls mkdir walk mk pcc git/init git/clone ryzwork ryzline)
+			if(/bin/test -x /bin/^$ryztool) echo $ryztool
+		status=''
+	}
+}
+fn ryz-suggest {
+	echo 'Did you mean "'^$1^'"?' >[1=2]
+	status=syntax
+}
+# Remember a category only. Never keep the command line or error text.
+fn ryz-record-error {
+	switch($"1){
+	case syntax usage directory workspace search copy
+		ryzproblem=$1
+	case *
+		ryzproblem=command
+	}
+	status=$1
+}
+fn ryz-explain {
+	switch($"ryzproblem){
+	case ''
+		echo 'No error recorded in this shell.'
+	case syntax
+		echo 'Check the words and quotes. Type help commands for examples.'
+	case usage
+		echo 'Check the number of arguments and the profile name. Type help commands.'
+	case directory
+		echo 'Check that the directory exists and you have access. Quote paths with spaces.'
+	case workspace
+		echo 'Type list workspaces and check the saved directory with show workspace NAME.'
+	case search
+		echo 'Use an exact file name, including its extension. Search covers 16 levels.'
+	case copy
+		echo 'Use a readable file and a new destination name. Existing files are kept.'
+	case *
+		echo 'The command failed. Check its diagnostic, file names and access permissions.'
+	}
+}
 # Translate one complete line before executing any part of it.
 fn ryz-cmd {
 	if(! ~ $#* 1) ryz-usage cmd
 	if not ryzcode=() {
 		ifs='
 ' {ryzcode=`{/bin/echo -n $1 | /bin/awk -v 'dialect='^$"ryzworkflow -f /rc/lib/ryz-translate.awk}}
-		if(~ $#ryzcode 1) eval $ryzcode
+		if(~ $#ryzcode 1) {
+			eval $ryzcode || ryz-record-error $status
+		}
 		if not {
-			echo 'unsupported command syntax for' $"ryzworkflow >[1=2]
-			status=syntax
+			echo 'unsupported command syntax, type help commands' >[1=2]
+			ryz-record-error syntax
 		}
 	}
 }
