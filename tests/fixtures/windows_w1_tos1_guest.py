@@ -126,7 +126,7 @@ def check(image, out, url, runtime):
         'echo CW_CASE_filecap_BEGIN; compact-windows legacy.exe; echo CW_CASE_filecap_END',
         'echo CW_CASE_big_BEGIN; compact-windows -argv big.exe; echo CW_CASE_big_END',
         'ryz open ./plain.exe && echo W1_SMALL_OK',
-        'ryz open ./shell.exe || echo W1_ROUTE_BLOCKED',
+        'ryz plan ./shell.exe && ryz open ./shell.exe && echo W1_ROUTE_OK',
         'ryz app drive windows ./shell.exe && echo W1_EXPLICIT_OK',
         f'for(i in sparse.exe text.bin data.bin entry.exe) hget {url}/$i >$i',
         'dd -if data.bin -of sparse.exe -trunc 0 -bs 512 -seek 16',
@@ -137,12 +137,12 @@ def check(image, out, url, runtime):
         'compact-windows -stdio -sections -argv sparse.exe',
         'echo CW_CASE_entry_BEGIN; compact-windows -sections -argv entry.exe; echo CW_CASE_entry_END']
     log = session(image, commands, out, 'guest', 180, {
-        8: 'W1_SMALL_OK', 9: 'W1_ROUTE_BLOCKED', 10: 'W1_EXPLICIT_OK',
+        8: 'W1_SMALL_OK', 9: 'W1_ROUTE_OK', 10: 'W1_EXPLICIT_OK',
         14: 'W2_PREFIX_DENIED', 15: 'W2_LEGACY_DENIED', 17: STDOUT.decode().strip()})
     if not re.search(rb'(?m)^' + runtime + rb'\s+/amd64/bin/compact-windows$', log):
         raise ValueError('installed runtime changed across reboot')
     for fragment in (f' {big_size} '.encode(), f' {shell_size} '.encode(),
-                     b'Compact PE/Mach-O image exceeds 4 MiB', b' 1073742336 ',
+                     b'mode=prefix ', b' 1073742336 ',
                      b'required PE data exceeds 4 MiB prefix', b'-sections requires -argv'):
         if fragment not in log:
             raise ValueError(f'missing {fragment!r}')
@@ -155,7 +155,7 @@ def check(image, out, url, runtime):
     if results['small'] != sparse['sections']:
         raise ValueError('sparse section execution receipt differs')
     print('TOS1-W2 passed sparse sections, prefix and legacy refusals, terminal stdout and ENDBR64.')
-    print('TOS1-W1 passed 3 direct cases and 3 shell checks, including expected auto-route rejection.')
+    print('TOS1-W1 passed 3 direct cases and 3 shell checks, including automatic prefix routing.')
 
 
 def main(verify=check):

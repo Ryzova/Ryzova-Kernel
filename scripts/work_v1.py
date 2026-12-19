@@ -1,9 +1,64 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Move the entry code of the static saved-IDs fixture without padding RAM."""
+import hashlib
+import plistlib
 import struct
 from pathlib import Path
 from work_pages import build as build_paged
 from work_gui import INITIAL
+from compact_windows_w2 import pe
+from phase9_shell import DIGEST as BUSYBOX_SHA
+
+
+def integration_checks(files, url, out):
+    """Exercise the shared launcher with the same binaries as the native gates."""
+    busybox = (out / 'busybox').read_bytes()
+    if hashlib.sha256(busybox).hexdigest() != BUSYBOX_SHA:
+        raise ValueError('K1.3 BusyBox digest mismatch')
+    (files / 'k13-busybox').write_bytes(busybox)
+    (files / 'k13-info').write_bytes(plistlib.dumps(
+        {'CFBundleExecutable': 'සිංහල 42'}, fmt=plistlib.FMT_BINARY))
+    (files / 'k13-excess').write_bytes(b'x'*65537)
+    plain = pe(bytes.fromhex('31c0 c3'))
+    header = bytearray(plain[:512])
+    struct.pack_into('<I', header, 0x188+20, 8 << 20)
+    (files / 'k13-header').write_bytes(header)
+    (files / 'k13-code').write_bytes(plain[512:])
+    (files / 'k13-plain').write_bytes(plain)
+    commands = []
+    for level in (3, 5, 6):
+        fixture = f'tos1_t{level}_guest.rc'
+        (files / fixture).write_bytes((Path('tests') / fixture).read_bytes())
+        commands.append(f'hget {url}/{fixture} >/tmp/{fixture} && . /tmp/{fixture} || exit t{level}')
+    return commands + [
+        '@{',
+        'mkdir /tmp/k13 && cd /tmp/k13 || exit setup',
+        f'hget {url}/k13-plain >prefix && hget {url}/k13-header >sparse && hget {url}/k13-code >code || exit pe',
+        'dd -if code -of prefix -bs 512 -seek 16384 -trunc 0 || exit overlay',
+        'dd -if code -of sparse -bs 512 -seek 16384 -trunc 0 || exit section',
+        'ryz plan prefix >plan && grep mode=prefix plan && ryz open prefix || exit prefix',
+        'ryz plan sparse >plan && grep mode=sections plan && ryz open sparse || exit sections',
+        'echo K11_PE_OK',
+        'mkdir -p Filter.app/Contents/MacOS || exit layout',
+        f'hget {url}/k13-info >Filter.app/Contents/Info.plist || exit metadata',
+        'if(ryz plan Filter.app) exit missing',
+        "cp /tmp/u1-macos 'Filter.app/Contents/MacOS/සිංහල 42' || exit bundle",
+        'ryz plan --stdin Filter.app >plan && grep mode=bundle plan && grep stdin=65536 plan || exit plan',
+        'if(ryz app drive windows Filter.app) exit target',
+        f'hget {url}/k13-busybox >busybox && sha1sum -2 256 busybox | grep {BUSYBOX_SHA} || exit busybox',
+        f'hget {url}/k13-excess >excess || exit get',
+        'for(app in busybox /tmp/u1-windows Filter.app){',
+        '    if(ryz open --stdin $app <excess >denied >[2]error) exit overflow',
+        '    grep -s exceeds error && ! test -s denied || exit partial',
+        '}',
+        'echo K13_DENIED_OK',
+        """echo '{"items":[2,3,5]}' >input && echo 10 >expected || exit fixture""",
+        'ryz open --stdin busybox cat <input | ryz open --stdin /tmp/u1-windows -b -c .items | ryz open --stdin Filter.app -c add >sum || exit pipe',
+        'cmp expected sum && echo K12_PIPE_OK || exit result',
+        'echo recovered >expected && ryz open /tmp/built-linux recovered >result && cmp expected result || exit recovery',
+        'echo K13_RETURN_OK',
+        '} || exit integration',
+    ]
 
 
 def split_elf(data, offset):

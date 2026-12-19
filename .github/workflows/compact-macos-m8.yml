@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'tests/test_tos1_m*.py'
       - 'scripts/compact_c2_*.py'
       - 'scripts/compact_c3_*.py'
       - 'scripts/compact_c1_jq_contract.py'
@@ -14,6 +15,7 @@ on:
       - '.github/workflows/compact-macos-m8.yml'
   pull_request:
     paths:
+      - 'tests/test_tos1_m*.py'
       - 'scripts/compact_c2_*.py'
       - 'scripts/compact_c3_*.py'
       - 'scripts/compact_c1_jq_contract.py'
@@ -66,6 +68,10 @@ jobs:
         with:
           pattern: macos-m8-jq-*
           path: references
+      - name: Test bundle selection and bounded input with both jq images
+        env:
+          MAC_M8_REFERENCES: references
+        run: python3 -m unittest discover -s tests -p 'test_tos1_m*.py' -v
       - name: Measure M6 admission against both pinned Mach-O files
         shell: bash
         run: |

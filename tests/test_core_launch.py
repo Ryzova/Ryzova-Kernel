@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """K1 policy, preview and exact interpreter argv. Real execution runs in U1."""
 from pathlib import Path
+import plistlib
 import struct
 import subprocess
 import tempfile
@@ -115,8 +116,84 @@ class LaunchTest(unittest.TestCase):
             self.assertEqual(self.vector('--paged', n, self.elf, 'x'),
                              [BIN+'compact-linux', '--paged', n, './'+self.elf, 'x'])
 
+    def test_opt_in_stdin_is_a_launcher_option_only_before_the_image(self):
+        self.assertEqual(self.vector('--stdin', self.elf, 'cat'),
+                         [BIN+'compact-linux', '--paged-stdin', '16', './'+self.elf, 'cat'])
+        self.assertEqual(self.vector('--paged', '1', '--stdin', self.elf)[1:3],
+                         ['--paged-stdin', '1'])
+        self.assertEqual(self.vector('--stdin', self.mac, '-c', 'add'),
+                         [BIN+'compact-macos-m8', '--stdin', './'+self.mac, '--',
+                          './'+self.mac, '-c', 'add'])
+        self.assertEqual(self.vector('--stdin', self.pe, '-b'), [
+            BIN+'compact-windows', '-stdio', '-stdin', '-P', 'trace', '-b', '16777216',
+            '-a', '0x9fff881b', '-A', '0xfffffffe', '-g', '2:0xffffffff',
+            '-g', '3:0x011fffff', '-argv', './'+self.pe, '-b'])
+        for image in (self.elf, self.pe, self.mac):
+            self.assertEqual(self.vector(image, '--stdin'), self.vector(image)+['--stdin'])
+            with tempfile.TemporaryFile() as source:
+                source.write(b'secret')
+                source.seek(0)
+                plan = subprocess.check_output([self.work, 'plan', 'auto', '--stdin', image],
+                                               cwd=self.d, stdin=source, timeout=5)
+                self.assertEqual(source.tell(), 0)
+            self.assertIn(b' stdin=65536 ', plan)
+            self.assertNotIn(image.encode(), plan)
+
+    def test_large_pe_routes_by_extent_without_reading_gaps(self):
+        path = self.d/'sparse'
+        data = bytearray((self.d/self.pe).read_bytes())
+        struct.pack_into('<I', data, 128+24+60, 512)
+        for offset, size, mode in [(512, 512, 'prefix'), (1 << 30, 512, 'sections'),
+                                   (1 << 30, 513, None), (512, 4 << 20, None), (80, 1, None)]:
+            struct.pack_into('<II', data, 128+24+240+16, size, offset)
+            with path.open('wb') as f:
+                f.write(data)
+                f.truncate((1 << 30)+512)
+            plan = self.invoke(self.work, 'plan', 'auto', path, ok=bool(mode))
+            if mode:
+                self.assertIn(('mode='+mode+' ').encode(), plan.stdout)
+                v = self.vector('--stdin', path, '-sections')
+                self.assertEqual('-sections' in v[:v.index('-argv')], mode == 'sections')
+                self.assertEqual(v[-1], '-sections')
+
+    def test_bundle_selects_real_executable_before_planning(self):
+        name = 'Filter kit.app'
+        contents = self.d/name/'Contents'
+        folder = contents/'MacOS'
+        folder.mkdir(parents=True)
+        plist = contents/'Info.plist'
+        app = folder/'සිංහල 42'
+        app.write_bytes((self.d/self.mac).read_bytes())
+        for fmt in (plistlib.FMT_XML, plistlib.FMT_BINARY):
+            plist.write_bytes(plistlib.dumps({'CFBundleExecutable': app.name}, fmt=fmt))
+            self.assertIn(b'target=macos format=Mach-O64 cpu=amd64 mode=bundle ',
+                          self.invoke(self.work, 'plan', 'auto', name).stdout)
+            self.assertEqual(self.vector('--stdin', name, 'add'),
+                             [BIN+'compact-macos-m8', '--stdin', './'+name, '--', './'+name, 'add'])
+            self.invoke(self.probe, 'linux', name, ok=False)
+        for wrong in (self.pe, self.elf, 'short'):
+            app.write_bytes((self.d/wrong).read_bytes())
+            self.invoke(self.work, 'route', name, ok=False)
+        app.unlink()
+        app.symlink_to(self.d/self.mac)
+        self.invoke(self.probe, 'auto', name, ok=False)
+        plist.write_bytes(plistlib.dumps({'CFBundleExecutable': '../mac'}))
+        self.invoke(self.work, 'inspect', name, ok=False)
+
+    def test_utf16_environment_limit_and_strict_utf8(self):
+        value = 'ස'*253+'🧭'
+        vector = self.vector('--env', 'COLOR', value, self.pe)
+        self.assertEqual(vector[vector.index('-env')+2], value)
+        for bad in (value+'!', b'\xc0\x80', b'\xed\xa0\x80', b'\xf0\x9f'):
+            self.invoke(self.probe, 'auto', '--env', 'COLOR', bad, self.pe, ok=False)
+
     def test_denials_match_preview_and_recover(self):
         bad = [
+            ['--stdin', '--stdin', self.pe], ['--stdin', '--env', 'K', 'v', self.pe],
+            ['--gui', '--stdin', self.mac], ['--stdin', 'dynamic'],
+            ['--stdin', '--read-dir', 'data dir', self.elf],
+            ['--stdin', '--read-file', 'in', 'data dir/input', self.mac],
+            ['--stdin', '--libs', 'lib dir', 'dynamic'], ['--stdin', '--paged', '1', self.pe],
             [], ['--'], ['--env', 'A'], ['--read-file', 'alias'], ['--libs'], ['--read-dir'],
             ['--unknown', self.elf], ['short'], ['missing'], ['data dir'],
             ['--gui', '--tty', self.elf], ['--env', 'KEY', 'val', '--gui', self.pe],
