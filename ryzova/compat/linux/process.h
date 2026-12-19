@@ -35,6 +35,7 @@ typedef struct RyzLinuxMemory {
     unsigned char pages[RYZ_PROCESS_MAX_SPAN / RYZ_PAGE];
     /* Optional sparse backend. No contiguous arena is exposed in this mode. */
     void *pager;
+    /* A NULL buffer asks only for a permission check, including R|W. */
     int (*transfer)(void *,uint64_t,unsigned char *,size_t,unsigned int);
 } RyzLinuxMemory;
 typedef struct RyzProcessArgs {

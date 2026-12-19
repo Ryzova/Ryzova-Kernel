@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef RYZ_PAGED_RUNNER_H
 #define RYZ_PAGED_RUNNER_H
-#include "pager.h"
+#include "paged_abi.h"
 
 static uint64_t
-pg_stack(PgSpace *s,int argc,char **argv)
+pg_stack(PgSpace *s,int argc,char **argv,const unsigned char *header,RyzElf64Plan *plan)
 {
-    uint64_t words[RYZ_PROCESS_ARGS+8],sp=RYZ_STACK_TOP;
+    uint64_t words[RYZ_PROCESS_ARGS+23],sp=RYZ_STACK_TOP,off,delta;
+    RyzElf64Segment *r;
+    unsigned j,count;
     size_t n;
     int i;
     if(argc<1 || argc>(int)RYZ_PROCESS_ARGS)return 0;
@@ -19,11 +21,30 @@ pg_stack(PgSpace *s,int argc,char **argv)
         if(!pg_transfer(s,sp,(unsigned char *)argv[i],n,RYZ_WRITE))return 0;
         words[i+1]=sp;
     }
-    /* argv terminator, empty env, AT_PAGESZ, AT_NULL. AMD64 little endian. */
-    words[argc+3]=6;
-    words[argc+4]=RYZ_PAGE;
-    sp=(sp-sizeof words)&~UINT64_C(15);
-    if(!pg_transfer(s,sp,(unsigned char *)words,sizeof words,RYZ_WRITE))return 0;
+    /* argv terminator and empty env precede the AMD64 auxiliary vector.
+     * The ELF planner checked e_phoff, e_phnum and 56-byte entries. Advertise
+     * AT_PHDR only if the entire table is readable from a loaded segment. */
+    n=argc+3;
+    memcpy(&off,header+32,8);
+    count=header[56]+256U*header[57];
+    for(j=0;j<plan->load_count;j++){
+        r=&plan->loads[j];
+        if(!(r->flags&RYZ_READ) || off<r->file_offset)continue;
+        delta=off-r->file_offset;
+        if(delta>r->file_bytes || count*56U>r->file_bytes-delta)continue;
+        words[n++]=3;words[n++]=r->address+delta;
+        words[n++]=4;words[n++]=56;
+        words[n++]=5;words[n++]=count;
+        break;
+    }
+    words[n++]=6;words[n++]=RYZ_PAGE;
+    words[n++]=9;words[n++]=plan->entry;
+    for(j=11;j<=14;j++){
+        words[n++]=j;words[n++]=PG_ID;
+    }
+    n=(n+2)*sizeof words[0]; /* AT_NULL */
+    sp=(sp-n)&~UINT64_C(15);
+    if(!pg_transfer(s,sp,(unsigned char *)words,n,RYZ_WRITE))return 0;
     return sp;
 }
 
@@ -82,9 +103,12 @@ paged_run(int argc,char **argv,RyzLinuxWrite out)
        pg_init(&space,&pool,&plan,&src)){
         memset(process,0,sizeof *process);
         process->write_output=out;
+        process->ns.pid=process->ns.uid=process->ns.gid=PG_ID;
+        process->job_call=pg_process_call;
+        process->job_context=&space;
         mem.pager=&space;
         mem.transfer=pg_transfer;
-        sp=pg_stack(&space,argc-3,argv+3);
+        sp=pg_stack(&space,argc-3,argv+3,header,&plan);
         if(sp)status=ryz_cpu_run(process,&mem,plan.entry,sp,&result);
         pg_drop(&space);
     }
