@@ -7,6 +7,18 @@
 #endif
 enum { WorkPath=1024, WorkRecord=1152 };
 
+/* Keep diagnostics out of the list and three-line show protocols. */
+static int
+workspace_error(char *subject,char *reason)
+{
+#ifdef RYZ_PLAN9
+    sysfatal("%s: %s",subject,reason);
+#else
+    fprintf(stderr,"ryzwork: %s: %s\n",subject,reason);
+    return 0;
+#endif
+}
+
 static int
 workspace_name(char *name)
 {
@@ -65,18 +77,20 @@ workspace_list(char *dir)
 }
 
 static int
-workspace_save(char *path,char *workflow,char *target)
+workspace_save(char *path,char *name,char *workflow,char *target)
 {
     char cwd[WorkPath],record[WorkRecord];
     int fd,n,ok;
 
-    if(!workspace_target(workflow) || !workspace_target(target))return 0;
+    if(!workspace_target(workflow) || !workspace_target(target))
+        return workspace_error(name,"invalid workflow or build target");
 #ifdef RYZ_PLAN9
-    if(!getwd(cwd,sizeof cwd))return 0;
+    if(!getwd(cwd,sizeof cwd))
 #else
-    if(!getcwd(cwd,sizeof cwd))return 0;
+    if(!getcwd(cwd,sizeof cwd))
 #endif
-    if(!workspace_path(cwd))return 0;
+        return workspace_error(name,"cannot read current directory");
+    if(!workspace_path(cwd))return workspace_error(name,"invalid workspace directory");
     strcpy(record,"RW1\n");
     strcat(record,workflow);
     strcat(record,"\n");
@@ -87,49 +101,60 @@ workspace_save(char *path,char *workflow,char *target)
     n=strlen(record);
 #ifdef RYZ_PLAN9
     fd=create(path,OWRITE|OEXCL,0600);
+    if(fd<0 && access(path,AEXIST)==0)
 #else
     fd=open(path,O_WRONLY|O_CREAT|O_EXCL,0600);
+    if(fd<0 && errno==EEXIST)
 #endif
-    if(fd<0)return 0;
+        return workspace_error(name,"workspace already exists, choose a new name");
+    if(fd<0)return workspace_error(name,"cannot create workspace in $home/.ryz-work");
     ok=write(fd,record,n)==n;
     if(close(fd)<0)ok=0;
-    if(!ok)remove(path);
-    return ok;
+    if(!ok){
+        remove(path);
+        return workspace_error(name,"cannot write workspace record");
+    }
+    return 1;
 }
 
 static int
-workspace_read(char *path)
+workspace_read(char *path,char *name)
 {
     int fd,n=0,k,i;
     char record[WorkRecord],*p,*field[4];
 #ifndef RYZ_PLAN9
     struct stat st;
     fd=open(path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
-    if(fd>=0 && (fstat(fd,&st) || !S_ISREG(st.st_mode))){close(fd);return 0;}
+    if(fd>=0 && (fstat(fd,&st) || !S_ISREG(st.st_mode))){
+        close(fd);
+        return workspace_error(name,"expected a regular workspace file");
+    }
 #else
     fd=open(path,OREAD);
 #endif
-    if(fd<0)return 0;
+    if(fd<0)return workspace_error(name,"cannot open workspace, check ryz work list and permissions");
     while(n<WorkRecord){
         k=read(fd,record+n,WorkRecord-n);
-        if(k<0){close(fd);return 0;}
+        if(k<0){close(fd);return workspace_error(name,"cannot read workspace record");}
         if(!k)break;
         n+=k;
     }
     close(fd);
-    if(n==WorkRecord || !n || memchr(record,0,n))return 0;
+    if(n==WorkRecord || !n || memchr(record,0,n))goto invalid;
     record[n]=0;
     p=record;
     for(i=0;i<4;i++){
         field[i]=p;
         p=strchr(p,'\n');
-        if(!p)return 0;
+        if(!p)goto invalid;
         *p++=0;
     }
     if(*p || strcmp(field[0],"RW1") || !workspace_target(field[1]) ||
-       !workspace_target(field[2]) || !workspace_path(field[3]))return 0;
+       !workspace_target(field[2]) || !workspace_path(field[3]))goto invalid;
     workprint("%s\n%s\n%s\n",field[1],field[2],field[3]);
     return 1;
+invalid:
+    return workspace_error(name,"invalid record, save a new workspace");
 }
 
 /* Return -1 for regular image commands. Create-only saves preserve existing
@@ -137,7 +162,7 @@ workspace_read(char *path)
 static int
 workspace(int argc,char **argv)
 {
-    char *home,path[WorkPath+80];
+    char *home,*subject,path[WorkPath+80];
     int list,save;
 #ifdef RYZ_PLAN9
     int fd;
@@ -148,24 +173,37 @@ workspace(int argc,char **argv)
     list=!strcmp(argv[1],"list");
     save=!strcmp(argv[1],"save");
     if(!list && !save && strcmp(argv[1],"show"))return -1;
-    if(argc!=(list?2:save?5:3) || (!list && !workspace_name(argv[2])))return 0;
+    if(argc!=(list?2:save?5:3))return workspace_error(argv[1],"wrong workspace argument count");
+    subject=list?"cannot list workspaces":argv[2];
+    if(!list && !workspace_name(subject)){
+        /* Suppress unbounded or non-printable input in terminal messages. */
+        if(!*subject || strlen(subject)>48 || strspn(subject,
+           "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-")!=strlen(subject))
+            subject="ryz work";
+        return workspace_error(subject,"invalid workspace name, use 1-48 letters, digits, _ or a non-leading -");
+    }
     home=getenv("home");
-    if(!home || !workspace_path(home))return 0;
+    if(!home || !workspace_path(home))return workspace_error(subject,"expected an absolute $home directory");
     strcpy(path,home);
     strcat(path,"/.ryz-work");
 #ifdef RYZ_PLAN9
     if(access(path,AEXIST)<0){
         fd=create(path,OREAD|OEXCL,DMDIR|0700);
-        if(fd<0)return 0;
+        if(fd<0)goto store_error;
         close(fd);
     }
 #else
-    if(mkdir(path,0700) && errno!=EEXIST)return 0;
-    if(lstat(path,&st) || !S_ISDIR(st.st_mode) || st.st_uid!=geteuid() || (st.st_mode&077))return 0;
+    if(mkdir(path,0700) && errno!=EEXIST)goto store_error;
+    if(lstat(path,&st) || !S_ISDIR(st.st_mode) || st.st_uid!=geteuid() || (st.st_mode&077))goto store_error;
 #endif
-    if(list)return workspace_list(path);
+    if(list){
+        if(!workspace_list(path))goto store_error;
+        return 1;
+    }
     strcat(path,"/");
     strcat(path,argv[2]);
-    if(save)return workspace_save(path,argv[3],argv[4]);
-    return workspace_read(path);
+    if(save)return workspace_save(path,argv[2],argv[3],argv[4]);
+    return workspace_read(path,argv[2]);
+store_error:
+    return workspace_error(subject,"check $home/.ryz-work and its permissions");
 }

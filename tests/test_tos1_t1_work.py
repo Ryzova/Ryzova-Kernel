@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 from phase9_compact_native import fixtures
 
 
-class WorkspaceShellTests(unittest.TestCase):
+class WorkspaceShellCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         yacc = shutil.which('byacc') or shutil.which('yacc')
@@ -50,6 +50,8 @@ class WorkspaceShellTests(unittest.TestCase):
         self.assertEqual(p.returncode == 0, ok, (commands, p.stdout, p.stderr))
         return p
 
+
+class WorkspaceShellTests(WorkspaceShellCase):
     def test_bare_and_scripted_list(self):
         self.assertEqual(self.shell('ryz work list').stdout, '')
         empty = self.shell('ryz work')

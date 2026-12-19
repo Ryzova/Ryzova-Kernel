@@ -54,6 +54,22 @@ function path(s) {
     if (!length(s) || s ~ /^\// || s ~ /[\r\n]/ || (win && s ~ /[:*?]/)) fail()
     return quote("./" s)
 }
+# Standalone workspace phrases share the rc dispatcher's validation.
+# Only the keywords and profiles ignore case. Names remain literal data.
+function workspace(   verb,noun,cmd,j) {
+    verb=tolower(word[1]); noun=tolower(word[2])
+    if (verb=="help" && noun=="workspaces" && n==2) return "ryz help work"
+    if (verb=="list" && noun=="workspaces") cmd="ryz work list"
+    else if (verb=="save" && noun=="workspace") cmd="ryz work save"
+    else if (verb=="show" && noun=="workspace") cmd="ryz work show"
+    else if (verb=="switch" && noun=="to") cmd="ryz work use"
+    else return ""
+    for (j=3;j<=n;j++) {
+        if (kind[j]!="word") fail()
+        cmd=cmd " " quote(j==3 ? word[j] : tolower(word[j]))
+    }
+    return cmd
+}
 function command(   v,first,count,cmd,j,endopts,name,k,a) {
     if (kind[pos]!="word") fail()
     v=word[pos++]; if (win) v=tolower(v)
@@ -102,7 +118,14 @@ function command(   v,first,count,cmd,j,endopts,name,k,a) {
 BEGIN { q=sprintf("%c",39); win=(dialect=="windows") }
 {
     if (NR!=1 || length($0)>8192 || $0 ~ /[\r]/) fail()
+    # A question mark is allowed only in this complete, fixed question.
+    if (tolower($0) ~ /^[ \t]*where[ \t]+am[ \t]+i[?]?[ \t]*$/) {
+        result="ryz-work-here"
+        next
+    }
     line=$0; scan(); if (!n) fail()
+    result=workspace()
+    if (length(result)) next
     pos=1
     while (pos<=n) {
         hasinput=(pos>1)
