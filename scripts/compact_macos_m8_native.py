@@ -5,6 +5,7 @@ import functools
 import hashlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
+import plistlib
 import re
 from pathlib import Path
 import subprocess
@@ -27,6 +28,29 @@ DENIALS = {"missing_grant": INPUT_NAME, "parent_escape": PARENT_ESCAPE}
 
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def bundle_checks(commands, markers, output, url, binaries):
+    """Use the same verified thin images and direct captures after reboot."""
+    from work_v1 import universal
+
+    slices = [(output/binaries[arch][0]).read_bytes() for arch in ('arm64', 'x86_64')]
+    fixtures = {
+        'tos1-info': plistlib.dumps({'CFBundleName': 'Signal & පරීක්ෂණය', 'Options': [True, 42],
+                                     'CFBundleExecutable': 'Engine 42'}),
+        'm8-fat32': universal(slices),
+        'm8-fat64': universal(slices, True),
+    }
+    script = '/sys/src/cmd/compact-m8/macos/tos1_m2_check.rc'
+    expected = {script: sha256(Path('ryzova/compat/macos/tos1_m2_check.rc'))}
+    for name, data in fixtures.items():
+        (output/name).write_bytes(data)
+        expected['/tmp/'+name] = hashlib.sha256(data).hexdigest()
+        commands.append(f'hget {url}/{name} >/tmp/{name} && sha1sum -2 256 /tmp/{name}')
+    commands.append(f'sha1sum -2 256 {script}')
+    markers[len(commands)] = 'TOS1_M2_COMPLETE'
+    commands.append(f'if(rc {script}) echo TOS1_M2_COMPLETE; if not echo TOS1_M2_FAILED $status')
+    return expected
 
 
 def qualify_guest_commit(image, output, binaries, url, setup, program, runner_sha, resource):
@@ -261,6 +285,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
                     commands.append(f'if({launch} >{prefix}.out >[2]{prefix}.err) echo {marker}; if not cat {prefix}.err')
                     commands.append(f'sha1sum -2 256 {prefix}.out {prefix}.err')
             if not sqlite:
+                bundle_hashes = bundle_checks(commands, markers, output, url, binaries)
                 commands.append(f'if(! test -e /tmp/c2m/{CREATED_NAME}) echo M8_C2_CREATED_ABSENT')
                 commands.append(f'sha1sum -2 256 {GUEST_INPUT} {CANARY_PATH}')
             if sqlite:
@@ -401,6 +426,16 @@ def verify(image, bootstrap, references, output, sqlite=False):
         receipt['imported_database_reopened_after_reboot'] = True
         receipt['native_database_commit'] = guest_commit
     else:
+        for path, digest in bundle_hashes.items():
+            if digest_line(run, path) != digest:
+                raise ValueError(f'guest bundle fixture differs: {path}')
+        formats = ['x86_64', 'arm64', 'fat32', 'fat64']
+        for marker in [*('OK '+fmt for fmt in formats), 'BIND_OK', 'RECOVERY_OK']:
+            if not re.search(rb'(?m)^TOS1_M2_' + re.escape(marker.encode()) + rb'\r?$', run):
+                raise ValueError(f'missing native bundle check: {marker}')
+        receipt['tos1_m2'] = dict(formats=formats, sha256=bundle_hashes,
+                                  direct_parity=['version', 'query', 'missing_grant'],
+                                  nested_bind_ignored=True, recovery=True)
         input_digest = hashlib.sha256(INPUT).hexdigest()
         if any(digest_line(run, name) != input_digest for name in ('/tmp/m8-input-original', GUEST_INPUT)):
             raise ValueError('native input digest changed')

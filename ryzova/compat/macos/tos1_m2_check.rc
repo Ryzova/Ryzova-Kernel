@@ -1,0 +1,54 @@
+#!/bin/rc
+# SPDX-License-Identifier: GPL-3.0-only
+# Run after the source-built guest has captured the direct M8 jq cases.
+t=/tmp/tos1-m2-$pid
+app=$t^'/Signal Test.app'
+contents=$app^/Contents
+exe=$contents^'/MacOS/Engine 42'
+info=$contents^/Info.plist
+runner=/amd64/bin/compact-macos-m8
+mkdir $t || exit m2-temp
+mkdir -p $contents^/MacOS || exit m2-layout
+cp /tmp/tos1-info $info || exit m2-info
+echo 'not a Mach-O' >$contents^'/MacOS/Signal Test' || exit m2-decoy
+
+for(fmt in x86_64 arm64 fat32 fat64){
+    ref=/tmp/m8-x86_64
+    if(~ $fmt arm64)
+        ref=/tmp/m8-arm64
+    cp /tmp/m8-$fmt $exe && cmp /tmp/m8-$fmt $exe || exit m2-copy
+    $runner --run $app -- jq --version >$t/out >[2]$t/err || {cat $t/err; exit m2-version}
+    cmp $t/out $ref^-version.out && cmp $t/err $ref^-version.err || exit m2-version-output
+    $runner --run --read-only input.json /tmp/c2m/input.json $app -- jq -c '{count: (.items | length), sum: (.items | add)}' input.json >$t/out >[2]$t/err || {cat $t/err; exit m2-query}
+    cmp $t/out $ref^-query.out && cmp $t/err $ref^-query.err || exit m2-query-output
+    $runner --run $app -- jq -c . input.json >$t/out >[2]$t/err
+    ~ $status *'guest exit 2' || exit m2-denial
+    cmp $t/out $ref^-missing_grant.out && cmp $t/err $ref^-missing_grant.err || exit m2-denial-output
+    cmp $info /tmp/tos1-info && cmp /tmp/m8-$fmt $exe || exit m2-mutated
+    echo TOS1_M2_OK $fmt
+}
+
+# A nested bind must not redirect the lookup, even on the same file server.
+@{
+    rfork n || exit m2-namespace
+    bind /tmp/tos1-info $exe || exit m2-bind
+    cmp /tmp/tos1-info $exe || exit m2-bind-setup
+    $runner --version $app >$t/out || exit m2-bind-launch
+    cmp $ref^-version.out $t/out || exit m2-bind-output
+} || exit m2-isolation
+echo TOS1_M2_BIND_OK
+
+pair='<key>CFBundleExecutable</key><string>Engine 42</string>'
+echo '<plist><dict>'^$pair^$pair^'</dict></plist>' >$info
+if($runner --version $app >$t/out >[2]$t/err)
+    exit m2-duplicate
+grep -s 'duplicate CFBundleExecutable' $t/err && ! test -s $t/out || exit m2-duplicate-diagnostic
+echo '<plist><dict><key>CFBundleExecutable</key><string>../outside</string></dict></plist>' >$info
+if($runner --version $app >$t/out >[2]$t/err)
+    exit m2-traversal
+grep -s 'unsafe CFBundleExecutable' $t/err && ! test -s $t/out || exit m2-traversal-diagnostic
+cp /tmp/tos1-info $info || exit m2-restore
+$runner --query $app /tmp/c2m/input.json >$t/out || exit m2-recovery
+cmp $ref^-query.out $t/out || exit m2-recovery-output
+rm -r $t || exit m2-cleanup
+echo TOS1_M2_RECOVERY_OK

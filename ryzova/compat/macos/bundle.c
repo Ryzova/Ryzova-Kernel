@@ -1,39 +1,57 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
+#ifdef MAC_PLAN9
+#include <u.h>
+#include <libc.h>
+#define MAC_NATIVE_XML
+#else
 #define _POSIX_C_SOURCE 200809L
 #define _FILE_OFFSET_BITS 64
-#include <expat.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 #include "bundle.h"
 
-enum { PlistLimit = 64*1024, MaxDepth = 16, NameLimit = 255 };
+#ifdef MAC_NATIVE_XML
+#define EVENT
+#else
+#include <expat.h>
+#define EVENT XMLCALL
+#endif
+
+enum { MaxDepth = 16 };
 
 /* Dictionary frames alternate between a key and its value. Only the
  * immediate children of the root dictionary can select an executable. */
-enum Frame {
+enum {
     Plist, PlistFull, Dict, WantValue, WantExecutable, Array,
     Key, Scalar, Boolean, Executable
 };
 
-typedef struct {
+typedef struct Metadata Metadata;
+struct Metadata {
+#ifndef MAC_NATIVE_XML
     XML_Parser parser;
+#endif
     const char *error;
-    enum Frame stack[MaxDepth];
+    int stack[MaxDepth];
     unsigned depth, used;
-    char key[NameLimit+1], name[NameLimit+1];
+    char key[NameLimit+1], *name;
     int found;
-} Metadata;
+};
 
 static void
 reject(Metadata *m, const char *error)
 {
     m->error = error;
+#ifndef MAC_NATIVE_XML
     XML_StopParser(m->parser, XML_FALSE);
+#endif
 }
 
+#ifndef MAC_NATIVE_XML
 /* Accept the conventional declaration as a label. Never load its DTD.
  * No external entity handler is installed and internal subsets are banned. */
 static void XMLCALL
@@ -72,11 +90,13 @@ declaration(void *ctx, const char *version, const char *encoding, int standalone
         reject(ctx, "unsupported XML version or encoding");
 }
 
-static void XMLCALL
+#endif
+
+static void EVENT
 start(void *ctx, const char *tag, const char **attributes)
 {
     Metadata *m = ctx;
-    enum Frame *parent, child;
+    int *parent, child;
 
     if(m->depth == MaxDepth){
         reject(m, "XML plist nesting limit exceeded");
@@ -141,11 +161,11 @@ unsupported:
     reject(m, "unsupported XML plist structure");
 }
 
-static void XMLCALL
+static void EVENT
 characters(void *ctx, const char *s, int length)
 {
     Metadata *m = ctx;
-    enum Frame frame;
+    int frame;
     char *out;
     int i;
 
@@ -162,7 +182,7 @@ characters(void *ctx, const char *s, int length)
             }
         return;
     }
-    /* Expat may split text at character references or comments. */
+    /* XML readers may split text at character references or comments. */
     if((unsigned)length > NameLimit-m->used){
         reject(m, "XML plist key or executable too long");
         return;
@@ -172,11 +192,11 @@ characters(void *ctx, const char *s, int length)
     m->used += length;
 }
 
-static void XMLCALL
-end(void *ctx, const char *tag)
+static void EVENT
+finish(void *ctx, const char *tag)
 {
     Metadata *m = ctx;
-    enum Frame frame;
+    int frame;
     (void)tag;
 
     /* An empty element can still deliver its end event after a stop. */
@@ -199,17 +219,14 @@ end(void *ctx, const char *tag)
     }
 }
 
+#ifdef MAC_NATIVE_XML
+#include "bundle_xml.h"
+#else
 static const char *
-parse(Metadata *m, const char *data, unsigned bytes)
+parse_xml(Metadata *m, char *data, unsigned bytes)
 {
-    static const char allowed[] =
-        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ._+-";
     enum XML_Status status;
 
-    if(bytes >= 6 && !memcmp(data, "bplist", 6))
-        return "binary Info.plist unsupported";
-    if(memchr(data, 0, bytes))
-        return "expected UTF-8 XML without NUL bytes";
     m->parser = XML_ParserCreate("UTF-8");
     if(!m->parser)
         return "cannot allocate XML parser";
@@ -218,7 +235,7 @@ parse(Metadata *m, const char *data, unsigned bytes)
     XML_SetStartDoctypeDeclHandler(m->parser, doctype);
     XML_SetSkippedEntityHandler(m->parser, skipped_entity);
     XML_SetProcessingInstructionHandler(m->parser, instruction);
-    XML_SetElementHandler(m->parser, start, end);
+    XML_SetElementHandler(m->parser, start, finish);
     XML_SetCharacterDataHandler(m->parser, characters);
     status = XML_Parse(m->parser, data, bytes, XML_TRUE);
     XML_ParserFree(m->parser);
@@ -226,15 +243,39 @@ parse(Metadata *m, const char *data, unsigned bytes)
         return m->error;
     if(status != XML_STATUS_OK)
         return "malformed or unsupported XML Info.plist";
-    if(!m->found)
-        return "missing top-level CFBundleExecutable";
-    if(!m->name[0] || m->name[0] == ' ' || m->name[strlen(m->name)-1] == ' ' ||
-       !strcmp(m->name, ".") || !strcmp(m->name, "..") ||
-       m->name[strspn(m->name, allowed)])
-        return "unsafe CFBundleExecutable filename";
     return NULL;
 }
+#endif
 
+const char *
+mac_bundle_name(char *data, unsigned bytes, char *name)
+{
+    static const char allowed[] =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ._+-";
+    Metadata m = {0};
+    const char *error;
+
+    if(bytes > PlistLimit)
+        return "Info.plist exceeds 64 KiB";
+    if(bytes >= 6 && !memcmp(data, "bplist", 6))
+        return "binary Info.plist unsupported";
+    if(memchr(data, 0, bytes))
+        return "expected UTF-8 XML without NUL bytes";
+    data[bytes] = 0;
+    m.name = name;
+    error = parse_xml(&m, data, bytes);
+    if(error)
+        return error;
+    if(!m.found)
+        return "missing top-level CFBundleExecutable";
+    if(!name[0] || name[0] == ' ' || name[strlen(name)-1] == ' ' ||
+       !strcmp(name, ".") || !strcmp(name, "..") ||
+       name[strspn(name, allowed)])
+        return "unsafe CFBundleExecutable filename";
+    return 0;
+}
+
+#ifndef MAC_PLAN9
 static const int ReadFlags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY;
 
 static int
@@ -250,7 +291,7 @@ regular(int dir, const char *name)
 }
 
 static const char *
-metadata(int contents, Metadata *m)
+metadata(int contents, char *name)
 {
     int fd;
     char *data;
@@ -269,12 +310,10 @@ metadata(int contents, Metadata *m)
     while(used <= PlistLimit && (n = read(fd, data+used, PlistLimit+1-used)) > 0)
         used += n;
     close(fd);
-    if(used > PlistLimit)
-        error = "Info.plist exceeds 64 KiB";
-    else if(n < 0)
+    if(n < 0)
         error = "cannot read Info.plist";
     else
-        error = parse(m, data, used);
+        error = mac_bundle_name(data, used, name);
     free(data);
     return error;
 }
@@ -282,7 +321,7 @@ metadata(int contents, Metadata *m)
 int
 mac_bundle_open(const char *path, const char **error)
 {
-    Metadata m = {0};
+    char name[NameLimit+1];
     struct stat st;
     int root, contents, macos, fd;
     size_t len = strlen(path);
@@ -319,7 +358,7 @@ mac_bundle_open(const char *path, const char **error)
         *error = "cannot open bundle Contents";
         return -1;
     }
-    *error = metadata(contents, &m);
+    *error = metadata(contents, name);
     if(*error){
         close(contents);
         return -1;
@@ -330,9 +369,10 @@ mac_bundle_open(const char *path, const char **error)
         *error = "cannot open Contents/MacOS";
         return -1;
     }
-    fd = regular(macos, m.name);
+    fd = regular(macos, name);
     close(macos);
     if(fd < 0)
         *error = "cannot open regular bundle executable";
     return fd;
 }
+#endif

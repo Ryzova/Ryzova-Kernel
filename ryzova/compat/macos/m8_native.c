@@ -6,6 +6,7 @@
 #include <ryzdisplay.h>
 extern int (*cw_present)(const unsigned char *,unsigned int);
 #include "universal.h"
+#include "bundle.h"
 
 static unsigned char *
 read_file(char *path, unsigned int *size, unsigned int limit, int empty_ok)
@@ -24,6 +25,11 @@ read_file(char *path, unsigned int *size, unsigned int limit, int empty_ok)
         sysfatal("allocate bounded file buffer");
     if(!empty_ok){
         d=dirfstat(fd);
+        if(d && (d->mode&DMDIR)){
+            mac_bundle_select(path, fd, d);
+            free(d);
+            d=dirfstat(fd);
+        }
         if(!d || d->length<0 || (d->mode&DMDIR))sysfatal("invalid Mach-O file");
         selected=fat_select(fd,d->length,limit,&base,&size64);
         free(d);
@@ -97,12 +103,12 @@ main(int argc, char **argv)
             at += 4;
         }
         if(argc-at<3 || strcmp(argv[at+1], "--") || !argv[at+2][0])
-            sysfatal("expected MACH-O -- ARGV0 [ARG ...]");
+            sysfatal("expected MACH-O|BUNDLE.app -- ARGV0 [ARG ...]");
         image_path = argv[at];
         guest_argc = argc-at-2;
         guest_argv = (const char *const *)(argv+at+2);
     }else
-        sysfatal("usage: compact-macos-m8 --run [--read-only NAME FILE | --database NAME DIR | --database-journal NAME DIR BARRIER] MACH-O -- ARGV0 [ARG ...]");
+        sysfatal("usage: compact-macos-m8 --run [--read-only NAME FILE | --database NAME DIR | --database-journal NAME DIR BARRIER] MACH-O|BUNDLE.app -- ARGV0 [ARG ...]");
     image = read_file(image_path, &image_bytes, Mac8Limit, 0);
     if(image_bytes<4 || memcmp(image,"\xcf\xfa\xed\xfe",4))
         sysfatal("expected 64-bit little-endian Mach-O");

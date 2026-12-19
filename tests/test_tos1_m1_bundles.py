@@ -61,6 +61,8 @@ def echo_image():
 
 
 class Bundles(unittest.TestCase):
+    xml_flags = ('-lexpat',)
+
     @classmethod
     def setUpClass(cls):
         folder = tempfile.TemporaryDirectory()
@@ -73,7 +75,7 @@ class Bundles(unittest.TestCase):
             '-fsanitize=undefined', '-fno-sanitize-recover=all',
             *(mac / (s+'.c') for s in 'bundle bundle_runner m8_image m8_heap m8_fma m8_start'.split()),
             *(win / (s+'.c') for s in 'cpu loader api crt sync_objects files'.split()),
-            '-lexpat', '-o', cls.runner,
+            *cls.xml_flags, '-o', cls.runner,
         ], check=True)
         cls.thin = echo_image()
 
@@ -220,7 +222,7 @@ class Bundles(unittest.TestCase):
         library = self.root / 'bundle.so'
         subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-pedantic',
                         '-fPIC', '-shared', ROOT / 'ryzova/compat/macos/bundle.c',
-                        '-lexpat', '-o', library], check=True)
+                        *self.xml_flags, '-o', library], check=True)
         resolve = ctypes.CDLL(str(library)).mac_bundle_open
         resolve.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_char_p)]
         resolve.restype = ctypes.c_int
