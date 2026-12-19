@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #endif
 #define RYZ_STACK_TOP UINT64_C(0x00007ffffff00000)
+#define PG_ANON_MAX 16U
 typedef struct PgPool PgPool;
 typedef struct PgFrame PgFrame;
 typedef struct PgSlot PgSlot;
@@ -26,22 +27,27 @@ struct PgSlot {
 struct PgSpace {
     PgPool *pool;
     RyzElf64Source source;
-    RyzElf64Segment ranges[RYZ_ELF64_MAX_LOAD+1];
-    unsigned count,buckets,hand;
+    /* Immutable image, stack, heap, then private maps in address order. */
+    RyzElf64Segment ranges[RYZ_ELF64_MAX_LOAD+2+PG_ANON_MAX];
+    unsigned count,buckets,hand,heap;
+    uint64_t brk,ceiling;
     PgSlot **table;
 };
 
 static int
 pg_init(PgSpace *s,PgPool *pool,RyzElf64Plan *plan,RyzElf64Source *source)
 {
-    RyzElf64Segment *stack;
+    RyzElf64Segment *stack,*heap;
+    uint64_t available=UINT64_C(4112)*1024*1024;
     unsigned i;
     memset(s,0,sizeof *s);
-    if(!pool->limit || !source->read || plan->load_count>RYZ_ELF64_MAX_LOAD)return 0;
+    if(!pool->limit || !source->read || !plan->load_count ||
+       plan->load_count>RYZ_ELF64_MAX_LOAD || plan->mapped_bytes>available)return 0;
     s->source=*source;
     s->pool=pool;
     for(i=0;i<plan->load_count;i++){
         if(plan->loads[i].map_end>RYZ_STACK_TOP-RYZ_PROCESS_STACK-RYZ_PAGE)return 0;
+        if(plan->loads[i].map_end>s->brk)s->brk=plan->loads[i].map_end;
         s->ranges[i]=plan->loads[i];
     }
     stack=&s->ranges[i];
@@ -49,7 +55,15 @@ pg_init(PgSpace *s,PgPool *pool,RyzElf64Plan *plan,RyzElf64Source *source)
     stack->map_start=stack->address=RYZ_STACK_TOP-RYZ_PROCESS_STACK;
     stack->memory_bytes=RYZ_PROCESS_STACK;
     stack->flags=RYZ_READ|RYZ_WRITE;
-    s->count=i+1;
+    s->heap=i+1;
+    heap=&s->ranges[s->heap];
+    heap->address=heap->map_start=heap->map_end=s->brk;
+    heap->flags=RYZ_READ|RYZ_WRITE;
+    s->count=s->heap+1;
+    available-=plan->mapped_bytes;
+    if(available>RYZ_PROCESS_MAX_SPAN)available=RYZ_PROCESS_MAX_SPAN;
+    s->ceiling=s->brk+available;
+    if(s->ceiling>stack->address-RYZ_PAGE)s->ceiling=stack->address-RYZ_PAGE;
     s->buckets=pool->limit<65536?pool->limit:65536;
     s->table=malloc(s->buckets*sizeof *s->table);
     if(!s->table)return 0;
@@ -168,19 +182,33 @@ pg_fault(PgSpace *s,RyzElf64Segment *r,uint64_t page,int writing,uint64_t lo,uin
     return f;
 }
 
+static RyzElf64Segment *
+pg_range(PgSpace *s,uint64_t pos,size_t n,unsigned rights)
+{
+    RyzElf64Segment *r;
+    unsigned j;
+    for(j=0;j<s->count;j++){
+        r=&s->ranges[j];
+        if(pos>=r->address && n<=r->memory_bytes &&
+           pos-r->address<=r->memory_bytes-n && (r->flags&rights)==rights)return r;
+    }
+    return NULL;
+}
+
 /* One instruction operand or at most a page of I/O. Preflight both pages
  * before committing any data. Byte ranges exclude segment alignment slack. */
 static int
 pg_transfer(void *opaque,uint64_t at,unsigned char *data,size_t n,unsigned rights)
 {
     PgSpace *s=opaque;
-    RyzElf64Segment *range[2],*r;
+    RyzElf64Segment *range[2];
     PgFrame *f[2];
     uint64_t lo,hi,pos;
     size_t part[2],offset;
-    unsigned i,j,k;
+    unsigned i,k;
     if(!n || n>RYZ_PAGE || at>UINT64_MAX-n ||
-       (rights!=RYZ_WRITE && rights!=RYZ_READ && rights!=RYZ_EXEC))return 0;
+       (rights!=RYZ_WRITE && rights!=RYZ_READ && rights!=RYZ_EXEC &&
+        (data || rights!=(RYZ_READ|RYZ_WRITE))))return 0;
     offset=(size_t)(at%RYZ_PAGE);
     lo=at-offset;
     hi=(at+n-1)/RYZ_PAGE*RYZ_PAGE;
@@ -189,13 +217,10 @@ pg_transfer(void *opaque,uint64_t at,unsigned char *data,size_t n,unsigned right
     part[1]=n-part[0];
     for(i=0;i<k;i++){
         pos=i?hi:at;
-        for(j=0;j<s->count;j++){
-            r=&s->ranges[j];
-            if(pos>=r->address && pos+part[i]<=r->address+r->memory_bytes && (r->flags&rights))break;
-        }
-        if(j==s->count)return 0;
-        range[i]=r;
+        range[i]=pg_range(s,pos,part[i],rights);
+        if(!range[i])return 0;
     }
+    if(!data)return 1; /* Permission probe only. No faults or COW. */
     for(i=0;i<k;i++){
         f[i]=pg_fault(s,range[i],i?hi:lo,rights==RYZ_WRITE,lo,hi);
         if(!f[i])return 0;

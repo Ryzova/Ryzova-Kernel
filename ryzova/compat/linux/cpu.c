@@ -449,29 +449,48 @@ static int paged_call(Cpu *c)
     return RYZ_VM_OK;
 }
 
+/* Only for permission checks. Paged loads and stores still use transfer. */
+static int operand_access(RyzLinuxMemory *m,uint64_t at,unsigned size,unsigned rights)
+{
+    if(m->pager)return m->transfer(m->pager,at,NULL,size,rights);
+    return ryz_memory_access(m,at,size,rights);
+}
+
 static int guest_syscall(Cpu *c)
 {
     RyzLinuxRegs r;
     uint64_t nr=c->r[0], value;
     int64_t answer;
-    if(c->m->pager)return paged_call(c);
     if(nr==158 || nr==218){
         answer=-22;
         if(nr==218){
-            if(c->r[7]==0 || ryz_memory_access(c->m,c->r[7],4,RYZ_WRITE)){
+            if(c->r[7]==0 || operand_access(c->m,c->r[7],4,RYZ_WRITE)){
                 c->tid_address=c->r[7]; answer=(int64_t)c->p->ns.pid;
             }else answer=-14;
         }else if(c->r[7]==0x1002 || c->r[7]==0x1001){
             value=c->r[6];
-            if(value==0 || ryz_memory_access(c->m,value,1,RYZ_READ)){
+            if(value==0 || operand_access(c->m,value,1,RYZ_READ)){
                 if(c->r[7]==0x1002)c->fsbase=value;else c->gsbase=value;
                 answer=0;
             }else answer=-1;
         }else if(c->r[7]==0x1003 || c->r[7]==0x1004){
-            if(ryz_memory_access(c->m,c->r[6],8,RYZ_WRITE)){
+            if(operand_access(c->m,c->r[6],8,RYZ_WRITE)){
                 store(c,c->r[6],8,c->r[7]==0x1003?c->fsbase:c->gsbase); answer=0;
             }else answer=-14;
         }
+        c->r[1]=c->cur;c->r[11]=c->flags;c->r[0]=(uint64_t)answer;
+        c->result->syscall_count++;
+        return RYZ_VM_OK;
+    }
+    if(c->m->pager){
+        int state=paged_call(c);
+        if(state!=RYZ_VM_SYSCALL_UNSUPPORTED || !c->p->job_call)return state;
+        /* The sparse runner supplies its own closed set of process calls.
+         * Never fall through to the contiguous-arena dispatcher. */
+        r.rax=nr;r.rdi=c->r[7];r.rsi=c->r[6];r.rdx=c->r[2];
+        r.r10=c->r[10];r.r8=c->r[8];r.r9=c->r[9];
+        state=c->p->job_call(c->p->job_context,c,&r,&answer);
+        if(state!=RYZ_VM_OK)return state;
         c->r[1]=c->cur;c->r[11]=c->flags;c->r[0]=(uint64_t)answer;
         c->result->syscall_count++;
         return RYZ_VM_OK;
@@ -628,7 +647,7 @@ opcode:
         if(op==0x86)size=1;
         rm=decode(c,&reg,&group,size);rr=regop(c,reg,size);
         if(locked && rm.reg>=0)return RYZ_VM_OPCODE_UNSUPPORTED;
-        if(rm.reg<0 && !ryz_memory_access(c->m,address(c,rm)+c->segment,size,RYZ_READ|RYZ_WRITE))return RYZ_VM_MAP_ERROR;
+        if(rm.reg<0 && !operand_access(c->m,address(c,rm)+c->segment,size,RYZ_READ|RYZ_WRITE))return RYZ_VM_MAP_ERROR;
         a=get(c,rm,size);b=get(c,rr,size);
         if(!c->fault){put(c,rm,size,b);put(c,rr,size,a);}
     }
@@ -838,11 +857,34 @@ opcode:
             for(n=0;n<size;n++){v=(v<<8)|(a&255);a>>=8;}
             put(c,rr,size,v);
         }
+        else if(op2==0xa4 || op2==0xa5 || op2==0xac || op2==0xad){
+            /* SHLD/SHRD, used by musl smoothsort for a two-word bitmap. */
+            rm=decode(c,&reg,&group,size);
+            n=size*8;
+            count=(unsigned)((op2&1)?c->r[1]:fetch(c,1))&(size==8?63:31);
+            if(c->fault)return RYZ_VM_MAP_ERROR;
+            if(count>n)return RYZ_VM_OPCODE_UNSUPPORTED; /* undefined for word */
+            a=get(c,rm,size);b=get(c,regop(c,reg,size),size);
+            if(c->fault)return RYZ_VM_MAP_ERROR;
+            if(count){
+                if(op2&8){
+                    v=(a>>count)|(b<<(n-count));
+                    saved=a>>(count-1);
+                }else{
+                    v=(a<<count)|(b>>(n-count));
+                    saved=a>>(n-count);
+                }
+                v=resultflags(c,v,size);
+                if(saved&1)c->flags|=CF;
+                if(count==1 && ((v^a)>>(n-1)))c->flags|=OF;
+                put(c,rm,size,v);
+            }else if(rm.reg>=0 && size==4)put(c,rm,size,a);
+        }
         else if(op2==0xc0 || op2==0xc1){
             if(op2==0xc0)size=1;
             rm=decode(c,&reg,&group,size);rr=regop(c,reg,size);
             if(locked && rm.reg>=0)return RYZ_VM_OPCODE_UNSUPPORTED;
-            if(rm.reg<0 && !ryz_memory_access(c->m,address(c,rm)+c->segment,size,RYZ_READ|RYZ_WRITE))return RYZ_VM_MAP_ERROR;
+            if(rm.reg<0 && !operand_access(c->m,address(c,rm)+c->segment,size,RYZ_READ|RYZ_WRITE))return RYZ_VM_MAP_ERROR;
             a=get(c,rm,size);b=get(c,rr,size);
             if(!c->fault){v=arithmetic(c,0,a,b,size);put(c,rr,size,a);put(c,rm,size,v);}
         }
@@ -850,7 +892,7 @@ opcode:
             if(op2==0xb0)size=1;
             rm=decode(c,&reg,&group,size);
             if(locked && rm.reg>=0)return RYZ_VM_OPCODE_UNSUPPORTED;
-            if(rm.reg<0 && !ryz_memory_access(c->m,address(c,rm)+c->segment,size,RYZ_WRITE))return RYZ_VM_MAP_ERROR;
+            if(rm.reg<0 && !operand_access(c->m,address(c,rm)+c->segment,size,RYZ_WRITE))return RYZ_VM_MAP_ERROR;
             a=get(c,regop(c,0,size),size);b=get(c,rm,size);
             if(!c->fault){
                 arithmetic(c,7,a,b,size);
@@ -889,7 +931,7 @@ opcode:
             if(rm.reg>=0)memcpy(bytes,c->xmm[rm.reg]+half,8);
             else{
                 a=address(c,rm)+c->segment;
-                if(op2!=0x6c && ((a&15) || !ryz_memory_access(c->m,a,16,RYZ_READ)))return RYZ_VM_MAP_ERROR;
+                if(op2!=0x6c && ((a&15) || !operand_access(c->m,a,16,RYZ_READ)))return RYZ_VM_MAP_ERROR;
                 v=load(c,a+half,8,RYZ_READ);
                 for(count=0;count<8;count++)bytes[count]=(unsigned char)(v>>(count*8));
             }
@@ -1101,7 +1143,9 @@ int ryz_cpu_run(RyzLinuxProcess *p,RyzLinuxMemory *m,uint64_t entry,uint64_t sta
     ryz_cpu_init(&c,p,m,entry,stack,result);
     for(;;){
         rv=ryz_cpu_tick(&c);if(rv!=RYZ_VM_OK)return rv;
-        if(p->exited){if(c.tid_address && ryz_memory_access(m,c.tid_address,4,RYZ_WRITE))store(&c,c.tid_address,4,0);
+        if(p->exited){
+            if(c.tid_address && operand_access(m,c.tid_address,4,RYZ_WRITE))
+                store(&c,c.tid_address,4,0);
             result->exited=1;result->exit_status=p->exit_status;return RYZ_VM_OK;}
     }
 }
