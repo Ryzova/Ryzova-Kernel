@@ -13,7 +13,8 @@ def check(target):
     if hashlib.sha256(source.read_bytes()).hexdigest() != record['source_sha256']:
         raise ValueError('W11 native source mismatch')
     commands = {
-        'windows': ['clang', source, '-o', 'signal.exe', '-mwindows', '-luser32', '-lgdi32'],
+        'windows': ['clang-cl', '/nologo', source, '/Fesignal.exe', '/link',
+                    '/SUBSYSTEM:WINDOWS', 'user32.lib', 'gdi32.lib'],
         'macos': ['clang', source, '-framework', 'Cocoa', '-o', 'signal'],
         'linux': ['cc', source, '-lX11', '-o', 'signal'],
     }
