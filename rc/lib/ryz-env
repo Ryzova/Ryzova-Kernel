@@ -21,8 +21,30 @@ fn ryz-help {
 	case workflow target
 		echo ryz $1 '[native|linux|windows|macos]'
 	case work
-		echo 'ryz work list | save NAME | show NAME | use NAME | probe'
-		echo 'ryz work run NAME IMAGE [ARGS...]'
+		switch($"2){
+		case ''
+			echo 'ryz work [NAME] (list workspaces or switch in this shell)'
+			echo 'ryz work list | save NAME | show NAME | probe'
+			echo 'ryz work use NAME [using WORKFLOW] [for TARGET]'
+			echo 'ryz work run NAME IMAGE [ARGS...]'
+			echo 'ryz work use NAME works for reserved names like list or save.'
+			echo 'In ryz shell, try these commands'
+			echo '  help workspaces | where am I? | list workspaces'
+			echo '  save workspace NAME | show workspace NAME'
+			echo '  switch to NAME [using WORKFLOW] [for TARGET]'
+			echo 'Example: switch to david using windows for linux'
+			echo 'Choose native, windows, linux or macos for each profile.'
+		case list probe
+			echo ryz work $2
+		case save show
+			echo ryz work $2 NAME
+		case use
+			echo 'ryz work use NAME [using WORKFLOW] [for TARGET]'
+		case run
+			echo 'ryz work run NAME IMAGE [ARGS...]'
+		case *
+			echo ryz work NAME
+		}
 	case inspect deps
 		echo ryz $1 FILE
 	case gui
@@ -56,12 +78,24 @@ fn ryz-help {
 	case system
 		echo 'ryz system name'
 	case shell
-		echo 'ryz shell (exit returns to rc)'
+		echo 'ryz shell (exit returns to rc, type help commands for examples)'
 		echo 'ryz shell -i (interactive ANSI console, exit restores rc)'
+		echo 'Press Tab to complete a word or see choices. Press Enter to run.'
 	case script
 		echo 'ryz script FILE'
 	case cmd
 		echo 'ryz cmd LINE'
+		echo 'In ryz shell, type one command per line. Quote paths with spaces.'
+		echo '  create folder PATH | go to PATH | show all files'
+		echo '  read file PATH | find file NAME | help search'
+		echo '  find files ending with .txt | count folders | show 5 largest files'
+		echo '  copy SOURCE to DESTINATION (new files only)'
+		echo '  show my current workspace | help workspaces'
+		echo '  use PROFILE commands | set build target to PROFILE'
+		echo '  show available tools | explain last error'
+		echo '  help questions | how do I copy a file?'
+		echo '  Preview a command with explain copy notes.txt to backup.txt'
+		echo 'Profiles are native, windows, linux and macos.'
 	case run
 		echo 'ryz run [LAUNCHER_ARGS...]'
 	case *
@@ -83,16 +117,125 @@ fn ryz-select-env {
 	if not prompt=('ryz['^$ryzenv^']> ' '    ')
 	status=''
 }
+fn ryz-questions {
+	echo 'Ask how do I or how can I followed by a topic below.'
+	echo '  read a file | copy a file | find a file | list files'
+	echo '  create a folder | change folders | see available tools'
+	echo '  count files | count folders | find folders | find files by name'
+	echo '  find large files | find the largest files'
+	echo '  save a workspace | list workspaces | switch workspaces'
+	echo '  change the workflow | change the build target | explain a command'
+	echo 'Try how do I read a file? or explain copy notes.txt to backup.txt'
+	echo 'Examples and previews do not run the command or check file access.'
+}
+# Describe the live shell even when it has no saved workspace.
+fn ryz-work-here {
+	echo -n 'directory ' && pwd &&
+	echo -n 'workflow ' && ryz workflow &&
+	echo -n 'target ' && ryz target
+}
+# Empty overrides inherit the validated fields of the saved record.
+fn ryz-work-restore {
+	ryzcontext=() ryzwf=$2 ryzdest=$3 {
+		if(ifs='
+' {ryzcontext=`{/amd64/bin/ryzwork show $1}}){
+			if(! ~ $#ryzcontext 3){
+				echo 'incomplete workspace response' >[1=2]
+				status=workspace
+			}
+			if not if(cd $ryzcontext(3)){
+				if(~ $ryzwf '') ryzwf=$ryzcontext(1)
+				if(~ $ryzdest '') ryzdest=$ryzcontext(2)
+				ryz-select-env trans $ryzwf $ryzdest
+			}
+			if not status=directory
+		}
+		if not status=workspace
+	}
+}
+fn ryz-search-help {
+	echo 'Search from here through 16 levels, including hidden names.'
+	echo '  find files | find folders | count files | count folders'
+	echo '  show [N] largest files (1 to 20, default 5, sizes in bytes)'
+	echo 'Filter by name with named NAME, starting with TEXT or ending with TEXT.'
+	echo 'For files, use larger than SIZE or smaller than SIZE. Equal sizes are excluded.'
+	echo 'Use bytes or an integer with KB, MB, GB, KiB, MiB or GiB.'
+	echo '  find folders named "Project A"'
+	echo '  count files ending with .txt and larger than 1 KB'
+	echo '  show 3 largest files starting with report'
+}
+fn ryz-search {
+	/amd64/bin/ryzwork search $* || status=search
+}
+# Search by literal basename, including names that look like numbers or regexes.
+fn ryz-find-file {
+	ryzneedle=$1 {
+		/bin/walk -f -n 16 | /bin/awk -F/ '
+			("x" $NF) == ("x" ENVIRON["ryzneedle"]) {print; found=1}
+			END {if (!found) exit 1}
+		' || {
+			echo 'no matching file found or search failed' >[1=2]
+			status=search
+		}
+	}
+}
+fn ryz-copy-new {
+	/amd64/bin/ryzwork copy-new $1 $2 || status=copy
+}
+# Probe installed programs without starting them.
+fn ryz-tools {
+	ryztool=() {
+		for(ryztool in rc awk cat cp ls mkdir walk mk pcc git/init git/clone ryzwork ryzline)
+			if(/bin/test -x /bin/^$ryztool) echo $ryztool
+		status=''
+	}
+}
+fn ryz-suggest {
+	echo 'Did you mean "'^$1^'"?' >[1=2]
+	status=syntax
+}
+# Remember a category only. Never keep the command line or error text.
+fn ryz-record-error {
+	switch($"1){
+	case syntax usage directory workspace search copy
+		ryzproblem=$1
+	case *
+		ryzproblem=command
+	}
+	status=$1
+}
+fn ryz-explain {
+	switch($"ryzproblem){
+	case ''
+		echo 'No error recorded in this shell.'
+	case syntax
+		echo 'Check the words and quotes. Type help commands for examples.'
+	case usage
+		echo 'Check the number of arguments and the profile name. Type help commands.'
+	case directory
+		echo 'Check that the directory exists and you have access. Quote paths with spaces.'
+	case workspace
+		echo 'Type list workspaces and check the saved directory with show workspace NAME.'
+	case search
+		echo 'Check the name, case and directory access. Search covers 16 levels. Type help search.'
+	case copy
+		echo 'Use a readable file and a new destination name. Existing files are kept.'
+	case *
+		echo 'The command failed. Check its diagnostic, file names and access permissions.'
+	}
+}
 # Translate one complete line before executing any part of it.
 fn ryz-cmd {
 	if(! ~ $#* 1) ryz-usage cmd
 	if not ryzcode=() {
 		ifs='
 ' {ryzcode=`{/bin/echo -n $1 | /bin/awk -v 'dialect='^$"ryzworkflow -f /rc/lib/ryz-translate.awk}}
-		if(~ $#ryzcode 1) eval $ryzcode
+		if(~ $#ryzcode 1) {
+			eval $ryzcode || ryz-record-error $status
+		}
 		if not {
-			echo 'unsupported command syntax for' $"ryzworkflow >[1=2]
-			status=syntax
+			echo 'unsupported command syntax, type help commands' >[1=2]
+			ryz-record-error syntax
 		}
 	}
 }
@@ -131,8 +274,9 @@ fn ryz-readloop {
 			if not if(~ $#ryzline 2){
 				if(~ $ryzline(1) exit) ryzreading=no
 				if not {
-					ryz-cmd $ryzline(1)
-					ryzlast=$status
+					# Let rc recognize success, including 0 and pipeline statuses.
+					if(ryz-cmd $ryzline(1)) ryzlast=''
+					if not ryzlast=$status
 					if(~ $1 script && ! ~ $"ryzlast '') ryzreading=no
 					if(~ $ryzline(1) 'ryz stop' && ~ $"ryzlast '') ryzreading=no
 				}
@@ -424,32 +568,51 @@ fn ryz {
 		shift
 		ryz-cmd $*
 	case work
-		if(~ $#* 2 && ~ $2 probe list) /amd64/bin/ryzwork $2
-		if not if(~ $#* 3 && ~ $2 save) @{
-			wf=$"ryzworkflow
-			dest=$"ryzenv
-			if(~ $wf '') wf=native
-			if(~ $dest '') dest=native
-			/amd64/bin/ryzwork save $3 $wf $dest
-		}
-		if not if(~ $#* 3 && ~ $2 show) /amd64/bin/ryzwork show $3
-		if not if(~ $#* 3 && ~ $2 use){
-			ifs='
-' {ryzcontext=`{/amd64/bin/ryzwork show $3}}
-			if(~ $#ryzcontext 3){
-				if(cd $ryzcontext(3)) ryz-select-env trans $ryzcontext(1) $ryzcontext(2)
-				if not status=directory
-			}
+		if(~ $#* 1){
+			if(/amd64/bin/ryzwork list)
+				echo 'ryz work save NAME to create, ryz work NAME to switch'
 			if not status=workspace
 		}
-		if not if(! ~ $#* 1 2 3 && ~ $2 run) @{
-			ryz work use $3 || exit workspace
-			shift
-			shift
-			shift
-			ryz open $*
+		if not switch($2){
+		case probe list
+			if(~ $#* 2) /amd64/bin/ryzwork $2
+			if not ryz-usage work $2
+		case save
+			if(! ~ $#* 3) ryz-usage work $2
+			if not @{
+				wf=$"ryzworkflow
+				dest=$"ryzenv
+				if(~ $wf '') wf=native
+				if(~ $dest '') dest=native
+				/amd64/bin/ryzwork save $3 $wf $dest
+			}
+		case show
+			if(~ $#* 3) /amd64/bin/ryzwork show $3
+			if not ryz-usage work $2
+		case use
+			ryzprofiles=(native linux windows macos macintosh) {
+				if(~ $#* 3) ryz-work-restore $3 '' ''
+				if not if(~ $#* 5 && ~ $4 using for && ~ $5 $ryzprofiles){
+					if(~ $4 using) ryz-work-restore $3 $5 ''
+					if not ryz-work-restore $3 '' $5
+				}
+				if not if(~ $#* 7 && ~ $4 using && ~ $5 $ryzprofiles && ~ $6 for && ~ $7 $ryzprofiles)
+					ryz-work-restore $3 $5 $7
+				if not ryz-usage work use
+			}
+		case run
+			if(~ $#* 2 3) ryz-usage work $2
+			if not @{
+				ryz work use $3 || exit workspace
+				shift
+				shift
+				shift
+				ryz open $*
+			}
+		case *
+			if(~ $#* 2) ryz work use $2
+			if not ryz-usage work $2
 		}
-		if not ryz-usage work
 	case inspect deps
 		if(~ $#* 2) /amd64/bin/ryzwork $1 $2
 		if not ryz-usage $1
