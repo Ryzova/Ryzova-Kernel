@@ -45,7 +45,7 @@ def build(directory):
     zig = [sys.executable, '-m', 'ziglang', 'cc', '-Os', '-fno-vectorize', '-fno-slp-vectorize']
     headers = [] if Path('/usr/include/X11/Xlib.h').exists() else ['-I', STUBS]
     commands = {
-        'linux': ['cc', '-Os', *headers, EXAMPLES / 'x11.c', '-l:libX11.so.6'],
+        'linux': ['cc', '-Os', '-fstack-protector-strong', *headers, EXAMPLES / 'x11.c', '-l:libX11.so.6'],
         'windows': [*zig, '-target', 'x86_64-windows-gnu', EXAMPLES / 'win32.c',
                     '-Wl,--subsystem,windows', '-luser32', '-lgdi32'],
         'macos': [*zig, '-target', 'x86_64-macos', '-I', STUBS, EXAMPLES / 'cocoa.m',
@@ -57,6 +57,8 @@ def build(directory):
         source = EXAMPLES / SOURCES[target]
         before = digest(source.read_bytes())
         subprocess.run([*cmd, '-o', path], check=True, timeout=240)
+        if target == 'linux' and b'__stack_chk_fail\0' not in path.read_bytes():
+            raise ValueError('the Xlib fixture must exercise the libc stack guard')
         if before != digest(source.read_bytes()):
             raise ValueError('source changed during build')
         receipts[target] = dict(source=source.name, source_sha256=before,

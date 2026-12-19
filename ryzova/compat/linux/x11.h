@@ -6,7 +6,7 @@
 #else
 #include "../../../sys/include/ryzw11.h"
 #endif
-enum { XSlots=128, XRoot=1, XWindow=2, XPen=3 };
+enum { XSlots=128, XRoot=1, XWindow=2, XPen=3, XTcb=1024 };
 static struct {
     RyzLinuxMemory *owner;
     uint64_t display;
@@ -109,7 +109,8 @@ xlink(RyzLinuxMemory *m,const unsigned char *image,uint64_t bias)
                    tags[6]+bias>UINT64_MAX-idx*24)return 0;
                 sym=xmem(m,bias+tags[6]+idx*24,24,RYZ_READ);
                 if(!sym || xget(sym+6,2) || !xname(str,(unsigned)tags[10],xget(sym,4),xs.symbol[n]))return 0;
-                if(xs.symbol[n][0]=='X' || !strcmp(xs.symbol[n],"__libc_start_main"))
+                if(xs.symbol[n][0]=='X' || !strcmp(xs.symbol[n],"__libc_start_main") ||
+                   !strcmp(xs.symbol[n],"__stack_chk_fail"))
                     values[n]=RYZ_X11_BASE+16*(n+1);
                 else if((sym[4]>>4)==2){values[n]=0;xs.symbol[n][0]=0;}
                 else return 0;
@@ -122,6 +123,12 @@ xlink(RyzLinuxMemory *m,const unsigned char *image,uint64_t bias)
     m->pages[(m->heap-m->base)/RYZ_PAGE]=RYZ_MAP|RYZ_READ;
     page=m->bytes+(size_t)(m->heap-m->base);
     m->heap+=RYZ_PAGE;m->brk=m->heap;
+    /* A private, read-only thread pointer with the AMD64 libc guard.
+     * A failed stack check always stops the interpreter. */
+    xput(page+XTcb,xs.display+XTcb,8);
+    xput(page+XTcb+16,xs.display+XTcb,8);
+    if(ryz_world_random(m->world,page+XTcb+40,16)!=16)return 0;
+    page[XTcb+40]=0;
     /* Read-only LP64 Display and Screen prefix for common Xlib macros. */
     xput(page+228,1,4);xput(page+232,xs.display+512,8);
     page+=512;
@@ -182,8 +189,10 @@ xcall(RyzCpu *cpu)
     if((sp&15)!=8 || !(stack=xmem(m,sp,8,RYZ_READ)))return RYZ_VM_MAP_ERROR;
     ret=xget(stack,8);
 #define XI(s) (!strcmp(name,s))
+    if(XI("__stack_chk_fail"))return RYZ_VM_BAD_INPUT;
     if(XI("__libc_start_main")){
         if(!xmem(m,a,1,RYZ_EXEC) || !xmem(m,sp,8,RYZ_WRITE) || b>RYZ_PROCESS_ARGS)return RYZ_VM_MAP_ERROR;
+        cpu->fsbase=xs.display+XTcb;
         xput(stack,RYZ_X11_BASE,8);
         cpu->r[7]=b;cpu->r[6]=c;cpu->r[2]=c+(b+1)*8;cpu->ip=a;
         return RYZ_VM_OK;

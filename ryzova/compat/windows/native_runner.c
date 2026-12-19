@@ -141,6 +141,8 @@ void main(int argc,char **argv) {
     if(randomfd>=0)close(randomfd);
     for(i=0;i<heap_limit/4096;i++)if(s->protection[i]&128)committed+=4096;
     if(stdio){
+        if(cw_present && status)
+            exits(smprint("Windows status=%d pc=%llux import=%ud",status,m->last_guest_ip,m->stop_import));
         if(useargv && status==CW_UNIMPLEMENTED){
             char module[64],symbol[128];
             if(cw_import_label(file,&plan,m->stop_import,module,symbol))

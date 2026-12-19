@@ -35,7 +35,7 @@ network or GPU grant.
 
 | AMD64 target | Supported path | Important limits |
 | --- | --- | --- |
-| Linux ELF64 | Dynamic glibc startup, libX11.so.6, simple window, GC, solid fills, lines, ASCII strings, expose, key, button and close events | One display and screen, one drawing context, bounded RELA tables, no TLS or general glibc emulation |
+| Linux ELF64 | Dynamic glibc startup, libX11.so.6, simple window, GC, solid fills, lines, ASCII strings, expose, key, button and close events | One display and screen, one drawing context, bounded RELA tables, a single thread guard, no application TLS blocks or general glibc emulation |
 | Windows PE32+ | GUI subsystem, WinMain startup, User32 class registration, window procedure, message loop, paint and invalidation, GDI brushes, lines and text | One top-level window, fixed client size, limited message and object semantics, no child controls or general DLL execution |
 | Intel macOS Mach-O | Classic dyld streams, Cocoa or AppKit and Objective-C imports, NSApplication, NSWindow, NSView, NSColor, NSRectFill and NSEvent dispatch | Selected selectors, opaque fills, integer logical pixels, manual event loop, no custom classes, nib loading or ARM64 GUI |
 
