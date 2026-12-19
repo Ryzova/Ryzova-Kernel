@@ -25,7 +25,10 @@ fn ryz-help {
 		echo 'ryz work run NAME IMAGE [ARGS...]'
 	case inspect deps
 		echo ryz $1 FILE
+	case gui
+		echo 'ryz gui IMAGE [ARGS...] (foreground W10 app, Ctrl-Q closes)'
 	case open
+		echo 'ryz open [--gui | --tty | --capture] IMAGE [ARGS...]'
 		echo 'ryz open --env NAME VALUE PE [ARGS...]'
 		echo 'ryz open --libs DIR MUSL-ELF [ARGS...]'
 		echo 'ryz open --paged MIB STATIC-ELF [ARGS...]'
@@ -184,7 +187,7 @@ fn ryz {
 	case help
 		switch($#*){
 		case 1
-			for(ryztopic in help start stop status env workflow target git pkg vault control recovery hw hardware storage network service resource system build test debug run work inspect deps open app cmd shell script) ryz-help $ryztopic
+			for(ryztopic in help start stop status env workflow target git pkg vault control recovery hw hardware storage network service resource system build test debug run work inspect deps open gui app cmd shell script) ryz-help $ryztopic
 		case 2
 			ryz-help $2
 		case *
@@ -446,6 +449,12 @@ fn ryz {
 	case inspect deps
 		if(~ $#* 2) /amd64/bin/ryzwork $1 $2
 		if not ryz-usage $1
+	case gui
+		if(~ $#* 1) ryz-usage gui
+		if not @{
+			shift
+			ryz app drive auto --gui $*
+		}
 	case open
 		if(~ $#* 1) ryz-usage open
 		if not @{
@@ -464,6 +473,13 @@ fn ryz {
 			shift
 			grant=()
 			switch($1){
+			case --gui --tty --capture
+				if(~ $#* 1) exit 'missing GUI application'
+				surface=auto
+				if(~ $1 --tty) surface=tty
+				if(~ $1 --capture) surface=capture
+				grant=(display $surface)
+				shift
 			case --env
 				if(~ $#* 1 2 3) exit 'missing name, value or image'
 				grant=(env $2 $3)
@@ -506,6 +522,15 @@ fn ryz {
 			opts=()
 			if(! ~ $#grant 0){
 				switch($target^'-'^$grant(1)){
+				case linux-display
+					/amd64/bin/ryzgui $grant(2) /amd64/bin/compact-linux -G --drive -r -b 16777216 $image $*
+					exit $status
+				case windows-display
+					/amd64/bin/ryzgui $grant(2) /amd64/bin/compact-windows -G -stdio -P trace -b 16777216 -a 0x09880008 -A 0x23f03c00 -g 2:0x1400041f -g 3:0x01e00000 -argv $image $*
+					exit $status
+				case macos-display macintosh-display
+					/amd64/bin/ryzgui $grant(2) /amd64/bin/compact-macos-m8 -G --run $image -- $image $*
+					exit $status
 				case linux-libs
 					libs=`{/amd64/bin/ryzwork libs $image $grant(2)}
 					if(~ $#libs 0 || ! ~ $libs(1) ld-musl-x86_64.so.1) exit libraries

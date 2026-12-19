@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Windows-owned bounded AMD64 subset. No Linux process, host CPU jump or syscall. */
 #include "api.h"
+int (*cw_present)(const unsigned char *,unsigned int);
 #include "files.h"
 #ifndef CW_PLAN9
 #include <string.h>
@@ -457,6 +458,18 @@ static int tick(CwMachine *m,int windows_bootstrap) {
     else if(op==0x68 || op==0x6a){if(d.prefix)return CW_OPCODE;v=op==0x68?(uint64_t)(int64_t)(int32_t)fetch(&d,4):(uint64_t)(int64_t)(int8_t)fetch(&d,1);push(&d,v);}
     else if(op==0x90){
         if(d.rex&1){a=m->r[0]&mask(n);b=m->r[8]&mask(n);put(&d,regop(&d,0,n),n,b);put(&d,regop(&d,8,n),n,a);}
+    }
+    else if(op==0xcd){
+        unsigned char *data;
+        int event;
+        if(!cw_present || prefixes || fetch(&d,1)!=0x72 || d.error ||
+           m->r[0]!=0x315a5952U)return CW_OPCODE;
+        if(m->r[6]<16 || m->r[6]>65536)return CW_MEMORY;
+        data=cw_memory(m,m->r[7],(size_t)m->r[6],CW_R);
+        if(!data)return CW_MEMORY;
+        event=cw_present(data,(unsigned)m->r[6]);
+        if(event<0)return CW_ABI;
+        m->r[0]=(unsigned)event;
     }
     else if(op==0xc3){
         if(d.rex || (d.prefix && d.prefix!=0xf3))return CW_OPCODE;

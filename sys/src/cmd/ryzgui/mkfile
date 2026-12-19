@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-only
+</$objtype/mkfile
+TARG=ryzgui
+OFILES=ryzgui.$O surface.$O input.$O
+HFILES=surface.h input.h
+BIN=/$objtype/bin
+CFLAGS=$CFLAGS -DRYZ_PLAN9
+</sys/src/cmd/mkone

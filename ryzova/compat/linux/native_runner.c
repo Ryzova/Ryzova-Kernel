@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Native Plan 9 user-space application; interprets a bounded Linux ELF subset. */
 #include "jobs.h"
+#include <ryzdisplay.h>
 #include "segment_io.h"
 #include "paged_runner.h"
 #include <libsec.h>
@@ -61,6 +62,7 @@ main(int argc, char **argv)
     RyzLinuxFiles files;
     RyzVmResult result;
 
+    if(argc>2 && !strcmp(argv[1],"-G")){ryz_linux_present=ryzdisplay;argc--;argv++;}
     if(argc>=2 && !strcmp(argv[1],"--paged")){
         if(paged_run(argc,argv,output))exits("paged");
         exits(nil);

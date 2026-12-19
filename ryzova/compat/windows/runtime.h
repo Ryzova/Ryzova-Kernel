@@ -85,4 +85,7 @@ int cw_import_label(const unsigned char *,const CwPlan *,uint32_t,char *,char *)
 const char *cw_status_name(int);
 /* Trusted API code uses this only after validating rights and full spans. */
 unsigned char *cw_memory(CwMachine *,uint64_t,size_t,unsigned int);
+/* Optional W10 transport in a dedicated single-app Compact process.
+ * The default NULL leaves the instruction unavailable. */
+extern int (*cw_present)(const unsigned char *,unsigned int);
 #endif

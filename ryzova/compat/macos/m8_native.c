@@ -3,6 +3,8 @@
 #include <libc.h>
 #include "m8_start.h"
 #include "grant.h"
+#include <ryzdisplay.h>
+extern int (*cw_present)(const unsigned char *,unsigned int);
 #include "universal.h"
 
 static unsigned char *
@@ -64,6 +66,7 @@ main(int argc, char **argv)
     Mac9Database database;
     char *database_dir = nil;
 
+    if(argc>2 && !strcmp(argv[1],"-G")){cw_present=ryzdisplay;argc--;argv++;}
     if(argc==3 && !strcmp(argv[1], "--version")){
         version = 1;
         image_path = argv[2];

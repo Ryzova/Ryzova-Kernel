@@ -78,4 +78,7 @@ int ryz_cpu_run(RyzLinuxProcess *, RyzLinuxMemory *, uint64_t entry,
 int ryz_vm_run_process_elf(const unsigned char *, size_t,
     unsigned char *, size_t, RyzLinuxFiles *, const RyzProcessArgs *,
     RyzLinuxWrite, void *, RyzVmResult *);
+/* Optional W10 transport in a dedicated single-app Compact process.
+ * The default NULL leaves the instruction unavailable. */
+extern int (*ryz_linux_present)(const unsigned char *,unsigned int);
 #endif

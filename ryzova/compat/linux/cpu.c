@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Bounded integer AMD64 interpreter. Unsupported encodings fail closed. */
 #include "process.h"
+int (*ryz_linux_present)(const unsigned char *,unsigned int);
 #define CF 1U
 #define PF 4U
 #define AF 16U
@@ -522,6 +523,17 @@ opcode:
                    op==0xe8 || op==0xc3 || op==0xc9 || op==0x63))
         return RYZ_VM_OPCODE_UNSUPPORTED;
     switch(op){
+    case 0xcd:{
+        int event;
+        if(!ryz_linux_present || c->cur-c->ip!=1 || fetch(c,1)!=0x72 || c->fault ||
+           c->r[0]!=0x315a5952U)return RYZ_VM_OPCODE_UNSUPPORTED;
+        if(c->m->pager || c->r[6]<16 || c->r[6]>65536 ||
+           !ryz_memory_access(c->m,c->r[7],c->r[6],RYZ_READ))return RYZ_VM_MAP_ERROR;
+        event=ryz_linux_present(c->m->bytes+(size_t)(c->r[7]-c->m->base),(unsigned)c->r[6]);
+        if(event<0)return RYZ_VM_MAP_ERROR;
+        c->r[0]=(unsigned)event;
+        break;
+    }
     case 0xf8:
         c->flags&=~UINT64_C(1);
         break;
