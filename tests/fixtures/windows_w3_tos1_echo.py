@@ -23,6 +23,10 @@ CALLS = {name: 2 if name in ('WriteFile', 'WideCharToMultiByte', 'GetStdHandle')
 
 def echo_image(canonical=False):
     modules = {'kernel32.dll': tuple(CALLS)} if canonical else CONTRACTS
+    return console_image(Path(__file__).with_suffix('.c'), modules)
+
+
+def console_image(source, modules):
     # .data starts at 0x2000. Leave separate space for descriptors, the
     # lookup tables, the IAT, and names. Every list is zero terminated.
     data = bytearray(1536)
@@ -58,7 +62,7 @@ def echo_image(canonical=False):
                           + '\n'.join(symbols))
         subprocess.run(['gcc', '-m64', '-mabi=ms', '-O1', '-fpie', '-ffunction-sections',
                         '-ffreestanding', '-fcf-protection=branch', '-fno-asynchronous-unwind-tables',
-                        '-fno-stack-protector', '-fno-ident', '-c', Path(__file__).with_suffix('.c'),
+                        '-fno-stack-protector', '-fno-ident', '-c', source,
                         '-o', 'echo.o'], cwd=tmp, check=True)
         subprocess.run(['ld', '-m', 'elf_x86_64', '--oformat=binary', '-T', script, 'echo.o',
                         '-o', 'text.bin'], cwd=tmp, check=True)

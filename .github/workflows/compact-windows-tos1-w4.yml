@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: Compact Windows TOS1-W4 redirected stdin
+on:
+  pull_request:
+    paths:
+      - 'ryzova/compat/windows/**'
+      - 'tests/fixtures/windows_w4_tos1_*'
+      - 'tests/fixtures/windows_w3_tos1_echo.py'
+      - 'tests/test_compact_windows_w4_tos1_stdin.py'
+      - 'scripts/compact_windows_w7_jq.py'
+      - 'scripts/compact_c1_jq_contract.py'
+      - '.github/workflows/compact-windows-tos1-w4.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stdin:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: git config --global core.protectNTFS false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            ryzova/compat/windows
+            scripts
+            tests/fixtures
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check the same pinned jq PE, stdin, exit code and both output streams
+        run: python tests/fixtures/windows_w4_tos1_input.py --pinned

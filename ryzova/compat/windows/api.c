@@ -527,7 +527,7 @@ int cw_api_dispatch(CwMachine *m) {
     case CW_GET_STD_HANDLE:
         if((uint32_t)a[0]==UINT32_MAX-10)result=(s->launch.console_mask&1)?0x10001:0;
         else if((uint32_t)a[0]==UINT32_MAX-11)result=(s->launch.console_mask&2)?0x10002:0;
-        else if((uint32_t)a[0]==UINT32_MAX-9)result=0; /* stdin absent */
+        else if((uint32_t)a[0]==UINT32_MAX-9)result=s->standard_input?CW_STDIN_HANDLE:0;
         else {s->last_error=ERR_PARAMETER;result=UINT64_MAX;}
         break;
     case CW_WRITE_FILE:

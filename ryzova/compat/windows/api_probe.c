@@ -22,7 +22,7 @@ static int number(const char *text,uint32_t max,uint32_t *out) {
 }
 static void hex(const unsigned char *bytes,uint32_t n) { uint32_t i;for(i=0;i<n;i++)printf("%02x",bytes[i]); }
 int main(int argc,char **argv) {
-    CwInput input;int fd,mode=CW_INPUT_PREFIX;unsigned char *arena=NULL,*heap=NULL;
+    CwInput input;int fd,mode=CW_INPUT_PREFIX,capture=0;unsigned char *arena=NULL,*heap=NULL;
     CwMachine m;CwPlan plan;CwLaunch launch;CwServices *s;uint32_t budget=CW_MAX_STEPS,profile=0,heap_limit;int status;
     unsigned int i;
 #ifdef CW_TRACE_PROFILE
@@ -31,7 +31,12 @@ int main(int argc,char **argv) {
 #ifdef CW_FILES_PROBE
     CwFileNamespace *ns=NULL;CwFileHost *host=NULL;
 #endif
-    if(argc>=3 && !strcmp(argv[1],"-sections")){mode=CW_INPUT_SECTIONS;argc--;argv++;}
+    while(argc>=3) {
+        if(!strcmp(argv[1],"-stdin"))capture=1;
+        else if(!strcmp(argv[1],"-sections"))mode=CW_INPUT_SECTIONS;
+        else break;
+        argc--;argv++;
+    }
     if(argc<2 || argc>16 || argc==4)return 64;
     memset(&launch,0,sizeof(launch));
 #ifdef CW_TRACE_PROFILE
@@ -65,6 +70,13 @@ int main(int argc,char **argv) {
     if(!arena || !heap || !s){free(arena);free(heap);free(s);free(input.bytes);return 66;}
     status=cw_load_input(&input,0,arena,(size_t)plan.image_bytes+CW_STACK,&m,profile);
     if(!status)status=cw_attach_services(&m,s,&launch,heap,heap_limit);
+    if(!status && capture) {
+        const char *error=cw_capture_stdin(&m,0);
+        if(error){
+            fprintf(stderr,"Windows input: %s\n",error);
+            free(s);free(heap);free(arena);free(input.bytes);return 65;
+        }
+    }
 #ifdef CW_FILES_PROBE
     if(!status && argc>=9) {
         CwDirectoryGrant grant;int root;
@@ -102,5 +114,5 @@ int main(int argc,char **argv) {
 #else
     printf("},\"native_kernel_qualified\":false}\n");
 #endif
-    free(s);free(heap);free(arena);free(input.bytes);return status?1:0;
+    free(s->standard_input);free(s);free(heap);free(arena);free(input.bytes);return status?1:0;
 }
