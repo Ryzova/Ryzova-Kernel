@@ -16,6 +16,7 @@ from urllib.request import urlopen
 from compact_grant_checks import guest_checks
 from work_v1 import guest_checks as work_checks
 from work_gui import guest_checks as gui_checks
+from work_native_gui import guest_checks as native_gui_checks
 from compact_mapping_fixture import writable_code
 from compact_baseline import app_drive_receipt
 from compact_c1_jq_contract import INPUT, QUERY_ARGS, QUERY_STDOUT, RELEASE
@@ -81,6 +82,7 @@ def main(image):
                            f'sha1sum -2 256 /tmp/saved-ids | grep {digest(saved_ids.read_bytes())} || exit digest',
                            'ryz app drive linux /tmp/saved-ids && echo C7_SAVED_IDS_OK || exit savedids'])
             script.extend(gui_checks(files, url, out / 'w10'))
+            script.extend(native_gui_checks(files, url, out / 'w11', bundle))
             script.extend(work_checks(files, url, saved_ids.read_bytes()))
             for target in IMAGES:
                 commands.append(f'hget {url}/{target} >/tmp/u1-{target}; sha1sum -2 256 /tmp/u1-{target}')
@@ -357,7 +359,8 @@ def main(image):
                     print(error, flush=True)
             finally:
                 server.shutdown()
-    for marker in ['W10_RETURN_OK', *(f'W10_GUI_{t}' for t in IMAGES),
+    for marker in ['W11_RETURN_OK', *(f'W11_API_{t}' for t in IMAGES),
+                   'W10_RETURN_OK', *(f'W10_GUI_{t}' for t in IMAGES),
                    'WORK_SPACE_OK', 'WORK_FAT_OK', 'WORK_ENV_OK', 'WORK_LINK_OK', 'WORK_PAGES_OK', 'WORK_SEGMENTS_OK', *(f'WORK_OPEN_{t}' for t in IMAGES),
                    'Q5_SDK_MACHINE_OK', 'S7_DENIED', 'S9_DIAGNOSTICS_OK', *(f'S8_CASE_{i}' for i in range(1, 8))]:
         if not re.search(rb'(?m)^' + marker.encode() + rb'\r?$', log):
@@ -439,6 +442,7 @@ def main(image):
     print('U2 guest observations:', observations)
     (bundle / 'guest.json').write_text(json.dumps(report, indent=2))
     (bundle / 'q9_reference.py').write_bytes(Path('scripts/q9_reference.py').read_bytes())
+    (bundle / 'work_native_reference.py').write_bytes(Path('scripts/work_native_reference.py').read_bytes())
     (bundle / 'reference.py').write_bytes(Path('scripts/u1_jq_reference.py').read_bytes())
 
     if budget_failure is not None:

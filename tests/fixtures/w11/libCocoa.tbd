@@ -1,0 +1,10 @@
+--- !tapi-tbd
+targets: [ x86_64-macos ]
+tbd-version: 4
+install-name: '/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa'
+current-version: 1
+exports:
+  - targets: [ x86_64-macos ]
+    symbols: [ _NSRectFill, _NSDefaultRunLoopMode ]
+    objc-classes: [ NSColor, NSWindow, NSApplication, NSDate ]
+...
