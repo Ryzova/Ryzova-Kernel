@@ -38,7 +38,7 @@ static int number(const char *text,uint32_t max,uint32_t *out) {
 }
 static void hex(const unsigned char *bytes,uint32_t n) { uint32_t i;for(i=0;i<n;i++)printf("%02x",bytes[i]); }
 int main(int argc,char **argv) {
-    CwInput input;int fd;unsigned char *arena=NULL,*heap=NULL;
+    CwInput input;int fd,mode=CW_INPUT_PREFIX;unsigned char *arena=NULL,*heap=NULL;
     CwMachine m;CwPlan plan;CwLaunch launch;CwServices *s;uint32_t budget=CW_MAX_STEPS,profile=0,heap_limit;int status;
     unsigned int i;
 #ifdef CW_TRACE_PROFILE
@@ -47,6 +47,7 @@ int main(int argc,char **argv) {
 #ifdef CW_FILES_PROBE
     CwFileNamespace *ns=NULL;CwFileHost *host=NULL;
 #endif
+    if(argc>=3 && !strcmp(argv[1],"-sections")){mode=CW_INPUT_SECTIONS;argc--;argv++;}
     if(argc<2 || argc>16 || argc==4)return 64;
     memset(&launch,0,sizeof(launch));
 #ifdef CW_TRACE_PROFILE
@@ -66,19 +67,19 @@ int main(int argc,char **argv) {
     for(i=9;i<(unsigned int)argc;i++)if(!number(argv[i],cw_api_word_mask(i-8),&launch.api_mask_high[i-9]))return 64;
 #endif
     fd=open(argv[1],O_RDONLY);if(fd<0)return 65;
-    status=cw_read_image(fd,1,&input);
+    status=cw_read_image(fd,mode,&input);
     close(fd);
     if(status<0)return 65;
     if(status==CW_MEMORY)return 66;
     if(status)fprintf(stderr,"Windows PE input: %s\n",input.error);
-    else status=cw_plan_profile(input.bytes,input.size,0,&plan,profile);
+    else status=cw_plan_input(&input,0,&plan,profile);
     if(status){printf("{\"status\":%d,\"executed\":false,\"allocation_bytes\":0}\n",status);free(input.bytes);return 1;}
     if(!cw_launch_allows_plan(&launch,&plan)){printf("{\"status\":10,\"executed\":false,\"allocation_bytes\":0}\n");free(input.bytes);return 1;}
     if((size_t)plan.image_bytes+CW_STACK+4096+heap_limit>CW_MAX_MEMORY){free(input.bytes);return 66;}
     arena=(unsigned char *)malloc((size_t)plan.image_bytes+CW_STACK);
     heap=(unsigned char *)malloc(heap_limit);s=(CwServices *)calloc(1,sizeof(*s));
     if(!arena || !heap || !s){free(arena);free(heap);free(s);free(input.bytes);return 66;}
-    status=cw_load_profile(input.bytes,input.size,0,arena,(size_t)plan.image_bytes+CW_STACK,&m,profile);
+    status=cw_load_input(&input,0,arena,(size_t)plan.image_bytes+CW_STACK,&m,profile);
     if(!status)status=cw_attach_services(&m,s,&launch,heap,heap_limit);
 #ifdef CW_FILES_PROBE
     if(!status && argc>=9) {

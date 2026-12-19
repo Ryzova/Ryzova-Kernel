@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""TOS1-W1 opt-in AMD64 build and direct/terminal checks on a disposable W6 disk."""
+"""TOS1-W1/W2 opt-in AMD64 build and direct/terminal checks on a disposable W6 disk."""
 import argparse
 import functools
 import http.server
 import os
 import re
 import select
+import struct
 import subprocess
 import sys
 import tarfile
@@ -103,6 +104,16 @@ def check(image, out, url, runtime):
     big_size = (1 << 30) + (out / 'console.exe').write_bytes(console_fixture())
     shell_size = (1 << 30) + (out / 'plain.exe').write_bytes(pe(bytes.fromhex('31c0 c3')))
     (out / 'legacy.exe').write_bytes(pe(b'\xc3') + bytes(4 << 20))
+    # Ship only the three payloads. Place .text 1 GiB from the beginning,
+    # after .data in file order, retaining the original virtual addresses.
+    blob = console_fixture()
+    header = bytearray(blob[:512])
+    struct.pack_into('<I', header, 0x188 + 20, 1 << 30)
+    struct.pack_into('<I', header, 0x188 + 40 + 20, 8192)
+    (out / 'sparse.exe').write_bytes(header)
+    (out / 'text.bin').write_bytes(blob[512:1024])
+    (out / 'entry.exe').write_bytes(pe(bytes.fromhex('f30f1efa b825000000 c3')))
+    (out / 'data.bin').write_bytes(blob[1024:])
     # Work on hjfs. Grow at the final byte without transferring the overlay.
     commands = [
         'ip/ipconfig -d ether /net/ether0; webfs; sha1sum -2 256 /amd64/bin/compact-windows',
@@ -115,19 +126,34 @@ def check(image, out, url, runtime):
         'echo CW_CASE_big_BEGIN; compact-windows -argv big.exe; echo CW_CASE_big_END',
         'ryz open ./plain.exe && echo W1_SMALL_OK',
         'ryz open ./shell.exe || echo W1_ROUTE_BLOCKED',
-        'ryz app drive windows ./shell.exe && echo W1_EXPLICIT_OK']
+        'ryz app drive windows ./shell.exe && echo W1_EXPLICIT_OK',
+        f'for(i in sparse.exe text.bin data.bin entry.exe) hget {url}/$i >$i',
+        'dd -if data.bin -of sparse.exe -trunc 0 -bs 512 -seek 16',
+        'dd -if text.bin -of sparse.exe -trunc 0 -bs 512 -seek 2097152; ls -l sparse.exe',
+        'compact-windows -argv sparse.exe || echo W2_PREFIX_DENIED',
+        'compact-windows -sections sparse.exe || echo W2_LEGACY_DENIED',
+        'echo CW_CASE_sections_BEGIN; compact-windows -sections -argv sparse.exe; echo CW_CASE_sections_END',
+        'compact-windows -stdio -sections -argv sparse.exe',
+        'echo CW_CASE_entry_BEGIN; compact-windows -sections -argv entry.exe; echo CW_CASE_entry_END']
     log = session(image, commands, out, 'guest', 180, {
-        8: 'W1_SMALL_OK', 9: 'W1_ROUTE_BLOCKED', 10: 'W1_EXPLICIT_OK'})
+        8: 'W1_SMALL_OK', 9: 'W1_ROUTE_BLOCKED', 10: 'W1_EXPLICIT_OK',
+        14: 'W2_PREFIX_DENIED', 15: 'W2_LEGACY_DENIED', 17: STDOUT.decode().strip()})
     if not re.search(rb'(?m)^' + runtime + rb'\s+/amd64/bin/compact-windows$', log):
         raise ValueError('installed runtime changed across reboot')
     for fragment in (f' {big_size} '.encode(), f' {shell_size} '.encode(),
-                     b'Compact PE/Mach-O image exceeds 4 MiB'):
+                     b'Compact PE/Mach-O image exceeds 4 MiB', b' 1073742336 ',
+                     b'required PE data exceeds 4 MiB prefix', b'-sections requires -argv'):
         if fragment not in log:
             raise ValueError(f'missing {fragment!r}')
     console = dict(status=0, code=37, out=STDOUT.hex(), err='', steps=14)
     results = parse_cases(log, dict(small=console, big=console, filecap=dict(status=1, admission=True)))
     if results['small'] != results['big']:
         raise ValueError('small and overlay execution receipts differ')
+    entry = dict(status=0, code=37, out='', err='', steps=3)
+    sparse = parse_cases(log, dict(sections=console, entry=entry))
+    if results['small'] != sparse['sections']:
+        raise ValueError('sparse section execution receipt differs')
+    print('TOS1-W2 passed sparse sections, prefix and legacy refusals, terminal stdout and ENDBR64.')
     print('TOS1-W1 passed 3 direct cases and 3 shell checks, including expected auto-route rejection.')
 
 

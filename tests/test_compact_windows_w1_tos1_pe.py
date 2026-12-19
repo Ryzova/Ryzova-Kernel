@@ -32,7 +32,9 @@ def change(blob, offset, fmt, *args):
     return buf
 
 
-class TOS1WindowsInput(unittest.TestCase):
+class TOS1Probe:
+    options = ()
+
     @classmethod
     def setUpClass(cls):
         folder = tempfile.TemporaryDirectory()
@@ -61,7 +63,7 @@ class TOS1WindowsInput(unittest.TestCase):
         env.pop('TOS1_W1_READ', None)
         if mode:
             env['TOS1_W1_READ'] = mode
-        return subprocess.run([self.probe, path, COMMAND, 'FLEX_W3_PROBE', 'ready',
+        return subprocess.run([self.probe, *self.options, path, COMMAND, 'FLEX_W3_PROBE', 'ready',
                                '3', str(mask), str(budget)], env=env, capture_output=True,
                               preexec_fn=restrict_memory, timeout=10)
 
@@ -72,6 +74,8 @@ class TOS1WindowsInput(unittest.TestCase):
         if diagnostic:
             self.assertIn(diagnostic, run.stderr)
 
+
+class TOS1WindowsInput(TOS1Probe, unittest.TestCase):
     def test_console_one_gib_overlay_same_streams_exit_and_read_count(self):
         blob = console_fixture()
         small = self.invoke(self.image(blob))

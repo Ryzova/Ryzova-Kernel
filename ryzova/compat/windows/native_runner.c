@@ -7,20 +7,17 @@ static int random_bytes(void *context,unsigned char *out,size_t n) {
     while(at<n){got=read(fd,out+at,n-at);if(got<=0)return 0;at+=got;}
     return 1;
 }
-static unsigned char *readimage(char *path,size_t *size,int useargv) {
-    CwInput input;
+static void readimage(char *path,int mode,CwInput *input) {
     int fd,status;
     fd=open(path,OREAD);if(fd<0)sysfatal("executable capability: %r");
     /* Terminal app launches use -argv. Keep the legacy W6 receipt file cap. */
-    status=cw_read_image(fd,useargv,&input);
+    status=cw_read_image(fd,mode,input);
     close(fd);
     if(status){
-        if(useargv || status<0 || status==CW_MEMORY)sysfatal("Windows PE input: %s",input.error);
+        if(mode!=CW_INPUT_LEGACY || status<0 || status==CW_MEMORY)sysfatal("Windows PE input: %s",input->error);
         print("CW_NATIVE status=%d executed=0 admission=1\n",status);
         exits("image size");
     }
-    *size=input.size;
-    return input.bytes;
 }
 static void reportadmission(const unsigned char *file,size_t size,int status) {
     uint32_t pe;
@@ -65,7 +62,8 @@ static void argv16(uint16_t *out,int argc,char **argv) {
 }
 void main(int argc,char **argv) {
     CwMachine *m;CwServices *s;CwLaunch *launch;CwFileNamespace *ns=nil;CwFileNative *provider=nil;
-    CwDirectoryGrant grant;CwPlan plan;unsigned char *file,*arena,*heap;size_t size,owned;
+    CwDirectoryGrant grant;CwPlan plan;CwInput input;unsigned char *arena,*heap;size_t owned;
+    int mode=CW_INPUT_LEGACY;
     uint32_t budget=CW_MAX_STEPS,rights=31,apis=CW_LEGACY_APIS,api_hi=0,api_words[CW_API_WORDS-1]={0},profile=0,heap_limit,word,committed=0;int imagearg,useargv=0,stdio=0,status,syncfd=-1,randomfd=-1,i=1;char *root=nil,*syncpath=nil,*end,*command="flex.exe --w3-test two words",capability[512];
     char *names[CW_ENV_COUNT],*values[CW_ENV_COUNT],*p;
     unsigned int envc=0,j;
@@ -81,6 +79,7 @@ void main(int argc,char **argv) {
                      (*p>='0' && *p<='9') || *p=='_'))sysfatal("invalid environment name");
             values[envc++]=argv[++i];
         }
+        else if(!strcmp(argv[i],"-sections"))mode=CW_INPUT_SECTIONS;
         else if(!strcmp(argv[i],"-argv")){useargv=1;i++;break;}
         else if(!strcmp(argv[i],"-stdio"))stdio=1;
         else if(!strcmp(argv[i],"-c") && i+1<argc)command=argv[++i];
@@ -94,22 +93,24 @@ void main(int argc,char **argv) {
         else if(!strcmp(argv[i],"-R") && i+1<argc){rights=strtoul(argv[++i],&end,0);if(*end || !rights || rights>31)sysfatal("rights");}
         else if(!strcmp(argv[i],"-a") && i+1<argc){apis=strtoul(argv[++i],&end,0);if(*end || apis>CW_LOW_API_MASK)sysfatal("API mask");}
         else if(!strcmp(argv[i],"-A") && i+1<argc){api_hi=strtoul(argv[++i],&end,0);if(*end || (api_hi&~cw_api_word_mask(1)))sysfatal("high API mask");}
-        else sysfatal("usage: compact-windows [-env NAME VALUE] [-stdio] [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c ASCII-command-line] PE");
+        else sysfatal("usage: compact-windows [-env NAME VALUE] [-stdio] [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c ASCII-command-line] [PE | [-sections] -argv PE [args...]]");
         i++;
     }
     heap_limit=CW_HEAP_LIMIT_FOR(profile);
     if(budget>CW_STEP_LIMIT(profile))sysfatal("instruction limit");
     if(i>=argc || (!useargv && i!=argc-1) || (syncpath && !root))sysfatal("executable or grant arguments");
+    if(mode==CW_INPUT_SECTIONS && !useargv)sysfatal("-sections requires -argv");
+    if(useargv && mode==CW_INPUT_LEGACY)mode=CW_INPUT_PREFIX;
     imagearg=i;
     if(rfork(RFNAMEG|RFENVG)<0)sysfatal("private namespace: %r");
-    file=readimage(argv[i],&size,useargv);api_words[0]=api_hi;status=cw_plan_profile(file,size,0,&plan,profile);
+    readimage(argv[i],mode,&input);api_words[0]=api_hi;status=cw_plan_input(&input,0,&plan,profile);
     if(!status){
         if(plan.api_mask&~apis)status=CW_API;
         for(i=0;i<CW_API_WORDS-1;i++)if(plan.api_mask_high[i]&~api_words[i])status=CW_API;
     }
     if(status) {
-        if(useargv)reportadmission(file,size,status);
-        print("CW_NATIVE status=%d executed=0 admission=1\n",status);free(file);exits("admission");
+        if(useargv)reportadmission(input.bytes,input.size,status);
+        print("CW_NATIVE status=%d executed=0 admission=1\n",status);free(input.bytes);exits("admission");
     }
     if((size_t)plan.image_bytes+CW_STACK+4096+heap_limit>CW_MAX_MEMORY)sysfatal("guest memory admission");
     m=mallocz(sizeof(*m),1);s=mallocz(sizeof(*s),1);launch=mallocz(sizeof(*launch),1);
@@ -128,7 +129,7 @@ void main(int argc,char **argv) {
         text16(launch->environment[j].name,names[j],64);
         text16(launch->environment[j].value,values[j],256);
     }
-    status=cw_load_profile(file,size,0,arena,(size_t)plan.image_bytes+CW_STACK,m,profile);
+    status=cw_load_input(&input,0,arena,(size_t)plan.image_bytes+CW_STACK,m,profile);
     if(!status)status=cw_attach_services(m,s,launch,heap,heap_limit);
     if(root && !status) {
         ns=mallocz(sizeof(*ns),1);if(!ns)sysfatal("namespace state");
@@ -142,7 +143,7 @@ void main(int argc,char **argv) {
         memset(&grant,0,sizeof grant);strcpy(grant.ref,"work");grant.drive='C';grant.rights=rights;
         status=cw_attach_files(m,ns,&grant,1,cw_file_native_ops(),provider);
     }
-    owned=size+plan.image_bytes+CW_STACK+heap_limit+sizeof(*m)+sizeof(*s)+sizeof(*launch)+(ns?sizeof(*ns):0);
+    owned=input.size+plan.image_bytes+CW_STACK+heap_limit+sizeof(*m)+sizeof(*s)+sizeof(*launch)+(ns?sizeof(*ns):0);
     if(!status && profile){randomfd=open("/dev/random",OREAD);if(randomfd>=0){s->random_read=random_bytes;s->random_context=&randomfd;}}
     if(!status)status=cw_run(m,budget);
     if(randomfd>=0)close(randomfd);
@@ -150,7 +151,7 @@ void main(int argc,char **argv) {
     if(stdio){
         if(useargv && status==CW_UNIMPLEMENTED){
             char module[64],symbol[128];
-            if(cw_import_label(file,&plan,m->stop_import,module,symbol))
+            if(cw_import_label(input.bytes,&plan,m->stop_import,module,symbol))
                 sysfatal("unimplemented Windows import %s!%s (slot %ud)",module,symbol,m->stop_import);
             sysfatal("unimplemented Windows import at slot %ud",m->stop_import);
         }
@@ -168,6 +169,6 @@ void main(int argc,char **argv) {
     print("CW_PROFILE flags=%ud unresolved=%ud stop_import=%ud\n",profile,plan.unresolved_imports,m->stop_import);
     print("CW_OUT ");for(i=0;i<(int)s->output_bytes[0];i++)print("%02ux",s->output[0][i]);print("\nCW_ERR ");for(i=0;i<(int)s->output_bytes[1];i++)print("%02ux",s->output[1][i]);print("\n");
     for(i=0;i<CW_API_COUNT;i++)if(s->calls[i])print("CW_CALL %s %ud\n",cw_api_name(i),s->calls[i]);
-    cw_files_close_all(m);cw_file_native_destroy(provider);free(ns);free(heap);free(arena);free(launch);free(s);free(m);free(file);
+    cw_files_close_all(m);cw_file_native_destroy(provider);free(ns);free(heap);free(arena);free(launch);free(s);free(m);free(input.bytes);
     exits(status?"guest stopped":nil);
 }

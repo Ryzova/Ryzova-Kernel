@@ -624,6 +624,13 @@ static int tick(CwMachine *m,int windows_bootstrap) {
     else if(op==0x0f){
         unsigned int second=(unsigned int)fetch(&d,1);
         if(d.locked && second!=0xb0 && second!=0xb1 && second!=0xab && second!=0xb3 && second!=0xbb && second!=0xba)return CW_OPCODE;
+        /* Exact ENDBR64 encoding in the Windows interpreter, which does
+           not enable CET. Preserve flags and the shared single-step profile. */
+        if(windows_bootstrap && prefixes==1 && d.prefix==0xf3 && second==0x1e){
+            if(fetch(&d,1)!=0xfa)return d.error?d.error:CW_OPCODE;
+            m->ip=d.cur;
+            return CW_OK;
+        }
         if(d.prefix==0xf3 && second!=0x6f && second!=0x7f && second!=0x7e && second!=0xe6)return CW_OPCODE;
         if(d.prefix==0xf2){
             if(second!=0x10 && second!=0x11 && second!=0x2a && second!=0x2c &&
