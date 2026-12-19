@@ -57,20 +57,13 @@ bp_unit(BpObject *o, unsigned i)
 static int
 bp_valid_text(BpObject *o)
 {
-    unsigned i, c;
+    unsigned i;
 
-    for(i=0; i<o->count; i++){
-        c = bp_unit(o, i);
-        if(!c || (o->kind == BpAscii && c > 127))
+    if(o->kind == BpWide)
+        return bundle_utf16(o->payload, 2*o->count, 0, 0, 0) >= 0;
+    for(i=0; i<o->count; i++)
+        if(!o->payload[i] || o->payload[i] > 127)
             return 0;
-        if(c >= 0xd800 && c <= 0xdfff){
-            if(c >= 0xdc00 || ++i == o->count)
-                return 0;
-            c = bp_unit(o, i);
-            if(c < 0xdc00 || c > 0xdfff)
-                return 0;
-        }
-    }
     return 1;
 }
 
@@ -213,7 +206,7 @@ bp_executable(Metadata *m, BpGraph *g, BpObject *root)
 {
     static const char target[] = "CFBundleExecutable";
     BpObject *key, *value;
-    unsigned i, j, c;
+    unsigned i, j;
 
     /* Dictionary references are two parallel lists, keys then values.
      * All IDs and key types were checked during the graph walk. */
@@ -233,13 +226,14 @@ bp_executable(Metadata *m, BpGraph *g, BpObject *root)
             return "CFBundleExecutable must be a string";
         if(value->count > NameLimit)
             return "binary plist executable too long";
-        for(j=0; j<value->count; j++){
-            c = bp_unit(value, j);
-            if(c > 127)
-                return "unsafe CFBundleExecutable filename";
-            m->name[j] = c;
+        if(value->kind == BpWide){
+            /* Already validated. Enforce the final UTF-8 byte limit too. */
+            if(bundle_utf16(value->payload, 2*value->count, 0, m->name, NameLimit) < 0)
+                return "binary plist executable too long";
+        }else{
+            memcpy(m->name, value->payload, value->count);
+            m->name[value->count] = 0;
         }
-        m->name[j] = 0;
         m->found = 1;
     }
     return 0;

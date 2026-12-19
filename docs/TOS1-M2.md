@@ -22,8 +22,9 @@ The native tokenizer shares the [M1](TOS1-M1.md) plist and filename rules.
 It accepts UTF-8 metadata, an optional BOM, the standard double-quoted
 XML 1.0 declaration with optional UTF-8 encoding, the literal Apple plist
 doctype, comments, CDATA, numeric references and five built-in entities.
-It rejects other prologs, custom entities and non-ASCII executable names.
-[M3](TOS1-M3.md) adds binary plist support to the same runner. No Expat
+It rejects other prologs and custom entities. [M3](TOS1-M3.md) adds
+binary plist support. [M4](TOS1-M4.md) extends the original ASCII filename
+policy and accepts BOM-marked UTF-16 XML through the same tokenizer. No Expat
 dependency in the guest. Core owns shell routing.
 
 ## Reproduction

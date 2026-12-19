@@ -13,6 +13,7 @@
 #include <unistd.h>
 #endif
 #include "bundle.h"
+#include "bundle_text.h"
 
 #ifdef MAC_NATIVE_XML
 #define EVENT
@@ -22,6 +23,7 @@
 #endif
 
 enum { MaxDepth = 16 };
+enum { BundleUtf8, BundleBE, BundleLE };
 
 /* Dictionary frames alternate between a key and its value. Only the
  * immediate children of the root dictionary can select an executable. */
@@ -39,8 +41,22 @@ struct Metadata {
     int stack[MaxDepth];
     unsigned depth, used;
     char key[NameLimit+1], *name;
-    int found;
+    int found, encoding;
 };
+
+/* The parser receives UTF-8. Compare any declaration with the original
+ * wire encoding so conversion cannot disguise a conflicting prolog. */
+static int
+bundle_encoding(Metadata *m, const char *encoding)
+{
+    if(m->encoding == BundleUtf8)
+        return !strcmp(encoding, "UTF-8") || !strcmp(encoding, "utf-8");
+    if(!strcmp(encoding, "UTF-16") || !strcmp(encoding, "utf-16"))
+        return 1;
+    if(m->encoding == BundleLE)
+        return !strcmp(encoding, "UTF-16LE") || !strcmp(encoding, "utf-16le");
+    return !strcmp(encoding, "UTF-16BE") || !strcmp(encoding, "utf-16be");
+}
 
 static void
 plist_reject(Metadata *m, const char *error)
@@ -86,7 +102,7 @@ declaration(void *ctx, const char *version, const char *encoding, int standalone
 {
     (void)standalone;
     if(strcmp(version, "1.0") ||
-       (encoding && strcmp(encoding, "UTF-8") && strcmp(encoding, "utf-8")))
+       (encoding && !bundle_encoding(ctx, encoding)))
         plist_reject(ctx, "unsupported XML version or encoding");
 }
 
@@ -249,11 +265,41 @@ parse_xml(Metadata *m, char *data, unsigned bytes)
 
 #include "bundle_binary.h"
 
+static const char *
+bundle_xml_input(Metadata *m, char *data, unsigned bytes)
+{
+    char *text;
+    const char *error;
+    int n;
+
+    if(bytes >= 2 && !memcmp(data, "\xff\xfe", 2))
+        m->encoding = BundleLE;
+    else if(bytes >= 2 && !memcmp(data, "\xfe\xff", 2))
+        m->encoding = BundleBE;
+    else{
+        if(memchr(data, 0, bytes))
+            return "expected UTF-8 XML or BOM-marked UTF-16 XML";
+        data[bytes] = 0;
+        return parse_xml(m, data, bytes);
+    }
+    text = malloc(PlistLimit+1);
+    if(!text)
+        return "cannot allocate UTF-16 XML buffer";
+    n = bundle_utf16((const unsigned char*)data+2, bytes-2, m->encoding == BundleLE,
+                     text, PlistLimit);
+    if(n == -2)
+        error = "decoded XML Info.plist exceeds 64 KiB";
+    else if(n < 0 || (n >= 3 && !memcmp(text, "\xef\xbb\xbf", 3)))
+        error = "invalid UTF-16 XML Info.plist";
+    else
+        error = parse_xml(m, text, n);
+    free(text);
+    return error;
+}
+
 const char *
 mac_bundle_name(char *data, unsigned bytes, char *name)
 {
-    static const char allowed[] =
-        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ._+-";
     Metadata m = {0};
     const char *error;
 
@@ -262,19 +308,13 @@ mac_bundle_name(char *data, unsigned bytes, char *name)
     m.name = name;
     if(bytes >= 6 && !memcmp(data, "bplist", 6))
         error = parse_binary(&m, (const unsigned char*)data, bytes);
-    else{
-        if(memchr(data, 0, bytes))
-            return "expected UTF-8 XML without NUL bytes";
-        data[bytes] = 0;
-        error = parse_xml(&m, data, bytes);
-    }
+    else
+        error = bundle_xml_input(&m, data, bytes);
     if(error)
         return error;
     if(!m.found)
         return "missing top-level CFBundleExecutable";
-    if(!name[0] || name[0] == ' ' || name[strlen(name)-1] == ' ' ||
-       !strcmp(name, ".") || !strcmp(name, "..") ||
-       name[strspn(name, allowed)])
+    if(!bundle_basename(name))
         return "unsafe CFBundleExecutable filename";
     return 0;
 }

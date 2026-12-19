@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Native XML tokenizer for the shared plist state machine in bundle.c.
  * The input has a checked 64 KiB bound, no embedded NUL and one terminator.
- * Accept UTF-8 text and the literal Apple prolog below. */
+ * The dispatcher has converted any BOM-marked UTF-16 to UTF-8. */
 
 static int
 xml_take(char **cursor, const char *literal)
@@ -33,29 +33,11 @@ xml_char(int c)
 static int
 xml_utf8(unsigned char *s, unsigned n)
 {
-    unsigned i;
-    int c, more, minimum;
+    const unsigned char *p = s, *end = p+n;
 
-    for(i=0; i<n; ){
-        c = s[i++];
-        if(c<128){
-            if(!xml_char(c))
-                return 0;
-            continue;
-        }
-        if(c<0xc2 || c>0xf4)
+    while(p < end)
+        if(!xml_char(bundle_next(&p, end)))
             return 0;
-        more = c<0xe0 ? 1 : c<0xf0 ? 2 : 3;
-        minimum = more==1 ? 0x80 : more==2 ? 0x800 : 0x10000;
-        c &= 0x3f >> more;
-        while(more--){
-            if(i==n || (s[i]&0xc0)!=0x80)
-                return 0;
-            c = (c<<6) | (s[i++]&63);
-        }
-        if(c<minimum || !xml_char(c))
-            return 0;
-    }
     return 1;
 }
 
@@ -100,14 +82,9 @@ static void
 xml_emit(Metadata *m, int value)
 {
     char text[4];
-    int n, i;
+    unsigned n;
 
-    n = value<128 ? 1 : value<0x800 ? 2 : value<0x10000 ? 3 : 4;
-    for(i=n-1; i>0; i--){
-        text[i] = 0x80 | (value&63);
-        value >>= 6;
-    }
-    text[0] = value | (n==1 ? 0 : n==2 ? 0xc0 : n==3 ? 0xe0 : 0xf0);
+    n = bundle_encode(text, value);
     characters(m, text, n);
 }
 
@@ -118,7 +95,7 @@ parse_xml(Metadata *m, char *data, unsigned bytes)
         "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">";
     static const char bad[] = "malformed or unsupported XML Info.plist";
     static const char *attributes[3] = {0};
-    char tags[MaxDepth][9], tag[9], *p, *q;
+    char tags[MaxDepth][9], tag[9], encoding[9], *p, *q;
     int root, dtd, closing, empty, c;
 
     if(!xml_utf8((unsigned char*)data, bytes))
@@ -126,7 +103,16 @@ parse_xml(Metadata *m, char *data, unsigned bytes)
     p = data;
     xml_take(&p, "\xef\xbb\xbf");
     if(xml_take(&p, "<?xml version=\"1.0\"")){
-        xml_take(&p, " encoding=\"UTF-8\"");
+        if(xml_take(&p, " encoding=\"")){
+            q = strchr(p, '"');
+            if(!q || q-p > 8)
+                return bad;
+            memcpy(encoding, p, q-p);
+            encoding[q-p] = 0;
+            if(!bundle_encoding(m, encoding))
+                return bad;
+            p = q+1;
+        }
         if(!xml_take(&p, "?>"))
             return bad;
     }

@@ -26,7 +26,8 @@ are linear in the encoded input. No XML conversion or guest dependency.
   versions and markers including null, UID and sets.
 - Only one exact top-level `CFBundleExecutable` string selects a file.
   The [M1 basename policy](TOS1-M1.md) still applies even to UTF-16BE.
-  Unicode is supported in metadata. Executable names remain ASCII.
+  M3 used ASCII executable names. [M4](TOS1-M4.md) extends the filename
+  policy for both XML and binary plists with selected Unicode scripts.
   Direct images, grants, 4 MiB selected-slice limit and namespace handling
   are unchanged. Shared shell routing belongs to Core.
 

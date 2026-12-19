@@ -17,7 +17,8 @@ from compact_c1_jq_contract import INPUT, INPUT_NAME, QUERY
 from compact_c2_file_contract import CANARY, CANARY_NAME, CANARY_SHA256, CREATED_NAME, MUTATION_OPERATIONS, PARENT_ESCAPE
 from compact_c2_macos_fixture import fixture as mutation_fixture
 from compact_c3_remote import RESOURCE, SECONDARY_RESOURCE, mount_commands, payload, recovery_commands, route_fixture, transport_evidence
-from compact_macos_m8_jq import TARGETS, expected_cases, source_head, verified_image, verified_plist
+from compact_macos_m8_jq import (M4_EXECUTABLE, TARGETS, bundle_metadata, expected_cases,
+                                 source_head, verified_image, verified_plist)
 from compact_windows_w6_native import bootstrap_provenance, extract_kernel, session, summarize_warm
 
 
@@ -35,6 +36,8 @@ def bundle_checks(commands, markers, output, url, binaries, plists):
     from work_v1 import universal
 
     slices = [(output/binaries[arch][0]).read_bytes() for arch in ('arm64', 'x86_64')]
+    xml = plistlib.dumps(bundle_metadata('guest', M4_EXECUTABLE)).decode()
+    wide = '\ufeff'+xml.replace('encoding="UTF-8"', 'encoding="UTF-16"')
     fixtures = {
         'tos1-info': plistlib.dumps({'CFBundleName': 'Signal & පරීක්ෂණය', 'Options': [True, 42],
                                      'CFBundleExecutable': 'Engine 42'}),
@@ -42,6 +45,11 @@ def bundle_checks(commands, markers, output, url, binaries, plists):
         'tos1-bplist-arm64': plists['arm64'],
         'tos1-bad': plists['x86_64'][:-8] + bytes(8),  # offset table in the file header
         'tos1-escape': plistlib.dumps({'CFBundleExecutable': '../outside'}, fmt=plistlib.FMT_BINARY),
+        'tos1-m4-x86_64': plists['unicode-x86_64'],
+        'tos1-m4-arm64': plists['unicode-arm64'],
+        'tos1-m4-fat32': wide.encode('utf-16le'),
+        'tos1-m4-fat64': wide.encode('utf-16be'),
+        'tos1-m4-wrong': ('\ufeff'+xml).encode('utf-16le'),
         'm8-fat32': universal(slices),
         'm8-fat64': universal(slices, True),
     }
@@ -177,6 +185,8 @@ def verify(image, bootstrap, references, output, sqlite=False):
                     commit, digest, arch, expected_cases()):
                 raise ValueError(f'{arch}: native reference evidence mismatch')
             plists[arch] = verified_plist(arch, (ref/'Info.plist').read_bytes(), receipt['bundle_plist_sha256'])
+            plists['unicode-'+arch] = verified_plist(
+                arch, (ref/'Unicode.plist').read_bytes(), receipt['unicode_plist_sha256'], M4_EXECUTABLE)
             cases_by_arch[arch] = cases
             binaries[arch] = name, digest
 
@@ -436,7 +446,8 @@ def verify(image, bootstrap, references, output, sqlite=False):
             if digest_line(run, path) != digest:
                 raise ValueError(f'guest bundle fixture differs: {path}')
         formats = ['x86_64', 'arm64', 'fat32', 'fat64']
-        for stage, encoding in [('TOS1_M2', 'xml'), ('TOS1_M3', 'bplist00')]:
+        m4_formats = dict(x86_64='bplist00', arm64='bplist00', fat32='utf-16le', fat64='utf-16be')
+        for stage, encoding in [('TOS1_M2', 'xml'), ('TOS1_M3', 'bplist00'), ('TOS1_M4', m4_formats)]:
             for check in [*('OK '+fmt for fmt in formats), 'BIND_OK', 'RECOVERY_OK']:
                 marker = stage+'_'+check
                 if not re.search(rb'(?m)^' + re.escape(marker.encode()) + rb'\r?$', run):
@@ -444,6 +455,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
             receipt[stage.lower()] = dict(formats=formats, sha256=bundle_hashes, plist=encoding,
                                           direct_parity=['version', 'query', 'missing_grant'],
                                           nested_bind_ignored=True, recovery=True)
+        receipt['tos1_m4']['executable'] = M4_EXECUTABLE
         input_digest = hashlib.sha256(INPUT).hexdigest()
         if any(digest_line(run, name) != input_digest for name in ('/tmp/m8-input-original', GUEST_INPUT)):
             raise ValueError('native input digest changed')

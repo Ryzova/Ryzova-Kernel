@@ -11,7 +11,11 @@ mkdir $t || exit m2-temp
 mkdir -p $contents^/MacOS || exit m2-layout
 echo 'not a Mach-O' >$contents^'/MacOS/Signal Test' || exit m2-decoy
 
-for(kind in M2 M3){
+for(kind in M2 M3 M4){
+    if(~ $kind M4){
+        echo 'ASCII decoy' >$exe || exit m4-decoy
+        exe=$contents^'/MacOS/සිංහල 42'
+    }
     for(fmt in x86_64 arm64 fat32 fat64){
         ref=/tmp/m8-x86_64
         if(~ $fmt arm64)
@@ -22,6 +26,8 @@ for(kind in M2 M3){
             if(~ $fmt arm64 fat64)
                 metadata=/tmp/tos1-bplist-arm64
         }
+        if(~ $kind M4)
+            metadata=/tmp/tos1-m4-$fmt
         cp $metadata $info || exit m2-info
         cp /tmp/m8-$fmt $exe && cmp /tmp/m8-$fmt $exe || exit m2-copy
         $runner --run $app -- jq --version >$t/out >[2]$t/err || {cat $t/err; exit m2-version}
@@ -46,6 +52,21 @@ for(kind in M2 M3){
     echo TOS1_^$kind^_BIND_OK
 }
 
+cp /tmp/tos1-m4-wrong $info || exit m4-copy
+if($runner --version $app >$t/out >[2]$t/err)
+    exit m4-encoding
+grep -s 'XML' $t/err && ! test -s $t/out || exit m4-encoding-diagnostic
+echo '<plist><dict><key>CFBundleExecutable</key><string>x&#xFF0F;y</string></dict></plist>' >$info
+if($runner --version $app >$t/out >[2]$t/err)
+    exit m4-separator
+grep -s 'unsafe CFBundleExecutable' $t/err && ! test -s $t/out || exit m4-separator-diagnostic
+cp /tmp/tos1-m4-fat64 $info || exit m4-restore
+$runner --query $app /tmp/c2m/input.json >$t/out || exit m4-recovery
+cmp $ref^-query.out $t/out || exit m4-recovery-output
+echo TOS1_M4_RECOVERY_OK
+
+exe=$contents^'/MacOS/Engine 42'
+cp /tmp/m8-fat64 $exe || exit m3-restore-image
 cp /tmp/tos1-bad $info || exit m3-copy
 if($runner --version $app >$t/out >[2]$t/err)
     exit m3-malformed

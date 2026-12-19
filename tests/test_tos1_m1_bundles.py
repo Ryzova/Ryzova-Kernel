@@ -167,7 +167,7 @@ class Bundles(BundleFixture):
             plist(PAIR.replace(NAME, '<string>other</string>')),
             plist(PAIR.replace(NAME, '&undeclared;')), plist(PAIR+'oops'),
             plist(PAIR.replace(NAME, 'Engine<?pi test?> 42')),
-            plist().decode().encode('utf-16'),
+            plist().decode().encode('utf-16le'),  # no byte order mark
             plist(PAIR+'<key>x</key>'+'<array>'*16+'</array>'*16),
             b'<?xml version="1.0" encoding="ISO-8859-1"?>'+plist(),
             plist().replace(b'<dict>', b'<dict flag="1">'),

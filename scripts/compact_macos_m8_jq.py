@@ -49,15 +49,18 @@ def expected_cases():
                        input_unchanged=True) for name, (argv, stdout) in CASES.items()}
 
 
-def bundle_metadata(arch):
+M4_EXECUTABLE = 'සිංහල 42'
+
+
+def bundle_metadata(arch, executable='Engine 42'):
     return {'CFBundleName': 'Signal & පරීක්ෂණය 🧭', 'ReferenceHost': arch,
             'Options': [True, 42, {'CFBundleExecutable': 'decoy'}, bytes(256)],
-            'CFBundleExecutable': 'Engine 42'}
+            'CFBundleExecutable': executable}
 
 
-def verified_plist(arch, data, digest):
+def verified_plist(arch, data, digest, executable='Engine 42'):
     if (len(data) > 65536 or not data.startswith(b'bplist00') or sha256(data) != digest or
-            plistlib.loads(data) != bundle_metadata(arch)):
+            plistlib.loads(data) != bundle_metadata(arch, executable)):
         raise ValueError(f'{arch}: binary Info.plist reference mismatch')
     return data
 
@@ -88,16 +91,20 @@ def capture(arch, out):
         (out/f'{name}.txt').write_bytes(output)
         hashes[name] = sha256(output)
     # Pass the actual Apple writer's bytes through to the rebooted guest.
-    info = out/'Info.plist'
-    info.write_bytes(plistlib.dumps(bundle_metadata(arch)))
-    subprocess.run(['/usr/bin/plutil', '-convert', 'binary1', info], check=True, timeout=15)
-    data = info.read_bytes()
-    plist_sha = sha256(data)
-    verified_plist(arch, data, plist_sha)
+    plist_hashes = {}
+    for filename, executable, field in (
+            ('Info.plist', 'Engine 42', 'bundle_plist_sha256'),
+            ('Unicode.plist', M4_EXECUTABLE, 'unicode_plist_sha256')):
+        info = out/filename
+        info.write_bytes(plistlib.dumps(bundle_metadata(arch, executable)))
+        subprocess.run(['/usr/bin/plutil', '-convert', 'binary1', info], check=True, timeout=15)
+        data = info.read_bytes()
+        plist_hashes[field] = sha256(data)
+        verified_plist(arch, data, plist_hashes[field], executable)
     save_json(out/'reference.json', dict(schema='compact-macos-m8-jq-reference/v1',
               source_commit=source_head(), architecture=arch, platform=platform.platform(),
-              bundle_plist_sha256=plist_sha,
-              sha256=digest, input_sha256=sha256(INPUT), cases=cases, inventory_sha256=hashes))
+              sha256=digest, input_sha256=sha256(INPUT), cases=cases, inventory_sha256=hashes,
+              **plist_hashes))
 
 
 def audit(references, runner, out, limits):
