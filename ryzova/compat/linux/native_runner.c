@@ -2,6 +2,7 @@
 /* Native Plan 9 user-space application; interprets a bounded Linux ELF subset. */
 #include "jobs.h"
 #include <ryzdisplay.h>
+#include "x11.h"
 #include "segment_io.h"
 #include "paged_runner.h"
 #include <libsec.h>
@@ -62,7 +63,7 @@ main(int argc, char **argv)
     RyzLinuxFiles files;
     RyzVmResult result;
 
-    if(argc>2 && !strcmp(argv[1],"-G")){ryz_linux_present=ryzdisplay;argc--;argv++;}
+    if(argc>2 && !strcmp(argv[1],"-G")){ryz_linux_present=ryzdisplay;x11enable();argc--;argv++;}
     if(argc>=2 && !strcmp(argv[1],"--paged")){
         if(paged_run(argc,argv,output))exits("paged");
         exits(nil);
@@ -223,6 +224,8 @@ main(int argc, char **argv)
     free(fileout);
     free(arena);
     free(image);
+    if(ryz_linux_present && status!=RYZ_VM_OK)
+        exits(smprint("Linux status=%d pc=%llux steps=%ud",status,result.last_rip,(uint)result.executed_steps));
     if(drive && status==RYZ_VM_OK && result.exited && result.exit_status)
         exits(smprint("guest exit %ud",(uint)result.exit_status));
     exits(status == RYZ_VM_OK && result.exited && result.exit_status == 0

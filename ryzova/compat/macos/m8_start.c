@@ -91,6 +91,8 @@ guest_write(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
     return 0;
 }
 
+#include "cocoa.h"
+
 static Word
 resolve_data(const char *name)
 {
@@ -1301,7 +1303,9 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
                !(link==ONCE_RETURN && once.object && once.sp==sp+8) &&
                !(link==EXIT_RETURN && thread->exit_sp==sp+8))
                 return 0;
-            if(!strcmp(name, "____chkstk_darwin")){
+            if(cw_present && out->pc!=MALLOC_ZONE_SIZE && plan->system_import[(out->pc-MAC8_UNRESOLVED)/16]>1){
+                handled=cocoa_call(&machine,plan->system_import[(out->pc-MAC8_UNRESOLVED)/16],name,&result);
+            }else if(!strcmp(name, "____chkstk_darwin")){
                 if(machine.r[0]>sp+8-StackBase)
                     return 0;
                 handled = 1;
@@ -2363,10 +2367,16 @@ mac9_run_database(const unsigned char *image, unsigned int length, unsigned char
     image_capacity = capacity-StackBytes;
     if(guard && image_capacity<ServiceExtent)
         return 0;
-    if(!mac8_load_bound(image, length, arena, image_capacity, &plan, guard ? resolve_data : 0))
+    if(!mac8_load_profile(image, length, arena, image_capacity, &plan, guard ? resolve_data : 0,
+                          guard && cw_present ? cocoa_data : 0))
         return 0;
     if(guard){
         memset(arena+Mac8Limit, 0, ServiceExtent-Mac8Limit);
+        if(cw_present){
+            memset(&canvas,0,sizeof canvas);
+            caColor=caKind=caKey=caFocus=0;
+            write_le(arena+Mac8Limit+CaModeOffset,8,CaMode);
+        }
         arena[Mac8Limit] = 'C';
         rune_locale(arena+Mac8Limit+RuneOffset);
         write_le(arena+Mac8Limit+ZoneOffset+16, 8, MALLOC_ZONE_SIZE);

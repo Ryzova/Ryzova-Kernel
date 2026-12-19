@@ -155,6 +155,8 @@ main(int argc, char **argv)
         mac_grant_close(database.fd);
     if(barrier>=0)
         close(barrier);
+    if(cw_present && status!=2)
+        exits(smprint("macOS status=%d pc=%llux steps=%ud",status,result.last_pc,result.steps));
     if(status==1 && result.name && result.name<image_bytes){
         char symbol[128];
         unsigned int n;

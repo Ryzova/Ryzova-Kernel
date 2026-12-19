@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "process.h"
+int (*ryz_x11_load)(RyzLinuxMemory *,const unsigned char *,uint64_t);
 static uint64_t le(const unsigned char *p, unsigned int n)
 {
     uint64_t v=0;
@@ -134,7 +135,7 @@ int ryz_prepare_job(const unsigned char *image,size_t length,unsigned char *aren
     RyzElf64Plan plans[2],strict;const unsigned char *images[2];size_t sizes[2],count=1,i,j,k,words;
     uint64_t bias,low=UINT64_MAX,high=0,main_high=0,phoff,phnum,phdr=0,interp_base=0,cap,top,stack,at;
     uint64_t av[RYZ_PROCESS_ARGS],ev[RYZ_PROCESS_ARGS],aux[28],random;
-    const RyzLinuxExec *interpreter=NULL;const char *path=NULL;unsigned int found=0;
+    const RyzLinuxExec *interpreter=NULL;const char *path=NULL;unsigned int found=0,x11=0;
     if(ryz_elf64_plan(image,length,&strict)==RYZ_ELF_OK){int status=ryz_prepare_process(image,length,arena,capacity,args,m,entry,initial_stack);if(status==RYZ_VM_OK)m->world=world;return status;}
     if(!image || length<64 || length>RYZ_PROCESS_IMAGE_MAX || !arena || !args || !m || !world || !world->random ||
        !args->argc || args->argc>RYZ_PROCESS_ARGS || args->envc>RYZ_PROCESS_ARGS || !args->argv || (args->envc && !args->envp))return RYZ_VM_BAD_INPUT;
@@ -146,7 +147,8 @@ int ryz_prepare_job(const unsigned char *image,size_t length,unsigned char *aren
         path=(const char *)(image+(size_t)le(image+(size_t)phoff+i*56+8,8));
     }
     images[0]=image;sizes[0]=length;
-    if(path){
+    x11=path && ryz_x11_load && !strcmp(path,"/lib64/ld-linux-x86-64.so.2");
+    if(path && !x11){
         for(i=0;i<world->exec_count;i++)if(strcmp(path,world->execs[i].path)==0)interpreter=&world->execs[i];
         if(!interpreter){
 #ifdef RYZ_PLAN9
@@ -182,6 +184,7 @@ int ryz_prepare_job(const unsigned char *image,size_t length,unsigned char *aren
         for(j=(size_t)((s->map_start-low)/RYZ_PAGE);j<(s->map_end-low)/RYZ_PAGE;j++)m->pages[j]=(unsigned char)(RYZ_MAP|s->flags|((s->flags&RYZ_EXEC)?64:0));
         if(k==0 && phoff>=s->file_offset && phoff-s->file_offset<=s->file_bytes && phnum*56<=s->file_bytes-(phoff-s->file_offset))phdr=s->address+phoff-s->file_offset;
     }
+    if(x11 && !ryz_x11_load(m,image,bias))return RYZ_VM_BAD_INPUT;
     if(!phdr || !ryz_memory_access(m,phdr,phnum*56,RYZ_READ))return RYZ_VM_BAD_INPUT;
     for(i=(size_t)((m->stack-low)/RYZ_PAGE);i<cap/RYZ_PAGE;i++)m->pages[i]=RYZ_MAP|RYZ_READ|RYZ_WRITE;
     top=low+cap;

@@ -297,7 +297,7 @@ static int plan_image(const unsigned char *f,size_t size,uint64_t base,CwPlan *o
     /* Bounds above guarantee pe+24 is representable within the 4 MiB cap. */
     opt=pe+24;
     if(!span(size,opt,optional) || u16(f+opt)!=0x20b)return CW_HEADER;
-    if(u16(f+opt+68)!=3)return CW_UNSUPPORTED;
+    if(u16(f+opt+68)!=3 && !(cw_present && profile==CW_PROFILE_TRACE && u16(f+opt+68)==2))return CW_UNSUPPORTED;
     memset(&p,0,sizeof(p));
     p.profile_flags=profile;
     alignment=u32(f+opt+32);file_alignment=u32(f+opt+36);dirs=u32(f+opt+108);
@@ -487,6 +487,7 @@ int cw_load_profile(const unsigned char *f,size_t size,uint64_t base,unsigned ch
     }
     /* Synthetic trusted caller: return token is not mapped or executable.
        Only a top-level RET with balanced stack can finish the environment. */
+    if(cw_present && profile==CW_PROFILE_TRACE)cw_gui_attach(m,f);
     bootstrap(m);
     return CW_OK;
 }

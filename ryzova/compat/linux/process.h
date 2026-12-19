@@ -80,5 +80,8 @@ int ryz_vm_run_process_elf(const unsigned char *, size_t,
     RyzLinuxWrite, void *, RyzVmResult *);
 /* Optional W10 transport in a dedicated single-app Compact process.
  * The default NULL leaves the instruction unavailable. */
+#define RYZ_X11_BASE UINT64_C(0xffffffffff200000)
+extern int (*ryz_x11_load)(RyzLinuxMemory *,const unsigned char *,uint64_t);
+extern int (*ryz_x11_call)(RyzCpu *);
 extern int (*ryz_linux_present)(const unsigned char *,unsigned int);
 #endif
