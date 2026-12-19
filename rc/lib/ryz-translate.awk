@@ -54,20 +54,93 @@ function path(s) {
     if (!length(s) || s ~ /^\// || s ~ /[\r\n]/ || (win && s ~ /[:*?]/)) fail()
     return quote("./" s)
 }
+# Only fixed questions can select an example. The example is printed as data.
+function question(s,    example) {
+    gsub(/[ \t]+/, " ", s)
+    sub(/^ ?how (do|can) i /, "", s)
+    sub(/ ?[?]? ?$/, "", s)
+    if (s=="read a file") {
+        if (win) example="type notes.txt"
+        else if (dialect=="linux" || dialect=="macos") example="cat notes.txt"
+        else example="read file notes.txt"
+    } else if (s=="copy a file") example="copy notes.txt to backup.txt"
+    else if (s=="create a folder" || s=="make a folder") example="create folder \"Project A\""
+    else if (s=="change folders" || s=="change directory") example="go to \"Project A\""
+    else if (s=="list files" || s=="show files") example="show all files"
+    else if (s=="find a file") example="find file notes.txt"
+    else if (s=="save a workspace") example="save workspace David"
+    else if (s=="list workspaces") example="list workspaces"
+    else if (s=="switch workspaces" || s=="switch to a workspace") example="switch to David"
+    else if (s=="change the workflow") example="use windows commands"
+    else if (s=="change the build target") example="set build target to linux"
+    else if (s=="see available tools") example="show available tools"
+    else if (s=="explain a command") example="explain copy notes.txt to backup.txt"
+    else if (s ~ /^[a-z ]+$/) return "ryz-suggest " quote("help questions")
+    else fail()
+    return "/bin/echo " quote("Try " example)
+}
+# The parser annotates each operation with fixed text. END discards the
+# compiled command in preview mode, even if a later stage has no annotation.
+function effect(message,code) {
+    if (preview) {
+        notes=notes " " message
+        if (length(notes)>1024) fail()
+    }
+    return code
+}
+function profile(s) { return s ~ /^(native|linux|windows|macos|macintosh)$/ }
+# Normally rc validates the workspace arguments. A preview never calls rc's
+# workspace dispatcher, so check the supported forms without opening a record.
+function worknote(action,first,last,fold,    name,option,p) {
+    if (action=="list" && first>last) return effect("List saved workspaces.")
+    name=word[first]
+    if (first>last || length(name)>48 || name !~ /^[a-zA-Z0-9_][a-zA-Z0-9_-]*$/) fail()
+    if (action=="save" && first==last)
+        return effect("Save the directory, workflow and target as a new workspace.")
+    if (action=="show" && first==last)
+        return effect("Show the saved workspace settings without switching.")
+    if (action!="use") fail()
+    effect("Switch to the saved workspace directory, workflow and target.")
+    for (p=first+1;p<=last;p+=2) {
+        option=fold ? tolower(word[p]) : word[p]
+        if (p==last || !profile(fold ? tolower(word[p+1]) : word[p+1])) fail()
+        if (p==first+1 && option=="using") effect("Override the workflow for this switch.")
+        else if (p+1==last && option=="for") effect("Override the target for this switch.")
+        else fail()
+    }
+}
+function ryznote(first,count,    op,action) {
+    op=word[first]
+    if (op=="work") {
+        if (count==1) return effect("List saved workspaces and show a usage hint.")
+        action=word[first+1]
+        if (action ~ /^(list|save|show|use)$/) return worknote(action,first+2,first+count-1,0)
+        if (action!="probe" && action!="run" && count==2)
+            return worknote("use",first+1,first+1,0)
+    }
+    if (op=="workflow" || op=="target") {
+        if (count==1) return effect(op=="workflow" ? "Show the workflow." : "Show the build target.")
+        if (count==2 && profile(word[first+1]))
+            return effect(op=="workflow" ? "Change only the command workflow." : "Change only the build target.")
+    }
+    fail()
+}
 # Standalone workspace phrases share the rc dispatcher's validation.
 # Only the keywords and profiles ignore case. Names remain literal data.
-function workspace(   verb,noun,cmd,j) {
+function workspace(   verb,noun,cmd,j,action) {
     verb=tolower(word[1]); noun=tolower(word[2])
-    if (verb=="help" && noun=="workspaces" && n==2) return "ryz help work"
-    if (verb=="list" && noun=="workspaces") cmd="ryz work list"
-    else if (verb=="save" && noun=="workspace") cmd="ryz work save"
-    else if (verb=="show" && noun=="workspace") cmd="ryz work show"
-    else if (verb=="switch" && noun=="to") cmd="ryz work use"
+    if (verb=="help" && noun=="workspaces" && n==2) return effect("Show workspace help.","ryz help work")
+    if (verb=="list" && noun=="workspaces") action="list"
+    else if (verb=="save" && noun=="workspace") action="save"
+    else if (verb=="show" && noun=="workspace") action="show"
+    else if (verb=="switch" && noun=="to") action="use"
     else return ""
+    cmd="ryz work " action
     for (j=3;j<=n;j++) {
         if (kind[j]!="word") fail()
         cmd=cmd " " quote(j==3 ? word[j] : tolower(word[j]))
     }
+    if (preview) worknote(action,3,n,1)
     return cmd
 }
 # Compare only a candidate verb with a fixed keyword. Stop after one edit.
@@ -102,27 +175,35 @@ function phrase(    j,v,w,x,y) {
     # two-argument copy can spell a literal destination named to as ./to.
     if (v=="copy" && n>=3 && x=="to") {
         if (n!=4 || kind[2]!="word" || kind[4]!="word") fail()
-        return "ryz-copy-new " path(word[2]) " " path(word[4])
+        return effect("Copy to a new file without replacing an existing file.",
+                      "ryz-copy-new " path(word[2]) " " path(word[4]))
     }
     for (j=1;j<=n;j++) if (kind[j]!="word") return ""
-    if (n==2 && v=="help" && w=="commands") return "ryz help cmd"
+    if (n==2 && v=="help" && w=="commands") return effect("Show command help.","ryz help cmd")
+    if (n==2 && v=="help" && w=="questions") return effect("Show example questions.","ryz-questions")
     if (n==3) {
-        if (v=="create" && w=="folder") return "/bin/mkdir " path(word[3])
-        if (v=="go" && w=="to") return "cd " path(word[3]) " || status=directory"
-        if (v=="show" && w=="all" && x=="files") return "/bin/walk -n 1"
+        if (v=="create" && w=="folder") return effect("Create a directory.","/bin/mkdir " path(word[3]))
+        if (v=="read" && w=="file") return effect("Read a file to standard output.","/bin/cat " path(word[3]))
+        if (v=="go" && w=="to") return effect("Change the current directory.","cd " path(word[3]) " || status=directory")
+        if (v=="show" && w=="all" && x=="files") return effect("List the current directory, including hidden names.","/bin/walk -n 1")
         if (v=="find" && w=="file") {
             if (!length(word[3]) || word[3] ~ /\// || (win && word[3] ~ /[\\:]/)) fail()
-            return "ryz-find-file " quote(word[3])
+            return effect("Find an exact file name up to 16 levels deep.","ryz-find-file " quote(word[3]))
         }
-        if (v=="use" && x=="commands") return "ryz workflow " quote(w)
-        if (v=="show" && w=="available" && x=="tools") return "ryz-tools"
-        if (v=="explain" && w=="last" && x=="error") return "ryz-explain"
+        if (v=="use" && x=="commands") {
+            if (preview && !profile(w)) fail()
+            return effect("Change only the command workflow.","ryz workflow " quote(w))
+        }
+        if (v=="show" && w=="available" && x=="tools") return effect("Check which terminal tools are installed.","ryz-tools")
+        if (!preview && v=="explain" && w=="last" && x=="error") return "ryz-explain"
     }
     if (n==4 && v=="show" && w=="my" && x=="current" && y=="workspace")
-        return "ryz-work-here"
-    if (n==5 && v=="set" && w=="build" && x=="target" && y=="to")
-        return "ryz target " quote(tolower(word[5]))
-    return suggestion(v,w)
+        return effect("Show the current directory, workflow and build target.","ryz-work-here")
+    if (n==5 && v=="set" && w=="build" && x=="target" && y=="to") {
+        if (preview && !profile(tolower(word[5]))) fail()
+        return effect("Change only the build target.","ryz target " quote(tolower(word[5])))
+    }
+    return preview ? "" : suggestion(v,w)
 }
 function command(   v,first,count,cmd,j,endopts,name,k,a) {
     if (kind[pos]!="word") fail()
@@ -132,6 +213,7 @@ function command(   v,first,count,cmd,j,endopts,name,k,a) {
     count=pos-first
     if (v=="ryz") {
         if (!count) fail()
+        if (preview) ryznote(first,count)
         cmd="ryz"
         for (j=first;j<pos;j++) cmd=cmd " " quote(word[j])
         return cmd
@@ -141,27 +223,27 @@ function command(   v,first,count,cmd,j,endopts,name,k,a) {
         if (count!=1) fail()
         a=word[first]; k=index(a,"="); name=substr(a,1,k-1)
         if (!k || name !~ /^[A-Za-z_][A-Za-z0-9_]*$/) fail()
-        return "ryzt_" name "=" quote(substr(a,k+1))
+        return effect("Set a translated shell variable.","ryzt_" name "=" quote(substr(a,k+1)))
     }
     if (v=="echo") {
-        cmd="/bin/echo"
+        cmd=effect("Print text.","/bin/echo")
         for(j=first;j<pos;j++) cmd=cmd " " quote(word[j])
         return cmd
     }
     if (!win && count && word[first]=="--") { first++; count--; endopts=1 }
     if (v==(win?"type":"cat")) {
         if (count!=1 && (win || count || !hasinput)) fail()
-        cmd="/bin/cat"
+        cmd=effect(count ? "Read a file." : "Read standard input.","/bin/cat")
     } else if (v==(win?"dir":"ls")) {
         if (count>1) fail()
-        cmd="/bin/ls"
+        cmd=effect("List a path.","/bin/ls")
     } else if (v=="cd" || v=="mkdir") {
         if (count!=1) fail()
-        cmd=(v=="cd"?"cd":"/bin/mkdir")
+        cmd=(v=="cd" ? effect("Change the current directory.","cd") : effect("Create a directory.","/bin/mkdir"))
     } else if (v==(win?"copy":"cp")) {
         if (count!=2) fail()
-        cmd="/bin/cp"
-    } else if (!win && v=="pwd" && !count) return "/bin/pwd"
+        cmd=effect("Copy a file. This may overwrite an existing file.","/bin/cp")
+    } else if (!win && v=="pwd" && !count) return effect("Show the current directory.","/bin/pwd")
     else fail()
     for(j=first;j<pos;j++) {
         if (!win && !endopts && word[j] ~ /^-/) fail()
@@ -172,12 +254,27 @@ function command(   v,first,count,cmd,j,endopts,name,k,a) {
 BEGIN { q=sprintf("%c",39); win=(dialect=="windows") }
 {
     if (NR!=1 || length($0)>8192 || $0 ~ /[\r]/) fail()
-    # A question mark is allowed only in this complete, fixed question.
-    if (tolower($0) ~ /^[ \t]*where[ \t]+am[ \t]+i[?]?[ \t]*$/) {
-        result="ryz-work-here"
+    lower=tolower($0)
+    if (lower ~ /^[ \t]*how[ \t]+(do|can)[ \t]+i[ \t]+/) {
+        result=question(lower)
         next
     }
-    line=$0; scan(); if (!n) fail()
+    line=$0
+    if (lower ~ /^[ \t]*(explain[ \t]+)?where[ \t]+am[ \t]+i[?]?[ \t]*$/) {
+        preview=(lower ~ /^[ \t]*explain/)
+        result=effect("Show the current directory, workflow and build target.","ryz-work-here")
+        next
+    }
+    scan(); if (!n) fail()
+    if (tolower(word[1])=="explain" && !(n==3 && tolower(word[2])=="last" && tolower(word[3])=="error")) {
+        preview=1
+        for (j=1;j<n;j++) {
+            word[j]=word[j+1]
+            kind[j]=kind[j+1]
+        }
+        delete word[n]; delete kind[n]; n--
+        if (!n) fail()
+    }
     result=workspace()
     if (!length(result)) result=phrase()
     if (length(result)) next
@@ -192,12 +289,22 @@ BEGIN { q=sprintf("%c",39); win=(dialect=="windows") }
             if (op!="<" && op!=">" && op!=">>") fail()
             if ((op=="<" && ++input>1) || (op!="<" && ++output>1)) fail()
             if (kind[pos]!="word") fail()
+            if (op=="<") effect("Take input from a file.")
+            else if (op==">") effect("Write output to a file and replace any previous contents.")
+            else effect("Append output to a file.")
             result=result " " op path(word[pos++])
         }
         if (pos<=n) {
             if (++pos>n) fail()
+            effect("Pipe output to the next command.")
             result=result " | "
         }
     }
 }
-END { if (!bad && NR==1) print result }
+END {
+    if (!bad && NR==1) {
+        if (!preview) print result
+        else if (length(notes)) print "/bin/echo " quote("Preview only." notes)
+        else exit 1
+    }
+}

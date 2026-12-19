@@ -165,16 +165,23 @@ complete(void)
 	while(start>i && line.rune[start-1]!='/') start--;
 	source = tabcontext(&line,i,&options,&english);
 	keywords(i,options,english);
-	if(source==TabCommand && start==i){
+	if((source==TabCommand || source==TabExplain) && start==i){
+		/* Preserve the established "explain l" shortcut for last error. */
+		if(source==TabExplain && line.cursor==i+1 && (line.rune[i]=='l' || line.rune[i]=='L')){
+			keywords(i,"last",1);
+			goto finish;
+		}
 		workflow = getenv("ryzworkflow");
-		keywords(i,"create go find show help list save switch use set where explain copy",1);
+		keywords(i,"create go find show help list save switch use set where read copy",1);
+		keywords(i,source==TabExplain ? "last" : "how explain",1);
 		if(workflow && !strcmp(workflow,"windows"))
-			keywords(i,"ryz exit cd dir type mkdir echo",0);
+			keywords(i,source==TabExplain ? "ryz cd dir type mkdir echo" : "ryz exit cd dir type mkdir echo",0);
 		else if(workflow && !strcmp(workflow,"native"))
-			keywords(i,"ryz exit",0);
+			keywords(i,source==TabExplain ? "ryz" : "ryz exit",0);
 		else{
 			for(list=cmd; *list; list++)
-				candidate(i,*list,0);
+				if(source!=TabExplain || strcmp(*list,"exit"))
+					candidate(i,*list,0);
 			if(workflow && (!strcmp(workflow,"linux") || !strcmp(workflow,"macos")))
 				keywords(i,"cat cp mkdir echo export",0);
 		}
@@ -188,11 +195,13 @@ complete(void)
 		|| line.rune[i+1]!='o' || line.rune[i+2]!='r')
 			candidate(i,"work",0);
 	}else if(source!=TabNone){
-		workspace = source==TabName || source==TabWork;
+		workspace = source==TabName || source==TabWork || source==TabWorkPreview;
 		if(workspace){
 			if(source==TabWork)
 				for(list=workverbs; *list; list++)
 					candidate(i,*list,0);
+			if(source==TabWorkPreview)
+				keywords(i,"list save show use",0);
 			home = getenv("home");
 			if(!home || home[0]!='/' || strlen(home)>=1024){
 				free(home);
@@ -215,7 +224,7 @@ complete(void)
 		while((n=dirread(fd,&d))>0){
 			for(i=0; i<n; i++){
 				directory = (d[i].mode & DMDIR) != 0;
-				if(workspace && (directory || !workname(d[i].name,source==TabWork)))
+				if(workspace && (directory || !workname(d[i].name,source!=TabName)))
 					continue;
 				if(source==TabDir && !directory)
 					continue;

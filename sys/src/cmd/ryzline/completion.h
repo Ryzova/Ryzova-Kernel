@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Choose a single data source for the word at the cursor. No command execution. */
 enum {
-	TabNone, TabCommand, TabRyz, TabHelp, TabWork, TabName, TabFile, TabDir,
+	TabNone, TabCommand, TabExplain, TabRyz, TabHelp, TabWork, TabWorkPreview,
+	TabName, TabFile, TabDir,
 	TabHints = 6, TabNameLen = 48
 };
 
@@ -43,6 +44,45 @@ restorewords(int n, char **w, char **options)
 	return TabNone;
 }
 
+/* Offer only the words of fixed questions, never local file names. */
+static char*
+questionwords(int n, char **w)
+{
+	char *v;
+
+	if(n==1)
+		return "can do";
+	if(strcmp(w[1],"do") && strcmp(w[1],"can"))
+		return nil;
+	if(n==2)
+		return "I";
+	if(strcmp(w[2],"i"))
+		return nil;
+	if(n==3)
+		return "change copy create explain find list read save see switch";
+	v = w[3];
+	if(n==4){
+		if(!strcmp(v,"change")) return "folders the";
+		if(!strcmp(v,"list")) return "files workspaces";
+		if(!strcmp(v,"switch")) return "workspaces";
+		if(!strcmp(v,"see")) return "available";
+		if(!strcmp(v,"copy") || !strcmp(v,"create") || !strcmp(v,"read")
+		|| !strcmp(v,"find") || !strcmp(v,"save") || !strcmp(v,"explain"))
+			return "a";
+	}else if(n==5){
+		if(!strcmp(v,"change") && !strcmp(w[4],"the")) return "build workflow";
+		if(!strcmp(v,"see") && !strcmp(w[4],"available")) return "tools";
+		if(!strcmp(w[4],"a")){
+			if(!strcmp(v,"copy") || !strcmp(v,"read") || !strcmp(v,"find")) return "file";
+			if(!strcmp(v,"create")) return "folder";
+			if(!strcmp(v,"save")) return "workspace";
+			if(!strcmp(v,"explain")) return "command";
+		}
+	}else if(n==6 && !strcmp(v,"change") && !strcmp(w[4],"the") && !strcmp(w[5],"build"))
+		return "target";
+	return nil;
+}
+
 /* Previous tokens are compared as words. Names and paths are matched
  * separately against the original runes, preserving their case. */
 static int
@@ -50,13 +90,12 @@ tabcontext(Editline *l, int start, char **options, int *english)
 {
 	static char *next[][2] = {
 		{"create", "folder"}, {"go", "to"}, {"find", "file"},
-		{"help", "commands workspaces"}, {"list", "workspaces"},
+		{"read", "file"}, {"help", "commands questions workspaces"}, {"list", "workspaces"},
 		{"save", "workspace"}, {"show", "all available my workspace"},
 		{"switch", "to"}, {"set", "build"}, {"where", "am"},
-		{"explain", "last"},
 	};
-	char text[nelem(l->rune)+1], *w[8], *cmd, *arg;
-	int i, n, c;
+	char text[nelem(l->rune)+1], *words[9], **w, *cmd, *arg;
+	int i, n, c, preview;
 
 	*options = nil;
 	*english = 0;
@@ -68,9 +107,9 @@ tabcontext(Editline *l, int start, char **options, int *english)
 			continue;
 		}
 		if(i==0 || !text[i-1]){
-			if(n==nelem(w))
-				return TabFile;
-			w[n++] = text+i;
+			if(n==nelem(words))
+				return !strcmp(words[0],"how") ? TabNone : TabFile;
+			words[n++] = text+i;
 		}
 		if(c>='A' && c<='Z')
 			c += 'a'-'A';
@@ -78,22 +117,45 @@ tabcontext(Editline *l, int start, char **options, int *english)
 	}
 	if(n==0)
 		return TabCommand;
+	w = words;
+	if(!strcmp(w[0],"how")){
+		*english = 1;
+		*options = questionwords(n,w);
+		return TabNone;
+	}
+	preview = !strcmp(w[0],"explain");
+	if(preview){
+		if(n==1)
+			return TabExplain;
+		if(!strcmp(w[1],"last")){
+			*english = 1;
+			if(n==2) *options = "error";
+			return TabNone;
+		}
+		w++;
+		n--;
+	}
 	cmd = w[0];
 	if(!strcmp(cmd,"ryz")){
-		if(n==1)
-			return TabRyz;
+		if(n==1){
+			if(!preview) return TabRyz;
+			*options = "target work workflow";
+			return TabNone;
+		}
 		arg = w[1];
 		if(!strcmp(arg,"work")){
 			if(n==2)
-				return TabWork;
+				return preview ? TabWorkPreview : TabWork;
 			if(!strcmp(w[2],"use"))
 				return restorewords(n-3,w+3,options);
-			if(!strcmp(w[2],"run"))
+			if(!preview && !strcmp(w[2],"run"))
 				return n==3 ? TabName : TabFile;
 			if(n==3 && !strcmp(w[2],"show"))
 				return TabName;
 			return TabNone;
 		}
+		if(preview && strcmp(arg,"target") && strcmp(arg,"workflow"))
+			return TabNone;
 		if(!strcmp(arg,"env")){
 			if(n==2)
 				*options = "linux macintosh macos native trans windows";
@@ -142,7 +204,6 @@ tabcontext(Editline *l, int start, char **options, int *english)
 		return TabNone;
 	else if(n==2 && !strcmp(cmd,"use")) *options = "commands";
 	else if(n==2 && !strcmp(cmd,"where") && !strcmp(arg,"am")) *options = "I";
-	else if(n==2 && !strcmp(cmd,"explain") && !strcmp(arg,"last")) *options = "error";
 	else if(n==2 && !strcmp(cmd,"go") && !strcmp(arg,"to")) return TabDir;
 	else if(n==2 && !strcmp(cmd,"copy")) *options = "to";
 	else return TabFile;

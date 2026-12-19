@@ -83,10 +83,13 @@ fn ryz-help {
 		echo 'ryz cmd LINE'
 		echo 'In ryz shell, type one command per line. Quote paths with spaces.'
 		echo '  create folder PATH | go to PATH | show all files'
-		echo '  find file NAME | copy SOURCE to DESTINATION (new files only)'
+		echo '  read file PATH | find file NAME'
+		echo '  copy SOURCE to DESTINATION (new files only)'
 		echo '  show my current workspace | help workspaces'
 		echo '  use PROFILE commands | set build target to PROFILE'
 		echo '  show available tools | explain last error'
+		echo '  help questions | how do I copy a file?'
+		echo '  Preview a command with explain copy notes.txt to backup.txt'
 		echo 'Profiles are native, windows, linux and macos.'
 	case run
 		echo 'ryz run [LAUNCHER_ARGS...]'
@@ -108,6 +111,15 @@ fn ryz-select-env {
 	if(~ $1 trans) prompt=('ryz['^$ryzworkflow^'->'^$ryzenv^']> ' '    ')
 	if not prompt=('ryz['^$ryzenv^']> ' '    ')
 	status=''
+}
+fn ryz-questions {
+	echo 'Ask how do I or how can I followed by a topic below.'
+	echo '  read a file | copy a file | find a file | list files'
+	echo '  create a folder | change folders | see available tools'
+	echo '  save a workspace | list workspaces | switch workspaces'
+	echo '  change the workflow | change the build target | explain a command'
+	echo 'Try how do I read a file? or explain copy notes.txt to backup.txt'
+	echo 'Examples and previews do not run the command or check file access.'
 }
 # Describe the live shell even when it has no saved workspace.
 fn ryz-work-here {
