@@ -455,7 +455,12 @@ def verify(image, bootstrap, references, output, sqlite=False):
                             else:
                                 commands.append(f'{launch} >{prefix}.out >[2]{prefix}.err; echo M8_{arch}_C3_DENIED $status')
                             commands.append(f'sha1sum -2 256 {prefix}.out {prefix}.err')
-                    run = session(image, commands, output, 'fresh', 240, markers)
+                    # M6 adds a live dialog (20 s handshake) and two more jq
+                    # launches per architecture before the remote grant tests.
+                    # Budget the extra guest work without changing the dialog
+                    # deadline, instruction limits or required evidence.
+                    stream_seconds = len(binaries) * (20 + 2 * 20)
+                    run = session(image, commands, output, 'fresh', 240 + stream_seconds, markers)
                     remote_route = transport_evidence(route, commit, run)
         finally:
             server.shutdown()
