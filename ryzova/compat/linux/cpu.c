@@ -388,22 +388,58 @@ static int condition(Cpu *c, unsigned int n)
 }
 static void push(Cpu *c,uint64_t v){ store(c,c->r[4]-8,8,v); if(!c->fault)c->r[4]-=8; }
 static uint64_t pop(Cpu *c){ uint64_t v=load(c,c->r[4],8,RYZ_READ); if(!c->fault)c->r[4]+=8; return v; }
+
+#define PAGED_IOV_MAX 16U
+#define PAGED_OUTPUT_MAX 1048576U
+
+/* Treat write as a single span. Stage the entire request before the first
+ * output byte, even if a later transfer faults or evicts an earlier page. */
+static int paged_output(Cpu *c,int64_t *answer)
+{
+    unsigned char bytes[RYZ_PAGE];
+    uint64_t base=c->r[6],n=c->r[2],count=1,total=0,i,entry;
+    if((c->r[7]!=1 && c->r[7]!=2) || !c->p->write_output)
+        return RYZ_VM_SYSCALL_UNSUPPORTED;
+    if(c->r[0]==20){
+        count=n;
+        if(count>PAGED_IOV_MAX)return RYZ_VM_SYSCALL_UNSUPPORTED;
+        if(base>UINT64_MAX-count*16)return RYZ_VM_MAP_ERROR;
+    }
+    for(i=0;i<count;i++){
+        if(c->r[0]==20){
+            /* AMD64 iovec contains two little-endian 64-bit guest words. */
+            entry=c->r[6]+16*i;
+            base=load(c,entry,8,RYZ_READ);
+            n=load(c,entry+8,8,RYZ_READ);
+            if(c->fault)return RYZ_VM_MAP_ERROR;
+        }
+        if(!n)continue;
+        if(n>RYZ_PAGE-total || c->p->output_bytes>PAGED_OUTPUT_MAX-total-n)
+            return RYZ_VM_SYSCALL_UNSUPPORTED;
+        if(!c->m->transfer(c->m->pager,base,bytes+(size_t)total,(size_t)n,RYZ_READ))
+            return RYZ_VM_MAP_ERROR;
+        total+=n;
+    }
+    *answer=0;
+    if(total){
+        *answer=c->p->write_output(c->p->write_context,(int)c->r[7],bytes,(size_t)total);
+        if(*answer>(int64_t)total)return RYZ_VM_SYSCALL_UNSUPPORTED;
+        if(*answer>0)c->p->output_bytes+=(uint64_t)*answer;
+    }
+    return RYZ_VM_OK;
+}
+
 /* The paged profile exposes no contiguous pointers to legacy syscalls. */
 static int paged_call(Cpu *c)
 {
-    unsigned char bytes[RYZ_PAGE];
-    uint64_t n=c->r[2];
+    int status;
     int64_t answer=0;
     if(c->r[0]==60 || c->r[0]==231){
         c->p->exited=1;
         c->p->exit_status=(uint8_t)c->r[7];
-    }else if(c->r[0]==1 && (c->r[7]==1 || c->r[7]==2)){
-        if(n>RYZ_PAGE || c->p->output_bytes+n>1048576 || !c->p->write_output)
-            return RYZ_VM_SYSCALL_UNSUPPORTED;
-        if(n && !c->m->transfer(c->m->pager,c->r[6],bytes,(size_t)n,RYZ_READ))
-            return RYZ_VM_MAP_ERROR;
-        answer=c->p->write_output(c->p->write_context,(int)c->r[7],bytes,(size_t)n);
-        c->p->output_bytes+=n;
+    }else if(c->r[0]==1 || c->r[0]==20){
+        status=paged_output(c,&answer);
+        if(status!=RYZ_VM_OK)return status;
     }else return RYZ_VM_SYSCALL_UNSUPPORTED;
     c->r[1]=c->cur;
     c->r[11]=c->flags;
