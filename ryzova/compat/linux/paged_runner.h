@@ -28,7 +28,7 @@ pg_stack(PgSpace *s,int argc,char **argv)
 }
 
 static int
-paged_run(int argc,char **argv,RyzLinuxWrite out)
+paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *input)
 {
     PgPool pool;
     PgSpace space;
@@ -83,6 +83,7 @@ paged_run(int argc,char **argv,RyzLinuxWrite out)
         memset(process,0,sizeof *process);
         process->write_output=out;
         mem.pager=&space;
+        mem.paged_input=input;
         mem.transfer=pg_transfer;
         sp=pg_stack(&space,argc-3,argv+3);
         if(sp)status=ryz_cpu_run(process,&mem,plan.entry,sp,&result);
@@ -98,5 +99,12 @@ paged_run(int argc,char **argv,RyzLinuxWrite out)
            status,pool.peak,pool.faults,pool.evictions,result.executed_steps);
     if(pool.live || status!=RYZ_VM_OK || !result.exited)return 65;
     return result.exit_status;
+}
+
+/* Production launches never inherit the host terminal or descriptors. */
+static int
+paged_run(int argc,char **argv,RyzLinuxWrite out)
+{
+    return paged_run_input(argc,argv,out,NULL);
 }
 #endif

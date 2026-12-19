@@ -509,6 +509,13 @@ static int buffer(RyzLinuxProcess *p, uint64_t at, size_t size, int write, unsig
     RyzLinuxMemoryWrite check=write?p->memory_write:p->memory_read;
     return guest_range(p,at,size,out) && (!check || check(p->memory_context,at,size));
 }
+void ryz_linux_uname(unsigned char *out)
+{
+    memset(out,0,390);
+    memcpy(out,"Linux",6);memcpy(out+65,"compact",8);memcpy(out+130,"flex-abi-0.1",13);
+    memcpy(out+195,"Ryzova interpreted environment",30);memcpy(out+260,"x86_64",7);memcpy(out+325,"(none)",7);
+}
+
 static int64_t signal_state(RyzLinuxProcess *p, const RyzLinuxRegs *r)
 {
     unsigned char *in=NULL,*out=NULL, data[32];
@@ -628,9 +635,7 @@ static int64_t dispatch(RyzLinuxProcess *p, const RyzLinuxRegs *regs)
     case 63:{
         unsigned char *out;
         if(!buffer(p,regs->rdi,390,1,&out))return -L_EFAULT;
-        memset(out,0,390);
-        memcpy(out,"Linux",6);memcpy(out+65,"compact",8);memcpy(out+130,"flex-abi-0.1",13);
-        memcpy(out+195,"Ryzova interpreted environment",30);memcpy(out+260,"x86_64",7);memcpy(out+325,"(none)",7);
+        ryz_linux_uname(out);
         return 0;
     }
     case 79:{

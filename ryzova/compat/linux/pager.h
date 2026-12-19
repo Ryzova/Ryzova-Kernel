@@ -196,6 +196,7 @@ pg_transfer(void *opaque,uint64_t at,unsigned char *data,size_t n,unsigned right
         if(j==s->count)return 0;
         range[i]=r;
     }
+    if(!data)return 1; /* Permission probe only. No faults or COW. */
     for(i=0;i<k;i++){
         f[i]=pg_fault(s,range[i],i?hi:lo,rights==RYZ_WRITE,lo,hi);
         if(!f[i])return 0;
