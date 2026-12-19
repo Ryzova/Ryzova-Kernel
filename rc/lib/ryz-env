@@ -76,6 +76,7 @@ fn ryz-help {
 	case shell
 		echo 'ryz shell (exit returns to rc, type help commands for examples)'
 		echo 'ryz shell -i (interactive ANSI console, exit restores rc)'
+		echo 'Press Tab to complete a word or see choices. Press Enter to run.'
 	case script
 		echo 'ryz script FILE'
 	case cmd

@@ -2,7 +2,7 @@
 
 TARG=ryzline
 OFILES=ryzline.$O
-HFILES=editline.h
+HFILES=editline.h completion.h
 BIN=/$objtype/bin
 
 </sys/src/cmd/mkone

@@ -2,6 +2,7 @@
 #include <u.h>
 #include <libc.h>
 #include "editline.h"
+#include "completion.h"
 
 static EditHistory hist;
 static Editline line;
@@ -60,22 +61,83 @@ key(void)
 	return 0;
 }
 
+/* Keep only a small sorted preview. Every match still contributes to
+ * the common suffix, even if it falls outside the preview. */
+static char hints[TabHints][TabNameLen+2];
+static int nhints, more;
+
+static void
+hint(char *name, int directory)
+{
+	int i;
+
+	if(strlen(name)>TabNameLen){
+		more = 1;
+		return;
+	}
+	for(i=0; i<nhints && strcmp(hints[i],name)<0; i++)
+		;
+	if(nhints==TabHints)
+		more = 1;
+	else
+		nhints++;
+	if(i==TabHints)
+		return;
+	if(i+1<nhints)
+		memmove(hints[i+1],hints[i],(nhints-i-1)*sizeof hints[0]);
+	strcpy(hints[i],name);
+	if(directory)
+		strcat(hints[i],"/");
+}
+
 static void
 candidate(int start, char *name, int directory)
 {
 	static int buf[1024];
-	int n;
+	int n, safe;
+	char *s;
 	Rune r;
 
-	for(n=0; *name && n<1024; n++){
-		name += chartorune(&r,name);
+	safe = 1;
+	for(s=name,n=0; *s && n<nelem(buf); n++){
+		s += chartorune(&r,s);
+		if(r<32 || (r>=127 && r<=159))
+			return;
+		if(!editwordrune(r))
+			safe = 0;
 		buf[n] = r;
 	}
-	if(*name || (directory && n == 1024))
+	if(*s || (directory && n==nelem(buf)))
 		return;
 	if(directory)
 		buf[n++] = '/';
-	editcandidate(&match,&line,start,buf,n);
+	if(editcandidate(&match,&line,start,buf,n) && safe)
+		hint(name,directory);
+}
+
+static void
+keywords(int start, char *words, int fold)
+{
+	char word[TabNameLen+1];
+	int i, c;
+
+	while(words && *words){
+		for(i=0; *words && *words!=' '; words++){
+			if(i==TabNameLen)
+				return;
+			word[i] = *words;
+			if(fold && start+i<line.cursor){
+				c = line.rune[start+i];
+				if(c>='A' && c<='Z' && c+'a'-'A'==*words)
+					word[i] = c;
+			}
+			i++;
+		}
+		word[i] = 0;
+		candidate(start,word,0);
+		if(*words)
+			words++;
+	}
 }
 
 static void
@@ -89,34 +151,89 @@ complete(void)
 	char **list;
 	Dir *d;
 	Rune r;
+	int source, directory, workspace, english;
+	char *options, *home, *workflow;
 
-	match.found = 0;
-	for(i=0;i<line.cursor;i++)
+	match.found = nhints = more = 0;
+	if(line.cursor<line.length && line.rune[line.cursor]!=' ')
+		return;
+	for(i=0; i<line.cursor; i++)
 		if(line.rune[i]=='\'' || line.rune[i]=='"' || line.rune[i]=='\\')
 			return;
 	while(i && line.rune[i-1]!=' ') i--;
 	start = line.cursor;
 	while(start>i && line.rune[start-1]!='/') start--;
-	if(start == i && (i == 0 || (i == 4 && line.rune[0]=='r' && line.rune[1]=='y' && line.rune[2]=='z'))){
-		for(list=i ? sub : cmd; *list; list++)
-			candidate(start,*list,0);
-	}else{
-		for(j=0;i<start;i++){
-			r = line.rune[i];
-			j += runetochar(dir+j,&r);
+	source = tabcontext(&line,i,&options,&english);
+	keywords(i,options,english);
+	if(source==TabCommand && start==i){
+		workflow = getenv("ryzworkflow");
+		keywords(i,"create go find show help list save switch use set where explain copy",1);
+		if(workflow && !strcmp(workflow,"windows"))
+			keywords(i,"ryz exit cd dir type mkdir echo",0);
+		else if(workflow && !strcmp(workflow,"native"))
+			keywords(i,"ryz exit",0);
+		else{
+			for(list=cmd; *list; list++)
+				candidate(i,*list,0);
+			if(workflow && (!strcmp(workflow,"linux") || !strcmp(workflow,"macos")))
+				keywords(i,"cat cp mkdir echo export",0);
 		}
-		dir[j]=0;
-		fd=open(j ? dir : ".",OREAD);
-		if(fd<0) return;
+		free(workflow);
+	}else if(source==TabRyz || source==TabHelp){
+		for(list=sub; *list; list++)
+			candidate(i,*list,0);
+		keywords(i,"help git pkg vault control recovery hw hardware storage resource system",0);
+		/* Only the three-letter prefix "wor" needs a tie-break. */
+		if(source==TabHelp || line.cursor-i!=3 || line.rune[i]!='w'
+		|| line.rune[i+1]!='o' || line.rune[i+2]!='r')
+			candidate(i,"work",0);
+	}else if(source!=TabNone){
+		workspace = source==TabName || source==TabWork;
+		if(workspace){
+			if(source==TabWork)
+				for(list=workverbs; *list; list++)
+					candidate(i,*list,0);
+			home = getenv("home");
+			if(!home || home[0]!='/' || strlen(home)>=1024){
+				free(home);
+				goto finish;
+			}
+			strcpy(dir,home);
+			strcat(dir,"/.ryz-work");
+			free(home);
+			start = i;
+		}else{
+			for(j=0; i<start; i++){
+				r = line.rune[i];
+				j += runetochar(dir+j,&r);
+			}
+			dir[j]=0;
+		}
+		fd = open(*dir ? dir : ".",OREAD);
+		if(fd<0)
+			goto finish;
 		while((n=dirread(fd,&d))>0){
-			for(i=0;i<n;i++)
-				candidate(start,d[i].name,(d[i].mode & DMDIR) != 0);
+			for(i=0; i<n; i++){
+				directory = (d[i].mode & DMDIR) != 0;
+				if(workspace && (directory || !workname(d[i].name,source==TabWork)))
+					continue;
+				if(source==TabDir && !directory)
+					continue;
+				candidate(start,d[i].name,directory);
+			}
 			free(d);
 		}
 		close(fd);
 		if(n<0) return;
 	}
+finish:
 	editcomplete(&match,&line);
+	if(nhints>1 || (more && nhints)){
+		fprint(2,"\r\n");
+		for(i=0; i<nhints; i++)
+			fprint(2,"%s%s",i ? "  " : "",hints[i]);
+		fprint(2,"%s\r\n",more ? "  ..." : "");
+	}
 }
 
 static void

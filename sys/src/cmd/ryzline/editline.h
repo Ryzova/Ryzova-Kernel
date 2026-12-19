@@ -274,24 +274,30 @@ struct EditMatch {
 	int found;
 };
 
-static void
+static int
+editwordrune(int c)
+{
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+	    || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '/';
+}
+
+/* Report prefix matches separately from how much can be inserted. */
+static int
 editcandidate(EditMatch *m, Editline *line, int start, int *name, int n)
 {
 	int i, k, c;
 
 	if(start < 0 || start > line->cursor || n > 1024)
-		return;
+		return 0;
 	k = line->cursor - start;
 	if(n < k)
-		return;
+		return 0;
 	for(i = 0; i < k; i++)
 		if(line->rune[start+i] != name[i])
-			return;
+			return 0;
 	for(i = k; i < n; i++){
 		c = name[i];
-		if(!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-		|| (c >= '0' && c <= '9') || c == '-' || c == '_'
-		|| c == '.' || c == '/'))
+		if(!editwordrune(c))
 			break;
 		if(m->found && (i-k >= m->suffix.length || m->suffix.rune[i-k] != c))
 			break;
@@ -299,6 +305,7 @@ editcandidate(EditMatch *m, Editline *line, int start, int *name, int n)
 	}
 	m->suffix.length = i-k;
 	m->found = 1;
+	return 1;
 }
 
 static int
