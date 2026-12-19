@@ -1,5 +1,7 @@
 # Ryzova Work V1 · W0–W10
 
+For K0 ownership, combined grants and the new `ryz plan` command see [TOS V1 Core](TOS1-CORE.md).
+
 These Work milestones are independent of Compact Windows W1–W7 and the Q-series release gates.
 
 ## W0 · Baseline at b10e11eb

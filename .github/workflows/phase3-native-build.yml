@@ -15,6 +15,9 @@ on:
       - 'scripts/**'
       - 'tests/test_q1_launcher.py'
       - 'sys/src/cmd/ryzline/**'
+      - 'sys/src/cmd/ryzwork/**'
+      - 'tests/test_core_launch.py'
+      - 'tests/fixtures/core_launch.c'
       - 'sys/src/cmd/aux/kbdfs/**'
       - 'examples/u3/**'
       - 'sys/src/cmd/nusb/**'
@@ -41,6 +44,9 @@ on:
       - 'scripts/**'
       - 'tests/test_q1_launcher.py'
       - 'sys/src/cmd/ryzline/**'
+      - 'sys/src/cmd/ryzwork/**'
+      - 'tests/test_core_launch.py'
+      - 'tests/fixtures/core_launch.c'
       - 'sys/src/cmd/aux/kbdfs/**'
       - 'examples/u3/**'
       - 'sys/src/cmd/nusb/**'
@@ -82,6 +88,11 @@ jobs:
         run: python3 -m unittest discover -s tests -p test_compact_c3_remote.py -v
       - name: Test Compact baseline evidence validation
         run: python3 -m unittest discover -s tests -p test_compact_baseline.py -v
+      - name: Check Core launch policy and Compact routing
+        run: |
+          python3 -m unittest discover -s tests -p test_core_launch.py -v
+          python3 -m unittest discover -s tests -p test_phase9_work.py -v
+          python3 -m unittest discover -s tests -p test_phase9_gui.py -v
       - name: Install isolated QEMU dependencies
         timeout-minutes: 8
         run: |

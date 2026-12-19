@@ -1,0 +1,325 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* K1. A plan is private to one ryzwork invocation. No command strings. */
+typedef struct CorePlan CorePlan;
+struct CorePlan {
+	WorkImage image;
+	char path[WorkPath+2];
+	char *display, *dir, *alias, *file, *libs, *pages, *key, *value;
+	Dependencies *objects;
+	int argc;
+	char **argv;
+};
+
+static int
+resourcekind(char *path, int directory)
+{
+#ifdef RYZ_PLAN9
+	Dir *d;
+	int ok;
+
+	d = dirstat(path);
+	if(!d)
+		return 0;
+	ok = ((d->mode & DMDIR) != 0) == directory;
+	free(d);
+	return ok;
+#else
+	struct stat st;
+
+	return stat(path, &st) == 0 && (directory ? S_ISDIR(st.st_mode) : S_ISREG(st.st_mode));
+#endif
+}
+
+/* Match the narrow Windows environment and macOS basename contracts. */
+static int
+corename(char *s, int env)
+{
+	char *p;
+
+	if(!*s || strlen(s) >= 64 || !strcmp(s, ".") || !strcmp(s, ".."))
+		return 0;
+	if(env && *s >= '0' && *s <= '9')
+		return 0;
+	for(p=s; *p; p++)
+		if(!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') ||
+		     (*p >= '0' && *p <= '9') || *p == '_' || (!env && (*p == '.' || *p == '-'))))
+			return 0;
+	return 1;
+}
+
+static char*
+coreparse(CorePlan *p, int argc, char **argv)
+{
+	char *s, *v;
+	int i, mib;
+
+	for(i=0; i<argc; i++){
+		s = argv[i];
+		if(strcmp(s, "--") == 0){
+			i++;
+			break;
+		}
+		if(strncmp(s, "--", 2))
+			break;
+		if(!strcmp(s, "--gui") || !strcmp(s, "--tty") || !strcmp(s, "--capture")){
+			if(p->display)
+				return "choose one display mode";
+			p->display = !strcmp(s, "--gui") ? "auto" : s+2;
+		}else if(!strcmp(s, "--read-dir")){
+			if(p->dir || ++i >= argc)
+				return "expected one --read-dir DIR";
+			p->dir = argv[i];
+		}else if(!strcmp(s, "--read-file")){
+			if(p->file || i+2 >= argc)
+				return "expected one --read-file NAME FILE";
+			p->alias = argv[++i];
+			p->file = argv[++i];
+			if(!corename(p->alias, 0))
+				return "invalid read-only guest basename";
+		}else if(!strcmp(s, "--libs")){
+			if(p->libs || ++i >= argc)
+				return "expected one --libs DIR";
+			p->libs = argv[i];
+		}else if(!strcmp(s, "--env")){
+			if(p->key || i+2 >= argc)
+				return "expected one --env NAME VALUE";
+			p->key = argv[++i];
+			p->value = argv[++i];
+			if(!corename(p->key, 1) || strlen(p->value) >= 256)
+				return "invalid Windows environment entry";
+			for(v=p->value; *v; v++)
+				if((unsigned char)*v >= 128)
+					return "expected ASCII environment value";
+		}else if(!strcmp(s, "--paged")){
+			if(p->pages || ++i >= argc)
+				return "expected one --paged MIB";
+			p->pages = argv[i];
+			mib = 0;
+			for(v=p->pages; *v; v++){
+				if(*v < '0' || *v > '9' || (mib=mib*10+(*v-'0')) > 4112)
+					return "expected frame budget 1-4112 MiB";
+			}
+			if(!mib)
+				return "expected frame budget 1-4112 MiB";
+		}else
+			return "unknown launch option (use -- before the image)";
+	}
+	if(i == argc || !*argv[i] || strlen(argv[i]) >= WorkPath)
+		return "missing or oversized application path";
+	/* Relative paths cannot be mistaken for interpreter options. */
+	strcpy(p->path, *argv[i] == '/' ? "" : "./");
+	strcat(p->path, argv[i]);
+	p->argc = argc-i-1;
+	p->argv = argv+i+1;
+	return 0;
+}
+
+static char*
+corecheck(CorePlan *p, char *requested)
+{
+	WorkImage *w;
+	char *target;
+	unsigned char h[64], ph[4];
+	unsigned i, n;
+
+	w = &p->image;
+	target = w->target;
+	if(!strcmp(requested, "macintosh"))
+		requested = "macos";
+	if(strcmp(requested, "auto") && strcmp(requested, target)){
+		if(!strcmp(requested, "windows"))return "expected Windows PE executable";
+		if(!strcmp(requested, "linux"))return "expected Linux ELF executable";
+		if(!strcmp(requested, "macos"))return "expected 64-bit little-endian Mach-O";
+		return "unknown Compact target";
+	}
+	if(p->display && strcmp(w->cpu, "amd64"))
+		return "display requires AMD64";
+	if(p->pages){
+		if(strcmp(target, "linux") || p->display || p->libs || p->dir || p->file || p->key)
+			return "paging requires a standalone static Linux image";
+		if(!fetch(w, 0, h, sizeof h) || word(h+16) != 2)
+			return "paging requires ET_EXEC";
+		n = word(h+56);
+		if(quad(h+32) > 4096-56*n)
+			return "paging requires first-page program headers";
+		for(i=0; i<n; i++)
+			if(!fetch(w, quad(h+32)+56*i, ph, sizeof ph) ||
+			   dword(ph) == 2 || dword(ph) == 3 || dword(ph) == 7)
+				return "paging does not support dynamic loading or TLS";
+	}
+	if(p->key && (strcmp(target, "windows") || p->display))
+		return "--env requires Windows CLI";
+	if(p->dir && !strcmp(target, "macos"))
+		return "macOS requires --read-file";
+	if(p->file && strcmp(target, "macos"))
+		return "--read-file requires macOS";
+	if(p->dir && (strlen(p->dir) >= WorkPath || !resourcekind(p->dir, 1)))
+		return "invalid read directory grant";
+	if(p->file && !resourcekind(p->file, 0))
+		return "invalid read file grant";
+	if(p->libs){
+		if(strcmp(target, "linux") || p->display)
+			return "--libs requires Linux CLI";
+		if(!resourcekind(p->libs, 1))
+			return "invalid library directory";
+		return dependencies(w, p->libs, &p->objects);
+	}
+	return 0;
+}
+
+/* Build the exact vector used by exec before reporting a successful plan.
+ * The fixed prefix holds at most 3 display words, 23 Windows options or
+ * 6 Linux options + 2 per object, and 3 image words. */
+static char*
+corevector(CorePlan *p, char ***result)
+{
+	static char mountarg[WorkPath+16], libarg[MaxGrants][WorkPath+DepLen+8];
+	char **v, *target, *name;
+	int n, i;
+	unsigned j;
+
+	if(p->argc > 4096)
+		return "too many application arguments";
+	v = malloc((32+2*MaxGrants+p->argc)*sizeof(char*));
+	if(!v)
+		return "cannot allocate launch arguments";
+	target = p->image.target;
+	n = 0;
+	if(p->display){
+		v[n++] = "/amd64/bin/ryzgui";
+		v[n++] = p->display;
+	}
+	if(!strcmp(target, "linux")){
+		v[n++] = "/amd64/bin/compact-linux";
+		if(p->display)v[n++] = "-G";
+		if(p->pages){
+			v[n++] = "--paged";
+			v[n++] = p->pages;
+		}else{
+			v[n++] = "--drive";
+			v[n++] = "-r";
+			v[n++] = "-b";
+			v[n++] = "16777216";
+			if(p->dir){
+				strcpy(mountarg, "r:/home/share=");
+				strcat(mountarg, p->dir);
+				v[n++] = "-M";
+				v[n++] = mountarg;
+			}
+			/* library() already checked that DIR/NAME fits 1024 bytes. */
+			if(p->objects)
+				for(j=0; j<p->objects->n; j++){
+					name = p->objects->name[j];
+					strcpy(libarg[j], "/lib/");
+					strcat(libarg[j], name);
+					strcat(libarg[j], "=");
+					strcat(libarg[j], p->libs);
+					strcat(libarg[j], "/");
+					strcat(libarg[j], name);
+					v[n++] = "-x";
+					v[n++] = libarg[j];
+				}
+		}
+	}else if(!strcmp(target, "windows")){
+		v[n++] = "/amd64/bin/compact-windows";
+		if(p->display)v[n++] = "-G";
+		v[n++] = "-stdio";
+		if(p->dir){
+			v[n++] = "-r";
+			v[n++] = p->dir;
+			v[n++] = "-R";
+			v[n++] = "9";
+		}
+		if(p->key){
+			v[n++] = "-env";
+			v[n++] = p->key;
+			v[n++] = p->value;
+		}
+		v[n++] = "-P";
+		v[n++] = "trace";
+		if(p->key || p->display){
+			v[n++] = "-b";
+			v[n++] = "16777216";
+		}
+		v[n++] = "-a";
+		v[n++] = p->key ? "0x9fff887f" : "0x09880008";
+		v[n++] = "-A";
+		v[n++] = p->key ? "0xfffffffe" : "0x23f03c00";
+		v[n++] = "-g";
+		v[n++] = p->key ? "2:0xffffffff" : "2:0x1400041f";
+		v[n++] = "-g";
+		v[n++] = p->key ? "3:0x01ffffff" : "3:0x01e00000";
+		v[n++] = "-argv";
+	}else if(!strcmp(target, "macos")){
+		v[n++] = "/amd64/bin/compact-macos-m8";
+		if(p->display)v[n++] = "-G";
+		v[n++] = "--run";
+		if(p->file){
+			v[n++] = "--read-only";
+			v[n++] = p->alias;
+			v[n++] = p->file;
+		}
+		v[n++] = p->path;
+		v[n++] = "--";
+	}else{
+		free(v);
+		return "unregistered Compact runtime";
+	}
+	v[n++] = p->path;
+	for(i=0; i<p->argc; i++)
+		v[n++] = p->argv[i];
+	v[n] = 0;
+	*result = v;
+	return 0;
+}
+
+static char*
+coreprepare(CorePlan *p, int argc, char **argv, char ***result)
+{
+	char *err;
+
+	if(argc < 2)
+		return "expected target and image";
+	memset(p, 0, sizeof *p);
+	err = coreparse(p, argc-1, argv+1);
+	if(err)
+		return err;
+	err = openimage(&p->image, p->path);
+	if(err)
+		return err;
+	err = inspect(&p->image);
+	if(!err)
+		err = corecheck(p, argv[0]);
+	close(p->image.fd);
+	if(err)
+		return err;
+	return corevector(p, result);
+}
+
+static char*
+corelaunch(int argc, char **argv, int preview)
+{
+	static CorePlan p;
+	char *err, **v;
+
+	err = coreprepare(&p, argc, argv, &v);
+	if(err)
+		return err;
+	if(preview){
+		/* Only fixed tokens, validated numbers and counts. No paths or argv. */
+		workprint("core=1 target=%s format=%s cpu=%s mode=%s display=%s read=%s libs=%d env=%d paged_mib=%s args=%d check=header\n",
+			p.image.target, p.image.format, p.image.cpu, p.image.mode,
+			p.display ? p.display : "off", p.dir ? "dir" : p.file ? "file" : "none",
+			p.objects ? (int)p.objects->n : 0, p.key != 0, p.pages ? p.pages : "0", p.argc);
+		free(v);
+		return 0;
+	}
+#ifdef RYZ_PLAN9
+	exec(v[0], v);
+	free(v);
+	return "cannot execute selected Compact runtime";
+#else
+	free(v);
+	return "launch requires the Ryzova guest";
+#endif
+}
