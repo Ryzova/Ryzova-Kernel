@@ -9,7 +9,7 @@ import struct
 
 from compact_c2_file_contract import MUTATION_OPERATIONS, PARENT_ESCAPE
 from compact_c2_macos_fixture import fixture as mutation_fixture
-from compact_macos_m8_jq import INPUT, STDIN_CASES, TARGETS, save_json, sha256, source_head, verified_image
+from compact_macos_m8_jq import INPUT, STDIN_CASES, STREAM_CASES, TARGETS, save_json, sha256, source_head, verified_image
 
 
 CAP = 1024 * 1024
@@ -284,6 +284,73 @@ def check_stdin(lib, arch, image):
     return results
 
 
+Pull = C.CFUNCTYPE(C.c_long, C.c_void_p, C.c_void_p, C.c_uint)
+Push = C.CFUNCTYPE(C.c_long, C.c_void_p, C.c_uint, C.c_void_p, C.c_uint)
+
+
+class Stream(C.Structure):
+    _fields_ = [('context', C.c_void_p), ('pull', Pull), ('push', Push),
+                ('received', C.c_uint), ('delivered', C.c_uint*2), ('error', C.c_char_p)]
+
+
+def check_stream(lib, arch, image):
+    """Exercise the public callbacks with forced short transfers and a live handshake."""
+    arena = C.create_string_buffer(ARENA)
+    results = {}
+    io = Stream()
+    for case in ('dialog', 'large', 'partial', 'bad_read', 'stalled_write', 'bad_write', 'recovery'):
+        options, data, code, expected_out, expected_err = STREAM_CASES.get(case, STREAM_CASES['dialog'])
+        argv = [b'jq', *(arg.encode() for arg in options)]
+        args = (C.c_char_p*len(argv))(*argv)
+        stop = Stop()
+        sinks = [bytearray(), bytearray()]
+        pos = 0
+
+        @Pull
+        def pull(ctx, buf, size):
+            nonlocal pos
+            if not 0 < size <= 4096 or case=='bad_read':
+                return size+1
+            if case=='dialog' and pos==2 and sinks[0]!=b'6\n':
+                return -1  # Second record is unavailable until the first reply.
+            part = data[pos:pos+min(size, 2 if case=='dialog' else 137)]
+            C.memmove(buf, part, len(part))
+            pos += len(part)
+            return len(part)
+
+        @Push
+        def push(ctx, channel, buf, size):
+            if channel not in (1, 2) or not 0 < size <= 4096 or case=='bad_write':
+                return size+1
+            if case=='stalled_write':
+                return 0
+            sinks[channel-1].extend(C.string_at(buf, 1))
+            return 1
+
+        if case=='dialog':
+            for guard, reader, writer in ((GUARD, Pull(), push), (GUARD, pull, Push()), (0, pull, push)):
+                io.pull, io.push = reader, writer
+                if (lib.mac9_run_stream(image, len(image), arena, ARENA, guard, len(argv), args,
+                                        16777216, C.byref(io), C.byref(stop)) or pos or any(sinks) or stop.steps):
+                    raise ValueError(f'{arch}: invalid stream configuration admitted')
+        io.pull, io.push = pull, push
+        status = lib.mac9_run_stream(image, len(image), arena, ARENA, GUARD, len(argv), args,
+                                     16777216, C.byref(io), C.byref(stop))
+        if (io.received!=pos or list(io.delivered)!=list(map(len, sinks)) or
+                stop.file_opens or stop.file_reads or stop.stdout_bytes or stop.stderr_bytes):
+            raise ValueError(f'{arch}: stream accounting differs for {case}')
+        if case in ('bad_read', 'stalled_write', 'bad_write'):
+            error = b'stream read failed' if case=='bad_read' else b'stream write failed'
+            if status or io.error!=error or any(sinks):
+                raise ValueError(f'{arch}: invalid callback accepted for {case}')
+        elif (status, io.error, pos, stop.exit_code, *sinks)!=(2, None, len(data), code, expected_out, expected_err):
+            raise ValueError(f'{arch}: stream mismatch for {case} at {stop.last_pc:#x}')
+        results[case] = dict(received=io.received, delivered=list(io.delivered),
+                             error=io.error.decode() if io.error else None,
+                             exit_code=stop.exit_code if status==2 else None)
+    return results
+
+
 def check_launcher(lib, arch, image):
     arena = C.create_string_buffer(ARENA)
     source = C.create_string_buffer(INPUT)
@@ -377,6 +444,7 @@ def main():
                             C.c_uint, C.POINTER(C.c_char_p), C.c_uint, C.c_void_p, C.c_uint,
                             C.POINTER(Stop)]
     lib.mac9_run_stdin.argtypes = lib.mac8_run.argtypes
+    lib.mac9_run_stream.argtypes = lib.mac8_run.argtypes[:-3]+[C.POINTER(Stream), C.POINTER(Stop)]
     lib.mac9_grant_name.argtypes = [C.c_char_p]
     lib.mac9_run.argtypes = lib.mac8_run.argtypes[:-3]+[C.c_char_p]+lib.mac8_run.argtypes[-3:]
     check_heap(lib)
@@ -394,10 +462,11 @@ def main():
         report[arch]['mutation'] = check_mutation(lib, arch, image, cases['query']['argv'][-1])
         report[arch]['launcher'] = check_launcher(lib, arch, image)
         report[arch]['stdin'] = check_stdin(lib, arch, image)
+        report[arch]['stream'] = check_stream(lib, arch, image)
         print(f'{arch}: mapped {report[arch]["mapped_bytes"]} bytes, checked '
               f'{len(report[arch]["rejected"])} malformed images and traced '
               f'{report[arch]["startup"]["steps"]} instructions to the first import. '
-              'Version, query and redirected stdin match.')
+              'Version, query, redirected stdin and live streams match.')
     save_json(args.output, dict(schema='compact-macos-m8-hosted-jq/v1',
                                source_commit=source_head(), architectures=report))
 

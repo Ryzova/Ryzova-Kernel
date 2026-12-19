@@ -36,3 +36,37 @@ stdin_snapshot(unsigned char **data, unsigned int *bytes)
     free(buf);
     return "stdin exceeds 64 KiB";
 }
+
+/* Bind only the three terminal channels. The interpreter never receives
+ * file descriptors. Short operations are completed by the stream engine. */
+static long
+terminal_pull(void *ctx, unsigned char *buf, unsigned int size)
+{
+    long n;
+    (void)ctx;
+    for(;;){
+        n = read(0, buf, size);
+#ifndef MAC_PLAN9
+        if(n<0 && errno==EINTR)
+            continue;
+#endif
+        return n;
+    }
+}
+
+static long
+terminal_push(void *ctx, unsigned int channel, const unsigned char *buf, unsigned int size)
+{
+    long n;
+    (void)ctx;
+    if(channel!=1 && channel!=2)
+        return -1;
+    for(;;){
+        n = write(channel, buf, size);
+#ifndef MAC_PLAN9
+        if(n<0 && errno==EINTR)
+            continue;
+#endif
+        return n;
+    }
+}

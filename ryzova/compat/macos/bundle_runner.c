@@ -2,6 +2,7 @@
 /* Portable host proof of M8 admission and execution without file grants. */
 #define _POSIX_C_SOURCE 200809L
 #define _FILE_OFFSET_BITS 64
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -43,11 +44,16 @@ main(int argc, char **argv)
     unsigned char *input = NULL;
     int fd, status, at = 1;
     Mac8Stop result = {0};
+    Mac9Stream io = {0};
+    int live = 0;
 
-    if(argc>2 && !strcmp(argv[1], "--stdin") && strcmp(argv[2], "--"))
-        at++;
+    if(argc>2 && strcmp(argv[2], "--")){
+        live = !strcmp(argv[1], "--stream");
+        if(live || !strcmp(argv[1], "--stdin"))
+            at++;
+    }
     if(argc-at < 3 || strcmp(argv[at+1], "--") || !argv[at+2][0]){
-        fputs("usage: bundle-runner [--stdin] IMAGE|BUNDLE.app -- ARGV0 [ARG ...]\n", stderr);
+        fputs("usage: bundle-runner [--stdin|--stream] IMAGE|BUNDLE.app -- ARGV0 [ARG ...]\n", stderr);
         return 64;
     }
     fd = mac_bundle_open(argv[at], &error);
@@ -55,7 +61,7 @@ main(int argc, char **argv)
         error = read_image(fd, &bytes);
         close(fd);
     }
-    if(!error && at==2)
+    if(!error && at==2 && !live)
         error = stdin_snapshot(&input, &input_bytes);
     if(fd < 0 || error){
         fprintf(stderr, "%s\n", error);
@@ -63,14 +69,28 @@ main(int argc, char **argv)
     }
     /* Same deterministic guest guard as the hosted M8 loader checks. */
     at += 2;
-    status = (input ? mac9_run_stdin : mac8_run)(
-        image, bytes, arena, sizeof arena, 0x1234567800000000ULL,
-        argc-at, (const char *const *)(argv+at), Mac8MaxBudget, input, input_bytes, &result);
+    if(live){
+        if(signal(SIGPIPE, SIG_IGN)==SIG_ERR)
+            return 125;
+        io.pull = terminal_pull;
+        io.push = terminal_push;
+        status = mac9_run_stream(image, bytes, arena, sizeof arena, 0x1234567800000000ULL,
+                 argc-at, (const char *const *)(argv+at), Mac8MaxBudget, &io, &result);
+        if(io.error){
+            fprintf(stderr, "%s\n", io.error);
+            return 125;
+        }
+    }else
+        status = (input ? mac9_run_stdin : mac8_run)(
+            image, bytes, arena, sizeof arena, 0x1234567800000000ULL,
+            argc-at, (const char *const *)(argv+at), Mac8MaxBudget, input, input_bytes, &result);
     free(input);
     if(status != 2){
         fputs(status == 1 ? "unimplemented Mach-O import\n" : "M8 rejected image or execution stopped\n", stderr);
         return 125;
     }
+    if(live)
+        return result.exit_code & 255;
     if(fwrite(result.stdout_data, 1, result.stdout_bytes, stdout) != result.stdout_bytes ||
        fwrite(result.stderr_data, 1, result.stderr_bytes, stderr) != result.stderr_bytes ||
        fflush(stdout) || fflush(stderr))

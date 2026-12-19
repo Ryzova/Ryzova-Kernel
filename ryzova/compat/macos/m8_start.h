@@ -63,4 +63,22 @@ int mac9_run(const unsigned char *, unsigned int, unsigned char *, unsigned int,
 int mac9_run_stdin(const unsigned char *, unsigned int, unsigned char *, unsigned int,
              unsigned long long, unsigned int, const char *const *, unsigned int,
              const unsigned char *, unsigned int, Mac8Stop *);
+
+/* Live stdin, stdout and stderr. The caller supplies synchronous, trusted
+ * callbacks and keeps their context separate from guest memory. Return the
+ * number transferred, 0 for input EOF, or a negative value on error. The
+ * writer receives channel 1 or 2. Do not retain buffers or reenter a run.
+ * Counts and error are reset at entry. Mac8Stop captures stay empty. */
+enum { Mac9StreamChunk = 4096, Mac9StreamLimit = 1024*1024 };
+typedef struct Mac9Stream Mac9Stream;
+struct Mac9Stream {
+    void *context;
+    long (*pull)(void *, unsigned char *, unsigned int);
+    long (*push)(void *, unsigned int, const unsigned char *, unsigned int);
+    unsigned int received, delivered[2];
+    const char *error;
+};
+int mac9_run_stream(const unsigned char *, unsigned int, unsigned char *, unsigned int,
+             unsigned long long, unsigned int, const char *const *, unsigned int,
+             Mac9Stream *, Mac8Stop *);
 #endif

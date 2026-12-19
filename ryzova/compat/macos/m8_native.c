@@ -62,7 +62,7 @@ main(int argc, char **argv)
     };
     int barrier = -1;
     char *barrier_path = nil;
-    int fd, status, version = 0, redirected = 0, at, guest_argc = 0;
+    int fd, status, version = 0, redirected = 0, live = 0, at, guest_argc = 0;
     unsigned int image_bytes, input_bytes = 0;
     unsigned char *image, *arena, *input = nil;
     const char *alias = nil, *error;
@@ -70,6 +70,7 @@ main(int argc, char **argv)
     const char *const *guest_argv = nil;
     uvlong guard;
     Mac8Stop result;
+    Mac9Stream io;
     Mac9Database database;
     char *database_dir = nil;
 
@@ -83,12 +84,13 @@ main(int argc, char **argv)
         input_path = argv[3];
         guest_argc = nelem(query);
         guest_argv = query;
-    }else if(argc>=5 && (!strcmp(argv[1], "--run") || !strcmp(argv[1], "--stdin"))){
+    }else if(argc>=5 && (!strcmp(argv[1], "--run") || !strcmp(argv[1], "--stdin") || !strcmp(argv[1], "--stream"))){
         at = 2;
-        if(!strcmp(argv[1], "--stdin")){
+        live = !strcmp(argv[1], "--stream");
+        if(live || !strcmp(argv[1], "--stdin")){
             if(cw_present)
                 sysfatal("stdin requires terminal mode");
-            redirected = 1;
+            redirected = !live;
         }
         else if(argc>=8 && !strcmp(argv[at], "--read-only")){
             alias = argv[at+1];
@@ -114,7 +116,7 @@ main(int argc, char **argv)
         guest_argc = argc-at-2;
         guest_argv = (const char *const *)(argv+at+2);
     }else
-        sysfatal("usage: compact-macos-m8 (--stdin | --run [--read-only NAME FILE | --database NAME DIR | --database-journal NAME DIR BARRIER]) MACH-O|BUNDLE.app -- ARGV0 [ARG ...]");
+        sysfatal("usage: compact-macos-m8 (--stream | --stdin | --run [--read-only NAME FILE | --database NAME DIR | --database-journal NAME DIR BARRIER]) MACH-O|BUNDLE.app -- ARGV0 [ARG ...]");
     image = read_file(image_path, &image_bytes, Mac8Limit, 0);
     if(image_bytes<4 || memcmp(image,"\xcf\xfa\xed\xfe",4))
         sysfatal("expected 64-bit little-endian Mach-O");
@@ -165,7 +167,15 @@ main(int argc, char **argv)
     }
     if(version)
         status = mac8_start(image, image_bytes, arena, Mac8ArenaBytes, guard, &result);
-    else if(redirected)
+    else if(live){
+        io.context = nil;
+        io.pull = terminal_pull;
+        io.push = terminal_push;
+        status = mac9_run_stream(image, image_bytes, arena, Mac8ArenaBytes, guard,
+                                guest_argc, guest_argv, Mac8MaxBudget, &io, &result);
+        if(io.error)
+            sysfatal("%s", io.error);
+    }else if(redirected)
         status = mac9_run_stdin(image, image_bytes, arena, Mac8ArenaBytes, guard,
                           guest_argc, guest_argv, Mac8MaxBudget, input, input_bytes, &result);
     else
@@ -191,8 +201,8 @@ main(int argc, char **argv)
                result.arg2, result.arg3, result.stdout_bytes, result.stderr_bytes);
         sysfatal("M8 stopped after %ud steps (%d)", result.steps, status);
     }
-    if(write(1, result.stdout_data, result.stdout_bytes)!=result.stdout_bytes ||
-       write(2, result.stderr_data, result.stderr_bytes)!=result.stderr_bytes)
+    if(!live && (write(1, result.stdout_data, result.stdout_bytes)!=result.stdout_bytes ||
+       write(2, result.stderr_data, result.stderr_bytes)!=result.stderr_bytes))
         sysfatal("write guest output: %r");
     if(result.exit_code)
         exits(smprint("guest exit %ud", result.exit_code));

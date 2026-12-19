@@ -1,0 +1,38 @@
+#!/bin/rc
+# SPDX-License-Identifier: GPL-3.0-only
+# The writer withholds both its second record and EOF until it sees the reply.
+t=/tmp/tos1-m6-$pid
+app=$t^'/Live Filter.app'
+info=$app^/Contents/Info.plist
+exe=$app^'/Contents/MacOS/සිංහල 42'
+runner=/amd64/bin/compact-macos-m8
+mkdir $t && mkdir -p $app^/Contents/MacOS || exit m6-layout
+echo 6 >$t/first
+for(cpu in x86_64 arm64){
+    cp /tmp/tos1-m4-$cpu $info && cp /tmp/m8-$cpu $exe || exit m6-copy
+    base=/tmp/m6-$cpu
+    out=$base^-dialog.out
+    @{
+        echo 6
+        for(attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20){
+            if(cmp $t/first $out >/dev/null >[2]/dev/null){
+                echo ack >$t/ack-$cpu
+                echo 7
+                exit ''
+            }
+            sleep 1
+        }
+        exit m6-no-live-reply
+    } | $runner --stream $app -- jq --unbuffered -c . >$out >[2]$base^-dialog.err || exit m6-dialog
+    test -s $t/ack-$cpu || exit m6-handshake
+    echo TOS1_M6_LIVE $cpu
+
+    $runner --stream $app -- jq --unbuffered -c . </tmp/m6-partial >$base^-partial.out >[2]$base^-partial.err
+    ~ $status *'guest exit 5' || exit m6-partial
+    $runner --stream $app -- jq --unbuffered -c . </tmp/m6-large >$base^-large.out >[2]$base^-large.err || exit m6-large
+    for(c in dialog partial large)
+        sha1sum -2 256 $base^-$c^.out $base^-$c^.err || exit m6-hash
+    cmp $info /tmp/tos1-m4-$cpu && cmp $exe /tmp/m8-$cpu || exit m6-mutated
+    echo TOS1_M6_RECOVERY $cpu
+}
+rm -r $t || exit m6-cleanup
