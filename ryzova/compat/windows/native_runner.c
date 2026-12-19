@@ -7,13 +7,20 @@ static int random_bytes(void *context,unsigned char *out,size_t n) {
     while(at<n){got=read(fd,out+at,n-at);if(got<=0)return 0;at+=got;}
     return 1;
 }
-static unsigned char *readimage(char *path,size_t *size) {
-    Dir *d;unsigned char *bytes;int fd;long n;size_t got=0;
+static unsigned char *readimage(char *path,size_t *size,int useargv) {
+    CwInput input;
+    int fd,status;
     fd=open(path,OREAD);if(fd<0)sysfatal("executable capability: %r");
-    d=dirfstat(fd);if(!d || d->length<=0 || d->length>CW_MAX_FILE){print("CW_NATIVE status=1 executed=0 admission=1\n");exits("image size");}
-    *size=d->length;free(d);bytes=malloc(*size);if(!bytes)sysfatal("input buffer");
-    while(got<*size){n=read(fd,bytes+got,*size-got);if(n<=0)sysfatal("executable read: %r");got+=n;}
-    close(fd);return bytes;
+    /* Terminal app launches use -argv. Keep the legacy W6 receipt file cap. */
+    status=cw_read_image(fd,useargv,&input);
+    close(fd);
+    if(status){
+        if(useargv || status<0 || status==CW_MEMORY)sysfatal("Windows PE input: %s",input.error);
+        print("CW_NATIVE status=%d executed=0 admission=1\n",status);
+        exits("image size");
+    }
+    *size=input.size;
+    return input.bytes;
 }
 static void reportadmission(const unsigned char *file,size_t size,int status) {
     uint32_t pe;
@@ -95,7 +102,7 @@ void main(int argc,char **argv) {
     if(i>=argc || (!useargv && i!=argc-1) || (syncpath && !root))sysfatal("executable or grant arguments");
     imagearg=i;
     if(rfork(RFNAMEG|RFENVG)<0)sysfatal("private namespace: %r");
-    file=readimage(argv[i],&size);api_words[0]=api_hi;status=cw_plan_profile(file,size,0,&plan,profile);
+    file=readimage(argv[i],&size,useargv);api_words[0]=api_hi;status=cw_plan_profile(file,size,0,&plan,profile);
     if(!status){
         if(plan.api_mask&~apis)status=CW_API;
         for(i=0;i<CW_API_WORDS-1;i++)if(plan.api_mask_high[i]&~api_words[i])status=CW_API;

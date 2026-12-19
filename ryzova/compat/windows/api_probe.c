@@ -1,14 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "api.h"
 #include <stdio.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <string.h>
 #include <stdlib.h>
 #include <errno.h>
 #include <inttypes.h>
 #ifdef CW_FILES_PROBE
 #include "files_host.h"
-#include <fcntl.h>
-#include <unistd.h>
 #endif
 #ifdef CW_TRACE_PROFILE
 static int random_bytes(void *context,unsigned char *out,size_t n) {
@@ -38,7 +38,7 @@ static int number(const char *text,uint32_t max,uint32_t *out) {
 }
 static void hex(const unsigned char *bytes,uint32_t n) { uint32_t i;for(i=0;i<n;i++)printf("%02x",bytes[i]); }
 int main(int argc,char **argv) {
-    FILE *file;long length;unsigned char *input,*arena=NULL,*heap=NULL;
+    CwInput input;int fd;unsigned char *arena=NULL,*heap=NULL;
     CwMachine m;CwPlan plan;CwLaunch launch;CwServices *s;uint32_t budget=CW_MAX_STEPS,profile=0,heap_limit;int status;
     unsigned int i;
 #ifdef CW_TRACE_PROFILE
@@ -65,18 +65,20 @@ int main(int argc,char **argv) {
 #else
     for(i=9;i<(unsigned int)argc;i++)if(!number(argv[i],cw_api_word_mask(i-8),&launch.api_mask_high[i-9]))return 64;
 #endif
-    file=fopen(argv[1],"rb");if(!file)return 65;
-    if(fseek(file,0,SEEK_END) || (length=ftell(file))<0 || length>CW_MAX_FILE || fseek(file,0,SEEK_SET)){fclose(file);return 65;}
-    input=(unsigned char *)malloc(length?(size_t)length:1);if(!input){fclose(file);return 66;}
-    if(fread(input,1,(size_t)length,file)!=(size_t)length){free(input);fclose(file);return 65;}fclose(file);
-    status=cw_plan_profile(input,(size_t)length,0,&plan,profile);
-    if(status){printf("{\"status\":%d,\"executed\":false,\"allocation_bytes\":0}\n",status);free(input);return 1;}
-    if(!cw_launch_allows_plan(&launch,&plan)){printf("{\"status\":10,\"executed\":false,\"allocation_bytes\":0}\n");free(input);return 1;}
-    if((size_t)plan.image_bytes+CW_STACK+4096+heap_limit>CW_MAX_MEMORY){free(input);return 66;}
+    fd=open(argv[1],O_RDONLY);if(fd<0)return 65;
+    status=cw_read_image(fd,1,&input);
+    close(fd);
+    if(status<0)return 65;
+    if(status==CW_MEMORY)return 66;
+    if(status)fprintf(stderr,"Windows PE input: %s\n",input.error);
+    else status=cw_plan_profile(input.bytes,input.size,0,&plan,profile);
+    if(status){printf("{\"status\":%d,\"executed\":false,\"allocation_bytes\":0}\n",status);free(input.bytes);return 1;}
+    if(!cw_launch_allows_plan(&launch,&plan)){printf("{\"status\":10,\"executed\":false,\"allocation_bytes\":0}\n");free(input.bytes);return 1;}
+    if((size_t)plan.image_bytes+CW_STACK+4096+heap_limit>CW_MAX_MEMORY){free(input.bytes);return 66;}
     arena=(unsigned char *)malloc((size_t)plan.image_bytes+CW_STACK);
     heap=(unsigned char *)malloc(heap_limit);s=(CwServices *)calloc(1,sizeof(*s));
-    if(!arena || !heap || !s){free(arena);free(heap);free(s);free(input);return 66;}
-    status=cw_load_profile(input,(size_t)length,0,arena,(size_t)plan.image_bytes+CW_STACK,&m,profile);
+    if(!arena || !heap || !s){free(arena);free(heap);free(s);free(input.bytes);return 66;}
+    status=cw_load_profile(input.bytes,input.size,0,arena,(size_t)plan.image_bytes+CW_STACK,&m,profile);
     if(!status)status=cw_attach_services(&m,s,&launch,heap,heap_limit);
 #ifdef CW_FILES_PROBE
     if(!status && argc>=9) {
@@ -115,5 +117,5 @@ int main(int argc,char **argv) {
 #else
     printf("},\"native_kernel_qualified\":false}\n");
 #endif
-    free(s);free(heap);free(arena);free(input);return status?1:0;
+    free(s);free(heap);free(arena);free(input.bytes);return status?1:0;
 }

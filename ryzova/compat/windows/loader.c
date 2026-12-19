@@ -1,12 +1,141 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "api.h"
 #ifndef CW_PLAN9
+#include <errno.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 static uint16_t u16(const unsigned char *p) { return (uint16_t)(p[0]|(uint16_t)p[1]<<8); }
 static uint32_t u32(const unsigned char *p) { return (uint32_t)u16(p)|(uint32_t)u16(p+2)<<16; }
 static uint64_t u64(const unsigned char *p) { return (uint64_t)u32(p)|(uint64_t)u32(p+4)<<32; }
 static int span(uint64_t size,uint64_t off,uint64_t len) { return off<=size && len<=size-off; }
+
+/* Both callers have checked that the complete 24-byte PE/COFF header is present. */
+static int coff_header(const unsigned char *h) {
+    uint16_t count=u16(h+6),flags=u16(h+22);
+    if(memcmp(h,"PE\0\0",4))return CW_HEADER;
+    if(u16(h+4)!=0x8664 || !count || count>CW_MAX_SECTIONS ||
+       !(flags&2) || (flags&0x2000) || u16(h+20)<240)return CW_UNSUPPORTED;
+    return CW_OK;
+}
+
+/* Extend the same buffer monotonically. No seeking, rereading or narrowing a
+   file offset until it fits both the descriptor length and the input cap. */
+static int read_through(int fd,CwInput *in,uint64_t length,uint64_t end) {
+    unsigned char *p;
+    long n;
+    if(end>length){in->error="truncated PE input";return CW_HEADER;}
+    if(end>CW_MAX_FILE){in->error="required PE data exceeds 4 MiB prefix";return CW_BOUNDS;}
+    if(end<=in->size)return CW_OK;
+    p=realloc(in->bytes,(size_t)end);
+    if(!p){in->error="input buffer";return CW_MEMORY;}
+    in->bytes=p;
+    while(in->size<end){
+        n=read(fd,p+in->size,(size_t)end-in->size);
+#ifndef CW_PLAN9
+        if(n<0 && errno==EINTR)continue;
+#endif
+        if(n<=0){in->error="short executable read";return -1;}
+        in->size+=(size_t)n;
+    }
+    return CW_OK;
+}
+
+/* Only locate the required prefix here. The ordinary planner validates its
+   contents, including all RVA directories and debug RVA/raw agreement. */
+static int read_prefix(int fd,CwInput *in,uint64_t length) {
+    uint32_t pe,opt,table,headers,i;
+    uint16_t count;
+    uint64_t end;
+    const unsigned char *s;
+    int status;
+
+    status=read_through(fd,in,length,64);
+    if(status)return status;
+    pe=u32(in->bytes+60);
+    if(memcmp(in->bytes,"MZ",2) || pe<64){
+        in->error="invalid DOS header";return CW_HEADER;
+    }
+    status=read_through(fd,in,length,(uint64_t)pe+24);
+    if(status)return status;
+    status=coff_header(in->bytes+pe);
+    if(status){in->error="expected AMD64 PE executable";return status;}
+    if(u32(in->bytes+pe+12) || u32(in->bytes+pe+16)){
+        in->error="unsupported COFF symbol table";return CW_UNSUPPORTED;
+    }
+    count=u16(in->bytes+pe+6);
+    /* pe+24 is now within CW_MAX_FILE, optional size is 16-bit. */
+    opt=pe+24;
+    table=opt+u16(in->bytes+pe+20);
+    end=table+(uint64_t)count*40;
+    status=read_through(fd,in,length,end);
+    if(status)return status;
+    if(u16(in->bytes+opt)!=0x20b){in->error="expected PE32+";return CW_HEADER;}
+    headers=u32(in->bytes+opt+60);
+    if(headers<end){in->error="section table outside PE headers";return CW_MAPPING;}
+    /* The security directory is a file offset even for an unmapped certificate.
+       An incomplete pair or a hidden nonzero slot is also outside this profile. */
+    if(u32(in->bytes+opt+112+4*8) || u32(in->bytes+opt+116+4*8)){
+        in->error="unsupported PE certificate directory";return CW_UNSUPPORTED;
+    }
+    /* Do not treat undeclared directory slots as spare file pointers. */
+    for(i=u32(in->bytes+opt+108);i<16;i++){
+        if(u64(in->bytes+opt+112+i*8)){
+            in->error="undeclared PE directory";return CW_HEADER;
+        }
+    }
+    end=headers;
+    for(i=0;i<count;i++){
+        uint32_t raw,bytes;
+        s=in->bytes+table+i*40;
+        if(u32(s+24) || u32(s+28) || u16(s+32) || u16(s+34)){
+            in->error="unsupported COFF relocations or line numbers";return CW_UNSUPPORTED;
+        }
+        raw=u32(s+20);bytes=u32(s+16);
+        if((bytes && raw<headers) || !span(length,raw,bytes)){
+            in->error="invalid or truncated PE section";return CW_MAPPING;
+        }
+        if(bytes && (uint64_t)raw+bytes>end)end=(uint64_t)raw+bytes;
+    }
+    return read_through(fd,in,length,end);
+}
+
+int cw_read_image(int fd,int allow_overlay,CwInput *in) {
+    uint64_t length;
+    int status;
+#ifdef CW_PLAN9
+    Dir *d;
+#else
+    struct stat st;
+#endif
+    if(!in)return CW_HEADER;
+    memset(in,0,sizeof(*in));
+#ifdef CW_PLAN9
+    d=dirfstat(fd);
+    if(!d || (d->mode&DMDIR) || d->length<=0){
+        free(d);in->error="invalid image size";return CW_HEADER;
+    }
+    length=d->length;
+    free(d);
+#else
+    if(fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_size<0){
+        in->error="expected regular executable file";return -1;
+    }
+    length=(uint64_t)st.st_size;
+#endif
+    if(length<=CW_MAX_FILE)status=read_through(fd,in,length,length);
+    else if(allow_overlay)status=read_prefix(fd,in,length);
+    else {in->error="image exceeds 4 MiB";status=CW_HEADER;}
+    if(status){
+        free(in->bytes);
+        in->bytes=NULL;
+        in->size=0;
+    }
+    return status;
+}
+
 static uint32_t page(uint32_t n) { return (n+4095U)&~4095U; }
 static int address_base(uint64_t base,uint32_t size) {
     return base>=65536 && !(base&65535) && base<UINT64_C(0x00007fff00000000) &&
@@ -290,10 +419,9 @@ static int plan_image(const unsigned char *f,size_t size,uint64_t base,CwPlan *o
     if(profile&~CW_PROFILE_TRACE)return CW_UNSUPPORTED;
     if(!f || !out || size>CW_MAX_FILE || !span(size,0,64) || f[0]!='M' || f[1]!='Z')return CW_HEADER;
     pe=u32(f+60);
-    if(pe<64 || !span(size,pe,24) || memcmp(f+pe,"PE\0\0",4))return CW_HEADER;
+    if(pe<64 || !span(size,pe,24))return CW_HEADER;
+    i=coff_header(f+pe);if(i)return (int)i;
     optional=u16(f+pe+20);count=u16(f+pe+6);characteristics=u16(f+pe+22);
-    if(u16(f+pe+4)!=0x8664 || !count || count>CW_MAX_SECTIONS ||
-       !(characteristics&2) || (characteristics&0x2000) || optional<240)return CW_UNSUPPORTED;
     /* Bounds above guarantee pe+24 is representable within the 4 MiB cap. */
     opt=pe+24;
     if(!span(size,opt,optional) || u16(f+opt)!=0x20b)return CW_HEADER;

@@ -65,6 +65,14 @@ typedef struct CwMachine {
     unsigned char x87[8][10];
     uint32_t mxcsr;
 } CwMachine;
+/* Read from a freshly opened descriptor. Caller closes fd and frees bytes.
+   A successful read still requires normal admission. Negative means I/O error. */
+typedef struct CwInput {
+    unsigned char *bytes;
+    size_t size;
+    const char *error;
+} CwInput;
+int cw_read_image(int fd,int allow_overlay,CwInput *input);
 /* No allocation, mapping or execution on admission failure. */
 /* The diagnostic reports UINT32_MAX when no unsupported directory is identified. */
 int cw_plan_diagnostic(const unsigned char *, size_t, uint64_t, CwPlan *, uint32_t *);
