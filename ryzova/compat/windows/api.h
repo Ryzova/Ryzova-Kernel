@@ -128,5 +128,6 @@ int cw_sync_call(CwMachine *,unsigned int,const uint64_t *,uint64_t *);
 int cw_sync_handle_family(uint64_t);
 /* CPU dispatches only exact declared thunk tokens; every call consumes a step. */
 int cw_api_dispatch(CwMachine *);
+void cw_gui_attach(CwMachine *,const unsigned char *);
 unsigned char *cw_service_memory(CwMachine *,uint64_t,size_t,unsigned int);
 #endif

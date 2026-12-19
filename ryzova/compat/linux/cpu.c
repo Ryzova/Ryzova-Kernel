@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Bounded integer AMD64 interpreter. Unsupported encodings fail closed. */
 #include "process.h"
+int (*ryz_x11_call)(RyzCpu *);
 int (*ryz_linux_present)(const unsigned char *,unsigned int);
 #define CF 1U
 #define PF 4U
@@ -1043,6 +1044,7 @@ int ryz_cpu_slice(RyzCpu *c,unsigned int *quantum,uint64_t *clock)
         if(c->m->file_dirty)ryz_memory_commit(c->m,1);
         c->m->bus_valid=0;
         c->result->last_rip=c->ip;c->result->executed_steps++;c->extra_steps=0;
+        if(c->ip>=RYZ_X11_BASE && ryz_x11_call)return ryz_x11_call(c);
         rv=step(c);if(rv==RYZ_CPU_MOVED)return rv;
         if(c->m->file_dirty)ryz_memory_commit(c->m,1);
         c->result->executed_steps+=c->extra_steps;

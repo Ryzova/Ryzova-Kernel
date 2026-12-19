@@ -112,11 +112,21 @@ int cw_attach_services(CwMachine *m,CwServices *s,const CwLaunch *launch,unsigne
     if(heap_bytes)memset(heap,0,heap_bytes);
     s->bound_machine=m;m->services=s;return CW_OK;
 }
+static void put32(unsigned char *p,uint32_t v) {
+    unsigned int i;for(i=0;i<4;i++)p[i]=(unsigned char)(v>>(i*8));
+}
+static uint64_t get64(const unsigned char *p) {
+    unsigned int i;uint64_t v=0;for(i=0;i<8;i++)v|=(uint64_t)p[i]<<(8*i);return v;
+}
+#include "win_gui.h"
 unsigned char *cw_service_memory(CwMachine *m,uint64_t at,size_t n,unsigned int rights) {
     static unsigned char c_locale[2]={'C',0};
     CwServices *s=m->services;uint64_t off;size_t first,last,i;
     /* No service region permits instruction fetch. */
     if(rights==CW_X || !s || s->bound_machine!=m || !n)return NULL;
+    if(cw_present && wg.owner==m && rights==CW_R && at>=s->command_base+49152 &&
+       span(sizeof wg.cmd,at-s->command_base-49152,n))
+        return wg.cmd+(size_t)(at-s->command_base-49152);
     if(at>=s->command_base && span(sizeof(s->command_bytes),at-s->command_base,n))
         return rights==CW_R?s->command_bytes+(size_t)(at-s->command_base):NULL;
     if(at>=s->command_base+4096 && span(4,at-s->command_base-4096,n))
@@ -145,12 +155,6 @@ unsigned char *cw_service_memory(CwMachine *m,uint64_t at,size_t n,unsigned int 
     return s->heap+(size_t)off;
 }
 static uint64_t fail(CwServices *s,uint32_t error) { s->last_error=error;return 0; }
-static void put32(unsigned char *p,uint32_t v) {
-    unsigned int i;for(i=0;i<4;i++)p[i]=(unsigned char)(v>>(i*8));
-}
-static uint64_t get64(const unsigned char *p) {
-    unsigned int i;uint64_t v=0;for(i=0;i<8;i++)v|=(uint64_t)p[i]<<(8*i);return v;
-}
 static uint64_t write_file(CwMachine *m,const uint64_t *a) {
     CwServices *s=m->services;unsigned char *written,*input=NULL;uint32_t n=(uint32_t)a[2];unsigned int stream;
     written=cw_memory(m,a[3],4,CW_W);if(!written)return fail(s,a[3]?ERR_NOACCESS:ERR_PARAMETER);
@@ -404,6 +408,10 @@ int cw_api_dispatch(CwMachine *m) {
         if(!s || s->bound_machine!=m || !(m->plan.profile_flags&CW_PROFILE_DEFER_IMPORTS) ||
            !(s->launch.profile_flags&CW_PROFILE_DEFER_IMPORTS) || slot>=m->plan.import_count ||
            m->plan.imports[slot].api!=UINT32_MAX)return CW_API;
+        if(cw_present){
+            int status=winapi(m,slot);
+            if(status!=CW_UNIMPLEMENTED)return status;
+        }
         m->stop_import=slot+1;return CW_UNIMPLEMENTED;
     }
     if(token<CW_THUNK_BASE || token-CW_THUNK_BASE>=16U*CW_API_COUNT || (token-CW_THUNK_BASE)%16)return CW_MEMORY;

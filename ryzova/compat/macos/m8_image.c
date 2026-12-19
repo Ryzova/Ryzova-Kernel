@@ -97,7 +97,7 @@ mac8_access(const Mac8Image *plan, U64 at, U32 bytes, U32 rights)
  * __PAGEZERO is a guard region and never consumes backing storage. */
 static int
 segment(const Byte *cmd, U32 size, U32 length, U32 i, U64 *preferred,
-        Mac8Image *plan, U32 *text_start, U32 *text_bytes, int sparse)
+        Mac8Image *plan, U32 *text_start, U32 *text_bytes, int sparse, int gui)
 {
     static const char *names[] = {"__PAGEZERO", "__TEXT", "__DATA_CONST", "__DATA", "__LINKEDIT"};
     static const U32 rights[] = {0, 5, 3, 3, 1};
@@ -151,6 +151,7 @@ segment(const Byte *cmd, U32 size, U32 length, U32 i, U64 *preferred,
         }else{
             if((i==3 && plan->bss_bytes) ||
                (flags!=0 && flags!=2 && flags!=6 && flags!=8 &&
+                !(gui && sparse && i==3 && flags==5 && fixed(sec,"__objc_selrefs")) &&
                 !(sparse && i==3 && flags==7 && fixed(sec,"__la_symbol_ptr")) &&
                 !(flags==11 && i==1 && fixed(sec,"__eh_frame"))) ||
                !within(va,file,start,bytes) || u32(sec+48)!=off+(start-va))
@@ -283,14 +284,20 @@ walk_chains(const Byte *image, U32 offset, U32 length, Mac8Image *plan, Byte *ar
     return 1;
 }
 
+typedef struct MacGuiLibs MacGuiLibs;
+struct MacGuiLibs {
+    Mac8Bind data;
+    U32 cocoa, objc;
+};
+
 /* Bounded classic dyld pointer streams. Lazy imports are bound eagerly.
  * Other opcode forms require separate validation before admission. */
 static int
 classic_stream(const Byte *image, U32 off, U32 bytes, int rebase,
-               Mac8Image *plan, Byte *arena, Mac8Bind bind, U32 system, U64 preferred)
+               Mac8Image *plan, Byte *arena, Mac8Bind bind, U32 system, U64 preferred, MacGuiLibs *gui)
 {
     U32 i=0, op, value, seg=0, ordinal=0, name=0, type=0, count, shift, b;
-    U64 at=0, target, slot;
+    U64 at=0, target, slot, delta;
     int done=0;
     while(i<bytes){
         op=image[off+i++];
@@ -321,6 +328,25 @@ classic_stream(const Byte *image, U32 off, U32 bytes, int rebase,
             }
             continue;
         }
+        if(gui->data && seg && rebase && (op&0xf0)==0x40){
+            at+=8*value;
+            if(at>plan->segments[seg].file_bytes)return 0;
+            continue;
+        }
+        if(gui->data && seg && !rebase && op==0x80){
+            /* Zig emits negative bind deltas as two's-complement ULEB64. */
+            delta=0;
+            for(shift=0;;shift+=7){
+                if(i>=bytes || shift>63)return 0;
+                b=image[off+i++];
+                if(shift==63 && b>1)return 0;
+                delta|=(U64)(b&127)<<shift;
+                if(!(b&128))break;
+            }
+            at+=delta;
+            if(at>plan->segments[seg].file_bytes)return 0;
+            continue;
+        }
         if(rebase && (op&0xf0)==0x50)count=value;
         else if(!rebase && op==0x90)count=1;
         else return 0;
@@ -335,12 +361,17 @@ classic_stream(const Byte *image, U32 off, U32 bytes, int rebase,
                 plan->rebases++;
             }else{
                 U32 n=plan->imports;
-                if(!name || !system || ordinal!=system || n>=Mac8Imports)return 0;
+                if(!name || !system || !ordinal || n>=Mac8Imports)return 0;
+                if(ordinal==system)plan->system_import[n]=1;
+                else if(gui->data && ordinal==gui->cocoa)plan->system_import[n]=2;
+                else if(gui->data && ordinal==gui->objc)plan->system_import[n]=3;
+                else return 0;
                 plan->names[n]=name;
-                plan->system_import[n]=1;
                 plan->imports++;
                 plan->binds++;
-                target=bind?bind((const char *)image+name):0;
+                if(plan->system_import[n]==2)target=gui->data((const char *)image+name);
+                else if(plan->system_import[n]==1 && bind)target=bind((const char *)image+name);
+                else target=0;
                 if(!target)target=MAC8_UNRESOLVED+16*n;
             }
             if(arena)put64(arena+slot,target);
@@ -352,7 +383,7 @@ classic_stream(const Byte *image, U32 off, U32 bytes, int rebase,
 
 static int
 classic_fixups(const Byte *image, const Byte *cmd, Mac8Image *plan, Byte *arena,
-               Mac8Bind bind, U32 system, U64 preferred)
+               Mac8Bind bind, U32 system, U64 preferred, MacGuiLibs *gui)
 {
     U32 i,off,size;
     plan->imports=plan->binds=plan->rebases=0;
@@ -361,7 +392,7 @@ classic_fixups(const Byte *image, const Byte *cmd, Mac8Image *plan, Byte *arena,
         size=u32(cmd+12+8*i);
         if(!size)continue;
         if(!linkedit(plan,off,size) || i==2)return 0;
-        if(i!=4 && !classic_stream(image,off,size,i==0,plan,arena,bind,system,preferred))return 0;
+        if(i!=4 && !classic_stream(image,off,size,i==0,plan,arena,bind,system,preferred,gui))return 0;
     }
     return 1;
 }
@@ -369,6 +400,13 @@ classic_fixups(const Byte *image, const Byte *cmd, Mac8Image *plan, Byte *arena,
 int
 mac8_load_bound(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8Image *out, Mac8Bind bind)
 {
+    return mac8_load_profile(image,length,arena,capacity,out,bind,0);
+}
+
+int
+mac8_load_profile(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8Image *out, Mac8Bind bind, Mac8Bind graphics)
+{
+    MacGuiLibs gui;
     Mac8Image plan;
     const Byte *cmd, *classic=0;
     U32 offset, end, count, kind, size, i, nsegments=0, text_start=0, text_bytes=0;
@@ -378,6 +416,8 @@ mac8_load_bound(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8Im
     if(!image || !arena || !out || length<32 || length>Mac8Limit ||
        u32(image)!=0xfeedfacfU || u32(image+12)!=2 || u32(image+28))
         return 0;
+    memset(&gui,0,sizeof gui);
+    gui.data=graphics;
     memset(&plan,0,sizeof plan);
     plan.cpu=u32(image+4);
     if(plan.cpu==0x01000007U && u32(image+8)==3)
@@ -401,7 +441,7 @@ mac8_load_bound(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8Im
         if(size<8 || size%8 || !span(end,offset,size))
             return 0;
         if(kind==Segment64){
-            if(seen || !segment(cmd,size,length,nsegments++,&preferred,&plan,&text_start,&text_bytes,(flags&0x100000U)!=0))
+            if(seen || !segment(cmd,size,length,nsegments++,&preferred,&plan,&text_start,&text_bytes,(flags&0x100000U)!=0,graphics!=0))
                 return 0;
             continue;
         }
@@ -422,6 +462,11 @@ mac8_load_bound(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8Im
             }else if(load_path(cmd,size,24,"/usr/lib/libz.1.dylib")){
                 bit=8192;
                 zlib=++libraries;
+            }else if(graphics && classic && (load_path(cmd,size,24,"/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa") ||
+                      load_path(cmd,size,24,"/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"))){
+                bit=32768;gui.cocoa=++libraries;
+            }else if(graphics && classic && load_path(cmd,size,24,"/usr/lib/libobjc.A.dylib")){
+                bit=65536;gui.objc=++libraries;
             }else{
 #ifdef MAC_PLAN9
                 char display[128];
@@ -485,14 +530,14 @@ mac8_load_bound(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8Im
        (plan.cpu==0x0100000cU && (!(seen&128) || entry%4)) ||
        !within(text_start,text_bytes,entry,1) || text_start<end ||
        (!classic && !plan.bss_bytes) || capacity<plan.mapped_bytes ||
-       !(classic ? classic_fixups(image,classic,&plan,0,0,system,preferred) : walk_chains(image,fixoff,fixbytes,&plan,0,0,system,zlib)))
+       !(classic ? classic_fixups(image,classic,&plan,0,0,system,preferred,&gui) : walk_chains(image,fixoff,fixbytes,&plan,0,0,system,zlib)))
         return 0;
     plan.entry=entry;
     memset(arena,0,plan.mapped_bytes);
     memmove(arena,image,length);
     memset(arena+plan.bss,0,plan.bss_bytes);
     /* The second pass reads identical, caller-owned immutable input. */
-    if(!(classic ? classic_fixups(image,classic,&plan,arena,bind,system,preferred) : walk_chains(image,fixoff,fixbytes,&plan,arena,bind,system,zlib)))
+    if(!(classic ? classic_fixups(image,classic,&plan,arena,bind,system,preferred,&gui) : walk_chains(image,fixoff,fixbytes,&plan,arena,bind,system,zlib)))
         return 0;
     *out=plan;
     return 1;
