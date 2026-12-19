@@ -319,17 +319,47 @@ static uint64_t multiply(Cpu *c,uint64_t a,uint64_t b,unsigned int size)
     if(bm!=0 && am>limit/bm)c->flags|=CF|OF;
     return value;
 }
+/* Exact unsigned 64 x 64 product, also used for x87 significands on 6c. */
+static void wide_product(uint64_t a,uint64_t b,uint64_t *high,uint64_t *low)
+{
+    uint64_t t,w0,w1,w2;
+    w0=(a&mask(4))*(b&mask(4));
+    t=(a>>32)*(b&mask(4))+(w0>>32);w1=t&mask(4);w2=t>>32;
+    w1+=(a&mask(4))*(b>>32);
+    *high=(a>>32)*(b>>32)+w2+(w1>>32);*low=(w1<<32)|(w0&mask(4));
+}
+
+#include "x87.h"
+
+/* SQRTSD with default MXCSR. Extract two bits at a time from a 106-bit
+ * radicand. After the last digit, round up iff remainder > floor(root). */
+static uint64_t scalar_sqrt(uint64_t bits)
+{
+    XReal v=fp_binary(bits,8);
+    uint64_t m,r=0,root=0,trial;
+    int i;
+    if(!v.sig)return bits;
+    if(v.exp==FP_SPECIAL && v.sig!=FP_ONE)return bits|(UINT64_C(1)<<51);
+    if(v.neg)return UINT64_C(0xfff8000000000000);
+    if(v.exp==FP_SPECIAL)return bits;
+    m=v.sig>>11;
+    if(v.exp%2){m<<=1;v.exp--;}
+    for(i=52;i>=0;i--){
+        r<<=2;
+        if(i>=26)r|=(m>>(2*(i-26)))&3;
+        trial=(root<<2)+1;root<<=1;
+        if(r>=trial){r-=trial;root|=1;}
+    }
+    if(r>root)root++;
+    return ((uint64_t)(v.exp/2+1022)<<52)+root;
+}
+
 static void multiply_pair(Cpu *c,uint64_t b,unsigned int size,int is_signed)
 {
-    uint64_t bits=mask(size),a=c->r[0]&bits,low,high,t,w0,w1,w2,sign=UINT64_C(1)<<(size*8-1);
+    uint64_t bits=mask(size),a=c->r[0]&bits,low,high,t,sign=UINT64_C(1)<<(size*8-1);
     b&=bits;
     if(size<8){t=a*b;low=t&bits;high=(t>>(size*8))&bits;}
-    else{
-        w0=(a&mask(4))*(b&mask(4));
-        t=(a>>32)*(b&mask(4))+(w0>>32);w1=t&mask(4);w2=t>>32;
-        w1+=(a&mask(4))*(b>>32);
-        high=(a>>32)*(b>>32)+w2+(w1>>32);low=(w1<<32)|(w0&mask(4));
-    }
+    else wide_product(a,b,&high,&low);
     if(is_signed){if(a&sign)high=(high-b)&bits;if(b&sign)high=(high-a)&bits;}
     c->flags&=~(uint64_t)(CF|OF);
     if(is_signed?(high!=((low&sign)?bits:0)):(high!=0))c->flags|=CF|OF;
@@ -590,6 +620,14 @@ opcode:
         c->r[0]=(unsigned)event;
         break;
     }
+    case 0xd8: case 0xd9: case 0xda: case 0xdb:
+    case 0xdc: case 0xdd: case 0xde: case 0xdf:
+        if(c->repeat || c->operand16)return RYZ_VM_OPCODE_UNSUPPORTED;
+        rm=decode(c,&reg,&group,8);
+        if(c->fault)return RYZ_VM_MAP_ERROR;
+        rv=x87_step(c,op,group,rm);
+        if(rv!=RYZ_VM_OK)return rv;
+        break;
     case 0xf8:
         c->flags&=~UINT64_C(1);
         break;
@@ -985,15 +1023,19 @@ opcode:
                 memcpy(c->xmm[reg],&value,8);
             }
         }
-        else if(op2==0x2c && c->repeat==0xf2 && !c->operand16 && size==4){
-            double value;
+        else if(op2==0x2c && c->repeat==0xf2 && !c->operand16){
             rm=decode(c,&reg,&group,8);
-            value=bits_double(scalar_bits(c,rm));
+            a=scalar_bits(c,rm);
             if(!c->fault){
-                v=UINT32_C(0x80000000);
-                if(value>=-2147483648.0 && value<2147483648.0)v=(uint32_t)(int32_t)value;
-                put(c,regop(c,reg,4),4,v);
+                if(!fp_to_integer(fp_binary(a,8),size,3,&v))
+                    v=UINT64_C(1)<<(size*8-1);
+                put(c,regop(c,reg,size),size,v);
             }
+        }
+        else if(op2==0x51 && c->repeat==0xf2 && !c->operand16){
+            rm=decode(c,&reg,&group,8);
+            a=scalar_bits(c,rm);
+            if(!c->fault){v=scalar_sqrt(a);memcpy(c->xmm[reg],&v,8);}
         }
         else if((op2==0x2e || op2==0x2f) && c->operand16 && !c->repeat){
             rm=decode(c,&reg,&group,8);
@@ -1109,6 +1151,7 @@ opcode:
 void ryz_cpu_init(RyzCpu *c,RyzLinuxProcess *p,RyzLinuxMemory *m,uint64_t entry,uint64_t stack,RyzVmResult *result)
 {
     memset(c,0,sizeof(*c));c->p=p;c->m=m;c->ip=entry;c->r[4]=stack;c->flags=0x202;c->result=result;
+    c->x87.control=RYZ_X87_DEFAULT;
 }
 /* A quiet job can run to the next scheduler poll. Stop on each syscall
  * (including exec), fault or budget boundary. Time is still per instruction,

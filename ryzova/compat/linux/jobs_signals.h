@@ -122,7 +122,13 @@ static int signal_frame(Task *task,SignalEvent *event)
     info=b+312;encode(info,event->sig,4);encode(info+8,(uint32_t)event->code,4);encode(info+16,event->pid,4);encode(info+20,event->uid,4);
     if(event->sig==7 && event->code==2)encode(info+16,event->address,8);
     if(event->sig==17)encode(info+24,(uint32_t)event->status,4);
-    fpbytes=c->m->bytes+(size_t)(fp-c->m->base);encode(fpbytes,0x37f,2);encode(fpbytes+24,0x1f80,4);encode(fpbytes+28,0xffff,4);
+    fpbytes=c->m->bytes+(size_t)(fp-c->m->base);encode(fpbytes,c->x87.control,2);encode(fpbytes+24,0x1f80,4);encode(fpbytes+28,0xffff,4);
+    /* FXSAVE tags are physical. The ten-byte values are in ST(i) order. */
+    encode(fpbytes+2,(c->x87.top<<11)|c->x87.condition,2);fpbytes[4]=(unsigned char)c->x87.tags;
+    for(i=0;i<8;i++)
+        if(c->x87.tags&(1U<<((c->x87.top+i)&7)))
+            memcpy(fpbytes+32+16*i,c->x87.slots[(c->x87.top+i)&7],10);
+    memset(&c->x87,0,sizeof c->x87);c->x87.control=RYZ_X87_DEFAULT;
     memcpy(fpbytes+160,c->xmm,sizeof c->xmm);
     task->process.signal_mask|=mask;
     if(!(flags&UINT64_C(0x40000000)))task->process.signal_mask|=UINT64_C(1)<<(event->sig-1);
@@ -187,7 +193,15 @@ static int signal_return(Task *task)
     for(i=0;i<16;i++)values[i]=little(sc+i*8,8);
     for(i=0;i<16;i++)c->r[registers[i]]=values[i];
     c->ip=c->cur=ip;c->flags=(flags&UINT64_C(0x250dd5))|0x202;c->fault=0;
-    if(fpu)memcpy(c->xmm,fpu+160,sizeof c->xmm);
+    memset(&c->x87,0,sizeof c->x87);c->x87.control=RYZ_X87_DEFAULT;
+    if(fpu){
+        c->x87.control=(unsigned)little(fpu,2);
+        c->x87.top=(unsigned)(little(fpu+2,2)>>11)&7;
+        c->x87.condition=(unsigned)little(fpu+2,2)&0x4700;
+        c->x87.tags=fpu[4];
+        for(i=0;i<8;i++)memcpy(c->x87.slots[(c->x87.top+i)&7],fpu+32+16*i,10);
+        memcpy(c->xmm,fpu+160,sizeof c->xmm);
+    }
     task->alt_sp=alt_flags==2?0:alt;task->alt_size=alt_flags==2?0:alt_size;
     task->process.signal_mask=mask&~SIG_UNBLOCKABLE;
     if(task->signal_depth){

@@ -42,9 +42,16 @@ typedef struct RyzProcessArgs {
     const char *const *argv, *const *envp;
     size_t argc, envc;
 } RyzProcessArgs;
+/* Physical x87 slots, each in AMD64 extended-real memory format. */
+typedef struct RyzX87 {
+    unsigned char slots[8][10];
+    unsigned int top, tags, control, condition;
+} RyzX87;
+#define RYZ_X87_DEFAULT 0x037fU
 typedef struct RyzCpu {
     uint64_t r[16],ip,cur,code_end,flags,fsbase,gsbase,segment,tid_address;
     unsigned char xmm[16][16];
+    RyzX87 x87;
     uint32_t extra_steps;
     int repeat,operand16;
     unsigned int rex,rex_present,size;
