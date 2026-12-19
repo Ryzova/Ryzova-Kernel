@@ -22,7 +22,15 @@ typedef struct RyzFilePage {
     unsigned int private_map,detached,anonymous_id;
 } RyzFilePage;
 typedef struct RyzFutexKey {void *memory;uint64_t identity,offset;unsigned int kind,index;} RyzFutexKey;
+/* Optional caller-supplied, synchronous source for the paged interpreter.
+ * Return bytes read, zero for EOF, or RYZ_INPUT_INTR for a guest interrupt. */
+#define RYZ_INPUT_INTR (-4)
+typedef struct RyzPagedInput {
+    int (*read_input)(void *,unsigned char *,size_t);
+    void *context;
+} RyzPagedInput;
 typedef struct RyzLinuxMemory {
+    const RyzPagedInput *paged_input;
     unsigned char *bytes;
     uint64_t base, size, heap, brk, stack;
     int dynamic;
@@ -54,6 +62,8 @@ typedef struct RyzCpu {
     RyzX87 x87;
     uint32_t extra_steps;
     int repeat,operand16;
+    uint64_t paged_frames[8],paged_thread_signals;
+    unsigned int paged_depth,paged_bytes;
     unsigned int rex,rex_present,size;
     int fault;
     RyzLinuxMemory *m;

@@ -156,6 +156,7 @@ typedef struct RyzLinuxProcess {
 } RyzLinuxProcess;
 
 #define RYZ_TICK(w) ((w)->clock==UINT64_MAX?UINT64_MAX:++(w)->clock)
+void ryz_linux_uname(unsigned char *);
 int64_t ryz_world_random(RyzLinuxWorld *,unsigned char *,size_t);
 #define RYZ_ACTION(p,i) ((p)->action_owner?(p)->action_owner->signal_actions[(i)]:(p)->signal_actions[(i)])
 

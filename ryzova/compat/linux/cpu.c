@@ -563,6 +563,8 @@ static void guest_cpuid(Cpu *c)
         c->r[1]=UINT32_C(0x7461706d); /* mpat */
     }
 }
+#include "paged_shell.h"
+
 static int step(Cpu *c)
 {
     unsigned int op, op2=0, n, reg=0, group=0, size, type, count;
@@ -875,7 +877,11 @@ opcode:
     case 0x0f: {
         op2=NEXT_BYTE(c);
         if(locked && op2!=0xc0 && op2!=0xc1 && op2!=0xb0 && op2!=0xb1)return RYZ_VM_OPCODE_UNSUPPORTED;
-        if(op2==5){ if(c->fault)return RYZ_VM_MAP_ERROR; rv=guest_syscall(c); if(rv!=RYZ_VM_OK)return rv; }
+        if(op2==5){
+            if(c->fault)return RYZ_VM_MAP_ERROR;
+            rv=c->m->pager?pg_shell_call(c):guest_syscall(c);
+            if(rv!=RYZ_VM_OK)return rv;
+        }
         else if(op2==0x31){
             /* RDTSC uses the bounded 32-bit guest step count, never host time. */
             c->r[0]=c->result->executed_steps;
