@@ -225,8 +225,13 @@ fd_ready(Thread *t, Mac8Stop *out, unsigned int ep, int *sample)
         return FdErr;
     if(!r->ready)
         return -1;
-    if(sample[ep]<0)
+    /* -1 means unsampled. Cache failure separately so every alias sees
+     * the same outcome until the next scan, including after a wakeup. */
+    if(sample[ep]==-1){
         sample[ep] = r->ready(r->io->context, ep);
+        if(sample[ep]<0)
+            sample[ep] = -2;
+    }
     return sample[ep];
 }
 
