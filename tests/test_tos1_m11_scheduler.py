@@ -59,6 +59,26 @@ class Scheduler(m1.BundleFixture):
             p.echo_arg()
             self.check(p, expected)
 
+    def test_instruction_batch_cannot_cross_a_time_slice(self):
+        # RDTSC reports interpreter steps. Compare the same instruction in
+        # both workers, separated by a full slice plus one scheduler turn.
+        for weight in (0, 31, 63):
+            p = Workers()
+            p.put(PARAM, word(weight))
+            p.create()
+            p.create(SECOND)
+            p.pt('setschedparam', A, 2, PARAM)
+            p.join(A)
+            p.join(B)
+            p.worker()
+            p.code.extend(b'\x0f\x31\x89\x04\x25'+struct.pack('<I', PARAM))
+            p.code.extend(b'\x90'*400)
+            p.worker(SECOND)
+            p.code.extend(b'\x0f\x31\x2b\x04\x25'+struct.pack('<I', PARAM))
+            p.require(129+4*weight, 'exact elapsed slice')
+            p.emit(BUF, 1)
+            self.check(p, b'A')
+
     def test_priority_defaults_inheritance_and_invalid_policy(self):
         p = Workers()
         p.pt('getschedparam', MAIN, RET, RET+8)

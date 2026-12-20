@@ -1342,6 +1342,7 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
     CwMachine machine;
     const Mac8Segment *text = &plan->segments[1];
     Word text_base = MAC8_BASE + text->offset;
+    unsigned int launch_limit = budget;
     Once once = {0};
     unsigned int i;
     int handled;
@@ -1379,7 +1380,10 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
     machine.r[6] = StackBase+Argv;
     machine.r[2] = StackBase+Envp;
     machine.r[1] = StackBase+Envp+24;
-    for(out->steps=0; out->steps<budget; out->steps++){
+    for(out->steps=0; out->steps<launch_limit; out->steps++){
+        /* Core K5 consumes budget - steps in the Intel batch path. Keep
+         * the launch limit separate so a slice end cannot stop the job. */
+        budget = launch_limit;
         if(thread->pool && thread->pool->serial){
             if(!pt_span(thread, machine.r[4], 0))
                 return 0;
@@ -1388,6 +1392,8 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
                     return 0;
                 continue;
             }
+            if(out->steps<thread->pool->until && thread->pool->until<budget)
+                budget = thread->pool->until;
         }
         if(machine.ip==PT_RETURN){
             if(!pt_return(thread, machine.r[4]) || once.object || ds_busy(thread) ||

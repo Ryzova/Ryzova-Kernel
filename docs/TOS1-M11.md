@@ -41,9 +41,11 @@ different return-register handling. A new priority applies on the next turn.
   defer switches. Host I/O can still block the whole guest. Returning from
   main terminates the launch. Thread services require stdin or stream mode.
 
-Core integration note for instruction batching (PR #243). Cap any future
-Intel batch at the remaining scheduler slice and preserve import and control
-PC boundaries. Rerun the CPU-bound ordering and spin-handshake tests.
+Core K5 integration (PR #243). The Intel path caps the remaining batch
+budget at the slice boundary. The launch limit is unchanged. The regression
+test uses guest RDTSC at matching PCs in two workers to measure each slice
+across a long register-only sequence. Run it on both the single-step branch
+and the integrated Core build.
 
 ## Process-parallel records
 
