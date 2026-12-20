@@ -61,6 +61,8 @@ def integration_script(url):
         """echo '{"items":[2,3,5]}' >input && echo 10 >expected || exit fixture""",
         'ryz open --stdin busybox cat <input | ryz open --stdin /tmp/u1-windows -b -c .items | ryz open --stdin Filter.app -c add >sum || exit pipe',
         'cmp expected sum && echo K12_PIPE_OK || exit result',
+        'ryz open --stream /tmp/u1-windows -b --unbuffered -c .items <input | ryz open --stream Filter.app --unbuffered -c add >live || exit stream',
+        'cmp expected live && echo K13_STREAM_OK || exit streamresult',
         'echo recovered >expected && ryz open /tmp/built-linux recovered >result && cmp expected result || exit recovery',
         'echo K13_RETURN_OK',
         '} || exit integration',

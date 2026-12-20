@@ -139,6 +139,18 @@ class LaunchTest(unittest.TestCase):
             self.assertIn(b' stdin=65536 ', plan)
             self.assertNotIn(image.encode(), plan)
 
+    def test_live_windows_route_keeps_the_jq_masks_and_privacy(self):
+        expected = self.vector('--stdin', self.pe, '-b', '--unbuffered')
+        i = expected.index('-stdin')
+        expected[i:i+1] = ['-stream', '1048576']
+        self.assertEqual(self.vector('--stream', self.pe, '-b', '--unbuffered'), expected)
+        plan = self.invoke(self.work, 'plan', 'auto', '--stream', self.pe, 'private').stdout
+        self.assertIn(b' stream=1048576 ', plan)
+        self.assertNotIn(b'private', plan)
+        self.assertNotIn(b'stdin=', plan)
+        for flags in (['--stdin'], ['--stream'], ['--capture'], ['--read-dir', 'data dir']):
+            self.invoke(self.probe, 'auto', '--stream', *flags, self.pe, ok=False)
+
     def test_large_pe_routes_by_extent_without_reading_gaps(self):
         path = self.d/'sparse'
         data = bytearray((self.d/self.pe).read_bytes())
@@ -192,7 +204,7 @@ class LaunchTest(unittest.TestCase):
 
     def test_denials_match_preview_and_recover(self):
         bad = [
-            ['--stream', self.elf], ['--stream', self.pe], ['--stream', '--stream', self.mac],
+            ['--stream', self.elf], ['--stream', '--env', 'K', 'v', self.pe], ['--stream', '--stream', self.mac],
             ['--stdin', '--stream', self.mac], ['--stream', '--stdin', self.mac],
             ['--stream', '--read-file', 'in', 'data dir/input', self.mac], ['--stream', '--tty', self.mac],
             ['--stdin', '--stdin', self.pe], ['--stdin', '--env', 'K', 'v', self.pe],

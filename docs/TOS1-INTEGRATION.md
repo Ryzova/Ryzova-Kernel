@@ -9,8 +9,8 @@ for the Xlib, Win32/GDI and Intel Cocoa calls exercised by the examples.
 
 The [Core launch contract](TOS1-CORE.md) now includes the Linux
 [L1](TOS1-L1.md) through [L4](TOS1-L4.md), Windows
-[W1](COMPACT-WINDOWS-TOS1-W1.md) through [W4](COMPACT-WINDOWS-TOS1-W4.md),
-macOS [M1](TOS1-M1.md) through [M6](TOS1-M6.md) and terminal
+[W1](COMPACT-WINDOWS-TOS1-W1.md) through [W5](COMPACT-WINDOWS-TOS1-W5.md),
+macOS [M1](TOS1-M1.md) through [M7](TOS1-M7.md) and terminal
 [T1](TOS1-T1.md) through [T6](TOS1-T6.md) changes. Earlier team reports
 describe the entry points available on their original branches.
 
@@ -45,10 +45,18 @@ keeps diagnostics on standard error. The flag cannot be combined with
 display, directory, file, library or environment grants. A plan consumes
 no input. Options after the image belong to the application.
 
-For live macOS I/O, use `ryz open --stream Filter.app --unbuffered -c .items`.
-This separate M6 mode can return a line before EOF. It allows up to 1 MiB
-per stream, can block on I/O, and may send partial output before a failure.
-It excludes snapshot input, display and resource grants.
+For live Windows and macOS I/O, the following command uses the same two
+jq images. Both stages can return a line before EOF.
+
+```sh
+echo '{"items":[2,3,5]}' | ryz open --stream jq.exe -b --unbuffered -c .items | ryz open --stream Filter.app --unbuffered -c add
+```
+
+Core grants 1 MiB of input in this mode. Windows shares a 1 MiB allowance
+across stdout and stderr. macOS allows 1 MiB for each output stream and
+supports [private descriptors and pipes](TOS1-M7.md). A stage can block
+on I/O and may send partial output before a failure. Live mode excludes
+snapshot input, display and resource grants.
 
 | Image | Launch behavior and limits |
 | --- | --- |
