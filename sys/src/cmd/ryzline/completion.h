@@ -8,7 +8,7 @@ enum {
 
 static char *workverbs[] = {"list", "probe", "run", "save", "show", "use", nil};
 static char *profiles = "linux macintosh macos native windows";
-#define CHAINVERBS "copy count create find go help list read save set show switch use where"
+#define CHAINVERBS "copy count create find go help list read rename save set show switch use where"
 
 static int
 workname(char *s, int shortform)
@@ -130,10 +130,15 @@ canjoin(int n, char **w)
 	}
 	if(!strcmp(v,"go") && !strcmp(w[1],"there")) return n==2;
 	if(!strcmp(v,"help") || !strcmp(v,"list")) return n==2;
-	if(!strcmp(v,"copy")) return n==4 && !strcmp(w[2],"to");
+	if(!strcmp(v,"copy"))
+		return (n==4 && !strcmp(w[2],"to"))
+		|| (n==5 && !strcmp(w[1],"file") && !strcmp(w[3],"to"));
+	if(!strcmp(v,"create") && !strcmp(w[1],"file"))
+		return n==3 || (n==6 && !strcmp(w[3],"with") && !strcmp(w[4],"text"));
+	if(!strcmp(v,"rename")) return n==5 && !strcmp(w[3],"to");
 	if(!strcmp(v,"set")) return n==5 && !strcmp(w[1],"build");
 	if(!strcmp(v,"switch")) return n==3 || n==5 || n==7;
-	if(!strcmp(v,"show") && !strcmp(w[1],"my")) return n==4;
+	if(!strcmp(v,"show") && (!strcmp(w[1],"my") || !strcmp(w[1],"details"))) return n==4;
 	return n==3;
 }
 
@@ -152,7 +157,7 @@ questionwords(int n, char **w)
 	if(strcmp(w[2],"i"))
 		return nil;
 	if(n==3)
-		return "chain change copy count create explain find list read save see switch";
+		return "chain change copy count create explain find list read rename save see switch";
 	v = w[3];
 	if(n==4){
 		if(!strcmp(v,"chain")) return "commands";
@@ -161,13 +166,15 @@ questionwords(int n, char **w)
 		if(!strcmp(v,"count")) return "files folders";
 		if(!strcmp(v,"find")) return "a files folders large the";
 		if(!strcmp(v,"switch")) return "workspaces";
-		if(!strcmp(v,"see")) return "available";
+		if(!strcmp(v,"see")) return "available file";
+		if(!strcmp(v,"rename")) return "a";
 		if(!strcmp(v,"copy") || !strcmp(v,"create") || !strcmp(v,"read")
 		|| !strcmp(v,"save") || !strcmp(v,"explain"))
 			return "a";
 	}else if(n==5){
 		if(!strcmp(v,"change") && !strcmp(w[4],"the")) return "build workflow";
 		if(!strcmp(v,"see") && !strcmp(w[4],"available")) return "tools";
+		if(!strcmp(v,"see") && !strcmp(w[4],"file")) return "details";
 		if(!strcmp(v,"find")){
 			if(!strcmp(w[4],"large")) return "files";
 			if(!strcmp(w[4],"files")) return "by";
@@ -175,7 +182,7 @@ questionwords(int n, char **w)
 		}
 		if(!strcmp(w[4],"a")){
 			if(!strcmp(v,"copy") || !strcmp(v,"read") || !strcmp(v,"find")) return "file";
-			if(!strcmp(v,"create")) return "folder";
+			if(!strcmp(v,"create") || !strcmp(v,"rename")) return "file folder";
 			if(!strcmp(v,"save")) return "workspace";
 			if(!strcmp(v,"explain")) return "command";
 		}
@@ -193,9 +200,9 @@ static int
 tabcontext(Editline *l, int start, char **options, int *english)
 {
 	static char *next[][2] = {
-		{"create", "folder"}, {"go", "to"},
-		{"read", "file"}, {"help", "chains commands questions search workspaces"}, {"list", "workspaces"},
-		{"save", "workspace"}, {"show", "all available largest my workspace"},
+		{"create", "file folder"}, {"rename", "file folder"}, {"go", "to"},
+		{"read", "file"}, {"help", "chains commands files questions search workspaces"}, {"list", "workspaces"},
+		{"save", "workspace"}, {"show", "all available details largest my workspace"},
 		{"switch", "to"}, {"set", "build"}, {"where", "am"},
 	};
 	char text[nelem(l->rune)+1], *words[8*16], **w, *cmd, *arg, *s;
@@ -330,12 +337,27 @@ tabcontext(Editline *l, int start, char **options, int *english)
 		}
 		if(!strcmp(cmd,"cd"))
 			return TabDir;
+		if(!strcmp(cmd,"copy")) *options = "file";
 		return moved ? TabNone : TabFile;
 	}
 	arg = w[1];
 	if(!strcmp(cmd,"switch") && !strcmp(arg,"to"))
 		return restorewords(n-2,w+2,options);
-	if(!strcmp(cmd,"show")){
+	/* New names and text never draw suggestions from existing files. */
+	if(!strcmp(cmd,"create") && !strcmp(arg,"file")){
+		if(n==3) *options = "with";
+		if(n==4 && !strcmp(w[3],"with")) *options = "text";
+	}else if(!strcmp(cmd,"rename")){
+		if(n==2 && !moved) return !strcmp(arg,"folder") ? TabDir : TabFile;
+		if(n==3) *options = "to";
+	}else if(!strcmp(cmd,"copy") && !strcmp(arg,"file")){
+		/* 'copy file to NAME' still copies a source named file. */
+		if(n==2 || (n==3 && strcmp(w[2],"to"))) *options = "to";
+		if(n==2 || (n==3 && !strcmp(w[2],"to")) || (n==4 && !strcmp(w[3],"to")))
+			return moved ? TabNone : TabFile;
+	}else if(!strcmp(cmd,"show")){
+		if(n==2 && !strcmp(arg,"details")) *options = "for";
+		if(n==3 && !strcmp(arg,"details") && !strcmp(w[2],"for") && !moved) return TabFile;
 		if(n==2 && !strcmp(arg,"workspace"))
 			return TabName;
 		if(n==2 && !strcmp(arg,"all")) *options = "files";

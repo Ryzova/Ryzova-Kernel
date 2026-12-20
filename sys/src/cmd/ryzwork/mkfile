@@ -9,4 +9,4 @@ CFLAGS=$CFLAGS -DRYZ_PLAN9
 
 </sys/src/cmd/mkone
 
-ryzwork.$O: search.h
+ryzwork.$O: search.h files.h
