@@ -14,6 +14,9 @@ static Task *task_parent(Jobs *jobs,Task *task)
 static int signal_ignored(Task *task,unsigned int sig)
 {
     uint64_t handler=little(RYZ_ACTION(&task->process,sig-1),8);
+    /* Blocked window changes must remain observable through sigpending
+     * even when the default disposition would otherwise discard them. */
+    if(sig==28 && (task->process.signal_mask&(UINT64_C(1)<<27)))return 0;
     return handler==1 || (handler==0 && (sig==17 || sig==18 || sig==23 || sig==28));
 }
 static void child_notification(Jobs *,Task *,int,int);
@@ -81,6 +84,15 @@ static int signal_frame(Task *task,SignalEvent *event)
     flags=little(RYZ_ACTION(&task->process,event->sig-1)+8,8);
     restorer=little(RYZ_ACTION(&task->process,event->sig-1)+16,8);
     mask=little(RYZ_ACTION(&task->process,event->sig-1)+24,8);
+    /* A shell may siglongjmp out of a handler. Discard abandoned frames
+     * on the same downward-growing stack before charging another level.
+     * A switch to the alternate stack does not unwind the main stack. */
+    while(task->signal_depth){
+        FutexRestart *old=&task->futex_frames[task->signal_depth-1];
+        if(on_altstack(task,c->r[4])!=on_altstack(task,old->frame) ||
+           c->r[4]<=old->frame+8)break;
+        old->active=0;task->signal_depth--;
+    }
     if(task->signal_depth>=8 || !(flags&SIG_RESTORER) || !ryz_memory_access(c->m,handler,1,RYZ_EXEC) ||
         !ryz_memory_access(c->m,restorer,1,RYZ_EXEC))return 0;
     top=c->r[4];
@@ -90,6 +102,7 @@ static int signal_frame(Task *task,SignalEvent *event)
     fp=(top-512)&~UINT64_C(63);sp=((fp-440)&~UINT64_C(15))-8;
     if(!ryz_memory_access(c->m,sp,top-sp,RYZ_WRITE))return 0;
     if((flags&SIG_ONSTACK) && on_altstack(task,top-1) && sp<task->alt_sp)return 0;
+    task->futex_frames[task->signal_depth].frame=sp;
     task->futex_frames[task->signal_depth].active=0;
     if(task->futex_restart.active){
         if(task->futex_restart.ip==c->ip && c->r[0]==202 && c->r[7]==task->futex_restart.address){
