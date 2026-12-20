@@ -99,8 +99,13 @@ typedef struct CwPageIO CwPageIO;
 struct CwPageIO {
     void *context;
     int (*transfer)(void *,uint64_t,unsigned char *,size_t,unsigned);
+    unsigned (*code_window)(void *,uint64_t,unsigned char *,unsigned);
 };
 int cw_cpu_paged(CwMachine *,CwPageIO *);
+/* Retire a bounded register sequence or one checked scalar instruction.
+ * count is the available budget on entry and instructions charged on return.
+ * A pager selects the freestanding K3 ABI. Otherwise use the Darwin ABI. */
+int cw_cpu_batch(CwMachine *,CwPageIO *,unsigned *count);
 /* Trusted synthetic return handling; guest code cannot map these tokens. */
 int cw_bootstrap_return(CwMachine *,uint64_t,uint64_t);
 int cw_import_label(const unsigned char *,const CwPlan *,uint32_t,char *,char *);

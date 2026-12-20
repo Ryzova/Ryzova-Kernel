@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 from compact_macos_m8_jq import TARGETS, verified_image
 from work_v1 import universal
+from core_engine import amd64_image
 
 NAME = 'Engine 42'
 KEY = 'CFBundleExecutable'
@@ -34,36 +35,6 @@ def echo_image():
     code = (b'\x55\x48\x8b\x7e\x08\xff\x15' + struct.pack('<i', page-entry-11)
             + b'\x5d\xb8\x25\0\0\0\xc3')
     return amd64_image(code, bind)
-
-
-def amd64_image(code, bind):
-    """Classic dyld fixture with a 4 KiB page and entry at byte 1024."""
-    page, entry, base = 4096, 1024, 1 << 32
-    commands = []
-    for name, va, size, off, file_size, rights in (
-        (b'__PAGEZERO', 0, base, 0, 0, 0),
-        (b'__TEXT', base, page, 0, page, 5),
-        (b'__DATA_CONST', base+page, page, page, page, 3),
-        (b'__DATA', base+2*page, page, 2*page, page, 3),
-        (b'__LINKEDIT', base+3*page, len(bind), 3*page, len(bind), 1),
-    ):
-        section = b''
-        if name == b'__TEXT':
-            section = struct.pack('<16s16sQQ8I', b'__text', name, base+entry, len(code),
-                                  entry, 0, 0, 0, 0x80000000, 0, 0, 0)
-        commands.append(struct.pack('<II16s4Q4I', 0x19, 72+len(section), name, va, size,
-                                    off, file_size, rights, rights, bool(section),
-                                    16 if name == b'__DATA_CONST' else 0) + section)
-    commands.extend([
-        struct.pack('<II8xII24x', 0x80000022, 48, 3*page, len(bind)),
-        struct.pack('<III20s', 0xe, 32, 12, b'/usr/lib/dyld'),
-        struct.pack('<III12x32s', 0xc, 56, 24, b'/usr/lib/libSystem.B.dylib'),
-        struct.pack('<IIQQ', 0x80000028, 24, entry, 0),
-    ])
-    table = b''.join(commands)
-    header = struct.pack('<8I', 0xfeedfacf, 0x01000007, 3, 2, len(commands), len(table),
-                         0x200085, 0)
-    return ((header+table).ljust(entry, b'\0')+code).ljust(3*page, b'\0')+bind
 
 
 class BundleFixture(unittest.TestCase):

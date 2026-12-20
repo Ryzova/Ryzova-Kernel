@@ -446,13 +446,32 @@ static int packed_integer(Decode *d,unsigned int op,unsigned int reg,Operand o) 
     return CW_OK;
 }
 
-static int tick(CwMachine *m,int windows_bootstrap,CwPageIO *pages) {
+#ifndef RYZ_K5_SCALAR
+/* Register operations have no guest memory operands. Share the ordinary
+ * ALU, including its per-width carry and overflow behavior. */
+static uint64_t k5alu(CwMachine *m,unsigned kind,uint64_t a,uint64_t b,unsigned n) {
+    Decode d;
+    d.m=m;
+    d.error=0;
+    return alu(&d,kind,a,b,n);
+}
+#endif
+#define K5_CPU CwMachine
+#define K5_ALU k5alu
+#ifdef CW_PLAN9
+#include <ryzexec.h>
+#else
+#include "../../../sys/include/ryzexec.h"
+#endif
+
+static int tick(CwMachine *m,int windows_bootstrap,CwPageIO *pages,const unsigned char *code) {
     Decode d;Operand o,q;unsigned int op,n,reg=0,group=0,prefixes=0;
     uint64_t a,b,v,target=0;int jump=0,notrack=0;
     d.rex=d.prefix=d.gs=d.addr32=d.locked=0;d.error=0;d.m=m;d.pages=pages;d.start=d.cur=m->ip;
-    /* Validate the maximum x86 instruction span once per tick. The pointer
-       expires with this decode, before any subsequent instruction or API. */
-    d.code=pages?NULL:cw_memory(m,m->ip,15,CW_X);
+    /* The caller can supply a checked span covering the maximum 15-byte
+     * instruction. At a section edge validate each actual operand. */
+    d.code=code;
+    if(!pages && !code)d.code=cw_memory(m,m->ip,15,CW_X);
     /* d.code already covers all 15 bytes when non-null. */
     if(d.code){op=d.code[0];d.cur++;}
     else op=(unsigned int)fetch(&d,1);
@@ -875,12 +894,61 @@ static int tick(CwMachine *m,int windows_bootstrap,CwPageIO *pages) {
     m->ip=jump?target:d.cur;return CW_OK;
 }
 int cw_cpu_step(CwMachine *m) {
-    return tick(m,0,NULL);
+    return tick(m,0,NULL,NULL);
 }
 
 int cw_cpu_paged(CwMachine *m,CwPageIO *pages) {
     if(!m || !pages || !pages->transfer)return CW_HEADER;
-    return tick(m,1,pages);
+    return tick(m,1,pages,NULL);
+}
+
+/* For ordinary application code the first executable section is the
+ * common case. Prove the complete span against the live plan. Let cw_memory
+ * handle all other layouts, including starts near a section boundary. */
+#ifndef RYZ_K5_SCALAR
+static const unsigned char *code_span(CwMachine *m) {
+    CwSection *s=m->plan.sections;
+    uint64_t off=m->ip-m->plan.base;
+    if(m->image && m->stack && m->ip>=m->plan.base && m->ip<m->stack_base &&
+       m->plan.image_bytes>=K5Window && off<=m->plan.image_bytes-K5Window &&
+       m->plan.count && (s->permissions&CW_X) && s->size>=K5Window &&
+       off>=s->rva && off-s->rva<=s->size-K5Window)
+        return m->image+(size_t)off;
+    return cw_memory(m,m->ip,K5Window,CW_X);
+}
+#endif
+
+static int batch(CwMachine *m,int windows_bootstrap,CwPageIO *pages,unsigned *count) {
+    const unsigned char *code=NULL;
+    m->last_guest_ip=m->ip;
+#ifndef RYZ_K5_SCALAR
+    if(*count>1 && m->ip<CW_THUNK_BASE){
+        unsigned char copy[K5Window];
+        unsigned span=0,done;
+        if(pages){
+            if(pages->code_window)
+                span=pages->code_window(pages->context,m->ip,copy,sizeof copy);
+        }else{
+            code=code_span(m);
+            if(code)span=K5Window;
+        }
+        if(span>CW_THUNK_BASE-m->ip)span=(unsigned)(CW_THUNK_BASE-m->ip);
+        if(span && span<=K5Window){
+            done=k5execute(m,pages?copy:code,span,*count,&m->last_guest_ip);
+            if(done){
+                *count=done;
+                return CW_OK;
+            }
+        }
+    }
+#endif
+    *count=1;
+    return tick(m,windows_bootstrap,pages,code);
+}
+
+int cw_cpu_batch(CwMachine *m,CwPageIO *pages,unsigned *count) {
+    if(!m || !count || !*count || (pages && !pages->transfer))return CW_HEADER;
+    return batch(m,pages!=NULL,pages,count);
 }
 
 int cw_run(CwMachine *m,uint32_t budget) {
@@ -888,7 +956,18 @@ int cw_run(CwMachine *m,uint32_t budget) {
     if(m->status)return m->status;
     if(m->exited)return CW_OK;
     if(!budget || budget>CW_STEP_LIMIT(m->plan.profile_flags)){cw_files_close_all(m);return m->status=CW_BUDGET;}
-    while(m->instructions<budget){int status;if(m->ip<CW_THUNK_BASE)m->last_guest_ip=m->ip;m->instructions++;status=m->ip>=CW_THUNK_BASE?cw_api_dispatch(m):tick(m,1,NULL);if(status){cw_files_close_all(m);return m->status=status;}if(m->exited){cw_files_close_all(m);return CW_OK;}}
+    while(m->instructions<budget){
+        unsigned n=budget-m->instructions;
+        int status;
+        m->instructions++;
+        if(m->ip>=CW_THUNK_BASE)status=cw_api_dispatch(m);
+        else{
+            status=batch(m,1,NULL,&n);
+            m->instructions+=n-1;
+        }
+        if(status){cw_files_close_all(m);return m->status=status;}
+        if(m->exited){cw_files_close_all(m);return CW_OK;}
+    }
     cw_files_close_all(m);return m->status=CW_BUDGET;
 }
 

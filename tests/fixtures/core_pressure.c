@@ -25,10 +25,16 @@ int main(void)
     assert(pg_init(&space,&pool,&plan,&source));
     assert(!ryz_pg_clone(&copy,&space));
     assert(pg_transfer(&space,65536,NULL,1,PgX) && !reads);
+    assert(!pg_code(&space,65536,b,64) && !reads && !pool.faults);
     assert(!pg_transfer(&space,65536,a,1,PgW));
     assert(!pg_transfer(&space,start,a,1,PgX));
     assert(!pg_transfer(&space,65536+2*PgSize-1,a,2,PgR) && reads==2);
     assert(pg_transfer(&space,65536+PgSize,b,1,PgR) && b[0]==0x57);
+    assert(pg_code(&space,65536+2*PgSize-3,b,64)==3 && b[2]==0x57);
+    assert(!pg_code(&space,65536+2*PgSize,b,64) && reads==2);
+    space.ranges[0].memory_bytes=PgSize+5;
+    assert(pg_code(&space,65536+PgSize,b,64)==5);
+    space.ranges[0].memory_bytes=3*PgSize;
     for(i=0;i<16;i++){
         memset(a,0,sizeof a);
         a[i==15?PgSize-1:i*100]=(unsigned char)(i+1);
@@ -42,6 +48,8 @@ int main(void)
         assert(!memcmp(a,b,sizeof b));
     }
     assert(pool.packs && pool.restores && pool.peak_charged==3);
+    assert(!pg_code(&space,start+15*PgSize,b,64));
+    assert(!pg_code(&space,65536+PgSize,b,64) && reads==2);
     pg_drop(&space);
     assert(!pool.live && !pool.packed);
     /* A dense payload cannot be discarded. A failed split store must
