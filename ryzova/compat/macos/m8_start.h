@@ -78,6 +78,12 @@ struct Mac9Stream {
     unsigned int received, delivered[2];
     const char *error;
 };
+/* Optional readiness sampler for the trusted launcher. Channel is 0..2.
+ * Return a Darwin poll mask or a negative value if unavailable. */
+typedef int (*Mac9Ready)(void *, unsigned int);
+int mac9_run_events(const unsigned char *, unsigned int, unsigned char *, unsigned int,
+             unsigned long long, unsigned int, const char *const *, unsigned int,
+             Mac9Stream *, Mac9Ready, Mac8Stop *);
 int mac9_run_stream(const unsigned char *, unsigned int, unsigned char *, unsigned int,
              unsigned long long, unsigned int, const char *const *, unsigned int,
              Mac9Stream *, Mac8Stop *);

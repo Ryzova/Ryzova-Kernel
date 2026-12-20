@@ -9,7 +9,7 @@ import struct
 
 from compact_c2_file_contract import MUTATION_OPERATIONS, PARENT_ESCAPE
 from compact_c2_macos_fixture import fixture as mutation_fixture
-from compact_macos_m8_jq import INPUT, STDIN_CASES, STREAM_CASES, TARGETS, save_json, sha256, source_head, verified_image
+from compact_macos_m8_jq import FD_INPUT, verify_descriptors, INPUT, STDIN_CASES, STREAM_CASES, TARGETS, save_json, sha256, source_head, verified_image
 
 
 CAP = 1024 * 1024
@@ -351,6 +351,26 @@ def check_stream(lib, arch, image):
     return results
 
 
+def check_descriptors(lib, arch, reference):
+    image = (reference/'fd-probe').read_bytes()
+    receipt = json.loads((reference/'reference.json').read_text())
+    evidence = receipt['fd_probe']
+    if receipt['architecture']!=arch:
+        raise ValueError(f'{arch}: descriptor reference provenance differs')
+    verify_descriptors(arch, image, evidence)
+    arena = C.create_string_buffer(ARENA)
+    argv = (C.c_char_p*1)(b'fd-probe')
+    for _ in range(2):
+        stop = Stop()
+        status = lib.mac9_run_stdin(image, len(image), arena, ARENA, GUARD, 1, argv,
+                                    16777216, FD_INPUT, len(FD_INPUT), C.byref(stop))
+        if (status, stop.exit_code, bytes(stop.stdout_data[:stop.stdout_bytes]),
+                stop.stderr_bytes, stop.file_opens, stop.file_reads)!=(2, 0, FD_INPUT, 0, 0, 0):
+            raise ValueError(f'{arch}: descriptor probe failed status={status} exit={stop.exit_code} '
+                             f'pc={stop.last_pc:#x} import={stop.name} steps={stop.steps}')
+    return dict(**evidence, steps=stop.steps, arena_replays=2)
+
+
 def check_launcher(lib, arch, image):
     arena = C.create_string_buffer(ARENA)
     source = C.create_string_buffer(INPUT)
@@ -453,7 +473,8 @@ def main():
     for arch, (name, _, _, _, _) in TARGETS.items():
         reference = args.references/f'macos-m8-jq-{arch}'
         image = verified_image(arch, (reference/name).read_bytes())
-        cases = json.loads((reference/'reference.json').read_text())['cases']
+        receipt = json.loads((reference/'reference.json').read_text())
+        cases = receipt['cases']
         report[arch] = map_and_check(lib, arch, image)
         report[arch]['startup'] = check_start(lib, arch, image)
         report[arch]['version'] = check_version(lib, arch, image, cases['version'])
@@ -463,10 +484,15 @@ def main():
         report[arch]['launcher'] = check_launcher(lib, arch, image)
         report[arch]['stdin'] = check_stdin(lib, arch, image)
         report[arch]['stream'] = check_stream(lib, arch, image)
+        # Retain the older jq-only replay. Current reference and native jobs
+        # independently require the new descriptor evidence.
+        if 'fd_probe' in receipt:
+            report[arch]['descriptors'] = check_descriptors(lib, arch, reference)
+            print(f'{arch}: descriptor probe matched two launches in one arena.')
         print(f'{arch}: mapped {report[arch]["mapped_bytes"]} bytes, checked '
               f'{len(report[arch]["rejected"])} malformed images and traced '
               f'{report[arch]["startup"]["steps"]} instructions to the first import. '
-              'Version, query, redirected stdin and live streams match.')
+              'Version, query, snapshot and live streams match.')
     save_json(args.output, dict(schema='compact-macos-m8-hosted-jq/v1',
                                source_commit=source_head(), architectures=report))
 

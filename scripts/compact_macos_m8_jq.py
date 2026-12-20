@@ -89,6 +89,32 @@ def verified_plist(arch, data, digest, executable='Engine 42'):
     return data
 
 
+FD_INPUT = b'Ryzova7\n'
+FD_SOURCE = Path(__file__).with_name('compact_macos_m8_fd.c')
+
+
+def capture_descriptors(arch, out):
+    """Compile a small Darwin CLI, then keep the original reference executable."""
+    path = (out/'fd-probe').resolve()
+    subprocess.run(['clang', '-arch', arch, '-mmacosx-version-min=13.0', '-Os', '-fno-builtin',
+                    '-fno-stack-protector', '-fno-vectorize', '-fno-slp-vectorize',
+                    '-Wall', '-Wextra', '-Werror', FD_SOURCE, '-o', path], check=True, timeout=60)
+    image = path.read_bytes()
+    run = subprocess.run([path], input=FD_INPUT, capture_output=True, timeout=10)
+    evidence = dict(sha256=sha256(image), source_sha256=sha256(FD_SOURCE.read_bytes()),
+                    exit_code=run.returncode, stdout_hex=run.stdout.hex(), stderr_hex=run.stderr.hex())
+    verify_descriptors(arch, image, evidence)
+    return evidence
+
+
+def verify_descriptors(arch, image, evidence):
+    if (not 32<=len(image)<=4*1024*1024 or
+            struct.unpack_from('<II', image)!=(0xfeedfacf, TARGETS[arch][3]) or
+            evidence!=dict(sha256=sha256(image), source_sha256=sha256(FD_SOURCE.read_bytes()),
+                           exit_code=0, stdout_hex=FD_INPUT.hex(), stderr_hex='')):
+        raise ValueError(f'{arch}: invalid descriptor probe or result {evidence}')
+
+
 def capture(arch, out):
     if platform.system() != 'Darwin' or platform.machine() != arch:
         raise ValueError(f'{arch}: macOS reference host architecture mismatch')
@@ -141,7 +167,8 @@ def capture(arch, out):
     save_json(out/'reference.json', dict(schema='compact-macos-m8-jq-reference/v1',
               source_commit=source_head(), architecture=arch, platform=platform.platform(),
               sha256=digest, input_sha256=sha256(INPUT), cases=cases, inventory_sha256=hashes,
-              stdin_cases=streams, stream_cases=live, **plist_hashes))
+              stdin_cases=streams, stream_cases=live, fd_probe=capture_descriptors(arch, out),
+              **plist_hashes))
 
 
 def audit(references, runner, out, limits):
@@ -152,6 +179,7 @@ def audit(references, runner, out, limits):
         binary = directory/name
         verified_image(arch, binary.read_bytes())
         receipt = json.loads((directory/'reference.json').read_text())
+        verify_descriptors(arch, (directory/'fd-probe').read_bytes(), receipt['fd_probe'])
         inventory = {key: (directory/f'{key}.txt').read_bytes() for key in TOOLS}
         expected = dict(schema='compact-macos-m8-jq-reference/v1', source_commit=commit,
                         architecture=arch, sha256=digest, input_sha256=sha256(INPUT),

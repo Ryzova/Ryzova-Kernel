@@ -278,10 +278,12 @@ struct GuestMutex {
 };
 #include "m8_stream.h"
 
+typedef struct MacFdTable MacFdTable;
 typedef struct Thread Thread;
 struct Thread {
     Mac9Database *database;
     MacStreamReader *live;
+    MacFdTable *fds;
     int database_open, database_writable, journal_fd;
     Word sigint;
     GuestMutex mutexes[MutexLimit];
@@ -341,26 +343,38 @@ guest_mutex(Thread *thread, Word address, int create)
 }
 
 static int
-write_stream(Thread *thread, Mac8Stop *out, Word stream, const unsigned char *bytes, unsigned int count)
+write_channel(Thread *thread, Mac8Stop *out, unsigned int channel, const unsigned char *bytes, unsigned int count)
 {
     unsigned char *buffer;
     unsigned int *used;
-    if(stream==STREAM_HANDLE+16 && !(thread->closed&2)){
+    if(channel==1){
         buffer = out->stdout_data;
         used = &out->stdout_bytes;
-    }else if(stream==STREAM_HANDLE+32 && !(thread->closed&4)){
+    }else if(channel==2){
         buffer = out->stderr_data;
         used = &out->stderr_bytes;
     }else
         return 0;
     if(thread->live)
-        return stream_send(thread->live->io, stream==STREAM_HANDLE+16 ? 1 : 2, bytes, count);
+        return stream_send(thread->live->io, channel, bytes, count);
     if(count>Mac8OutputLimit-*used)
         return 0;
     memcpy(buffer+*used, bytes, count);
     *used += count;
     return 1;
 }
+
+static int
+write_stream(Thread *thread, Mac8Stop *out, Word stream, const unsigned char *bytes, unsigned int count)
+{
+    if(stream==STREAM_HANDLE+16 && !(thread->closed&2))
+        return write_channel(thread, out, 1, bytes, count);
+    if(stream==STREAM_HANDLE+32 && !(thread->closed&4))
+        return write_channel(thread, out, 2, bytes, count);
+    return 0;
+}
+
+#include "m8_fd.h"
 
 /* Return 1 for a supported call, 0 for an unknown contract, and -1 for
  * a guest memory or allocation-ownership fault. Return 2 for guest exit. */
@@ -374,6 +388,11 @@ service_call(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
     unsigned char *dest, formatted[Mac8OutputLimit];
     int count, zero = !strcmp(name, "_calloc");
     *result = 0;
+    if(thread->redirected){
+        int handled = fd_service(plan, arena, stack, thread, out, name, a0, a1, a2, a3, a4, varargs, result);
+        if(handled)
+            return handled;
+    }
     if(!strcmp(name, "_malloc_create_zone")){
         if(a0>Mac8HeapBytes || a1 || thread->zone)
             return 1;
@@ -2521,15 +2540,16 @@ run_image(const unsigned char *image, unsigned int length, unsigned char *arena,
         status = arm_start(&plan, image, arena, stack, guard!=0, argc, budget, heap, &thread, out);
     if(thread.journal_fd>=0)
         database->journal->close(thread.journal_fd);
+    free(thread.fds);
     free(heap);
     return status;
 }
 
 
 int
-mac9_run_stream(const unsigned char *image, unsigned int length, unsigned char *arena,
+mac9_run_events(const unsigned char *image, unsigned int length, unsigned char *arena,
          unsigned int capacity, Word guard, unsigned int argc, const char *const *argv,
-         unsigned int budget, Mac9Stream *io, Mac8Stop *out)
+         unsigned int budget, Mac9Stream *io, Mac9Ready ready, Mac8Stop *out)
 {
     int status;
     MacStreamReader *reader;
@@ -2543,11 +2563,20 @@ mac9_run_stream(const unsigned char *image, unsigned int length, unsigned char *
     if(!reader)
         return 0;
     reader->io = io;
+    reader->ready = ready;
     reader->pos = reader->end = reader->exhausted = 0;
     status = run_image(image, length, arena, capacity, guard, argc, argv, budget,
                        0, 0, 0, 0, 0, reader, out);
     free(reader);
     return status;
+}
+
+int
+mac9_run_stream(const unsigned char *image, unsigned int length, unsigned char *arena,
+         unsigned int capacity, Word guard, unsigned int argc, const char *const *argv,
+         unsigned int budget, Mac9Stream *io, Mac8Stop *out)
+{
+    return mac9_run_events(image, length, arena, capacity, guard, argc, argv, budget, io, 0, out);
 }
 
 int
