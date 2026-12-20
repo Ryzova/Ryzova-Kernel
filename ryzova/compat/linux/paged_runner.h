@@ -160,6 +160,7 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
         mem.pager=&space;
         mem.paged_input=input;
         mem.transfer=pg_transfer;
+        mem.code_window=pg_code;
         sp=pg_stack(&space,argc-3,argv+3,header,&plan);
         if(sp && !input && !strcmp(argv[1],"--paged-stdin")){
             snapshot=pg_capture();

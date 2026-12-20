@@ -85,6 +85,7 @@ dm_run(int mac,char *mib,char *path)
             memset(m,0,sizeof *m);
             io.context=&space;
             io.transfer=dm_transfer;
+            io.code_window=pg_code;
             m->ip=image.entry;
             m->stack_base=RYZ_STACK_TOP-CW_STACK;
             m->initial_sp=m->r[4]=RYZ_STACK_TOP-(mac?8:40);
@@ -95,8 +96,9 @@ dm_run(int mac,char *mib,char *path)
             /* Synthetic caller with checked, balanced return. No API dispatch. */
             if(pg_transfer(&space,m->initial_sp,(unsigned char *)&token,8,PgW)){
                 while(steps<CW_TRACE_MAX_STEPS){
-                    steps++;
-                    status=cw_cpu_paged(m,&io);
+                    unsigned count=CW_TRACE_MAX_STEPS-steps;
+                    status=cw_cpu_batch(m,&io,&count);
+                    steps+=count;
                     if(status || m->exited)break;
                 }
                 if(!status && !m->exited)status=CW_BUDGET;

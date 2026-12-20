@@ -1471,8 +1471,13 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
             machine.ip += 2;
             continue;
         }
-        if(cw_cpu_step(&machine) != CW_OK)
-            return 0;
+        {
+            unsigned count=budget-out->steps;
+            if(cw_cpu_batch(&machine,NULL,&count) != CW_OK)
+                return 0;
+            out->last_pc=machine.last_guest_ip;
+            out->steps+=count-1;
+        }
     }
     return 0;
 }

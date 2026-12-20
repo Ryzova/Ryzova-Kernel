@@ -566,7 +566,15 @@ static void guest_cpuid(Cpu *c)
 }
 #include "paged_shell.h"
 
-static int step(Cpu *c)
+#define K5_CPU Cpu
+#define K5_ALU arithmetic
+#ifdef RYZ_PLAN9
+#include <ryzexec.h>
+#else
+#include "../../../sys/include/ryzexec.h"
+#endif
+
+static int step(Cpu *c,unsigned *counted)
 {
     unsigned int op, op2=0, n, reg=0, group=0, size, type, count;
     uint64_t a,b,v=0,target=0,saved,off,span;
@@ -580,9 +588,31 @@ static int step(Cpu *c)
     if(!c->m->file_count && c->ip>=c->m->base && off<c->m->size &&
        (c->m->pages[off/RYZ_PAGE]&(RYZ_MAP|RYZ_EXEC))==(RYZ_MAP|RYZ_EXEC)){
         span=RYZ_PAGE-off%RYZ_PAGE;
-        if(span>15)span=15;
         if(span>c->m->size-off)span=c->m->size-off;
     }
+#ifndef RYZ_K5_SCALAR
+    if(*counted>1 && !c->fault && c->ip<RYZ_X11_BASE){
+        unsigned char copy[K5Window];
+        const unsigned char *code=copy;
+        unsigned bytes=0,done;
+        if(span){
+            code=c->m->bytes+(size_t)off;
+            bytes=span>K5Window?K5Window:(unsigned)span;
+        }else if(c->m->pager && c->m->code_window)
+            bytes=c->m->code_window(c->m->pager,c->ip,copy,sizeof copy);
+        if(bytes>RYZ_X11_BASE-c->ip)bytes=(unsigned)(RYZ_X11_BASE-c->ip);
+        if(bytes && bytes<=K5Window){
+            done=k5execute(c,code,bytes,*counted,&c->result->last_rip);
+            if(done){
+                *counted=done;
+                c->cur=c->ip;
+                return RYZ_VM_OK;
+            }
+        }
+    }
+#endif
+    *counted=1;
+    if(span>15)span=15;
     c->code_end=c->ip+span;
     for(;;){
         op=NEXT_BYTE(c);
@@ -1163,17 +1193,32 @@ void ryz_cpu_init(RyzCpu *c,RyzLinuxProcess *p,RyzLinuxMemory *m,uint64_t entry,
 /* A quiet job can run to the next scheduler poll. Stop on each syscall
  * (including exec), fault or budget boundary. Time is still per instruction,
  * including blocked calls. The caller accounts for the final tick. */
-int ryz_cpu_slice(RyzCpu *c,unsigned int *quantum,uint64_t *clock)
+static int run_slice(RyzCpu *c,unsigned int *quantum,uint64_t *clock,int batch)
 {
     int rv;
+    unsigned n,room;
     uint32_t calls=c->result->syscall_count;
     for(;;){
         if(c->result->executed_steps>=CPU_LIMIT(c))return RYZ_VM_STEP_LIMIT;
         if(c->m->file_dirty)ryz_memory_commit(c->m,1);
+        n=1;
+        if(batch){
+            room=quantum?64-(*quantum&63):K5Ticks;
+            n=CPU_LIMIT(c)-c->result->executed_steps;
+            if(n>room)n=room;
+        }
         c->m->bus_valid=0;
         c->result->last_rip=c->ip;c->result->executed_steps++;c->extra_steps=0;
         if(c->ip>=RYZ_X11_BASE && ryz_x11_call)return ryz_x11_call(c);
-        rv=step(c);if(rv==RYZ_CPU_MOVED)return rv;
+        rv=step(c,&n);if(rv==RYZ_CPU_MOVED)return rv;
+        if(n>1){
+            /* The caller charges the final tick, just as for scalar steps. */
+            c->result->executed_steps+=n-1;
+            if(quantum && clock){
+                *quantum+=n-1;
+                *clock=UINT64_MAX-*clock<n-1?UINT64_MAX:*clock+(n-1);
+            }
+        }
         if(c->m->file_dirty)ryz_memory_commit(c->m,1);
         c->result->executed_steps+=c->extra_steps;
         if(rv!=RYZ_VM_OK || !quantum || !clock || (*quantum&63)==63 ||
@@ -1183,16 +1228,20 @@ int ryz_cpu_slice(RyzCpu *c,unsigned int *quantum,uint64_t *clock)
     }
 }
 
+int ryz_cpu_slice(RyzCpu *c,unsigned int *quantum,uint64_t *clock)
+{
+    return run_slice(c,quantum,clock,quantum && clock);
+}
 int ryz_cpu_tick(RyzCpu *c)
 {
-    return ryz_cpu_slice(c,NULL,NULL);
+    return run_slice(c,NULL,NULL,0);
 }
 int ryz_cpu_run(RyzLinuxProcess *p,RyzLinuxMemory *m,uint64_t entry,uint64_t stack,RyzVmResult *result)
 {
     RyzCpu c;int rv;
     ryz_cpu_init(&c,p,m,entry,stack,result);
     for(;;){
-        rv=ryz_cpu_tick(&c);if(rv!=RYZ_VM_OK)return rv;
+        rv=run_slice(&c,NULL,NULL,1);if(rv!=RYZ_VM_OK)return rv;
         if(p->exited){
             if(c.tid_address && operand_access(m,c.tid_address,4,RYZ_WRITE))
                 store(&c,c.tid_address,4,0);

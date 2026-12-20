@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 from work_pages import build as build_paged
 from core_demand import guest_images
+from core_engine import images as engine_images
 from work_gui import INITIAL
 from compact_windows_w2 import pe
 from phase9_shell import DIGEST as BUSYBOX_SHA
@@ -33,6 +34,7 @@ def integration_checks(files, url, out):
         fixture = f'tos1_t{level}_guest.rc'
         (files / fixture).write_bytes((Path('tests') / fixture).read_bytes())
     guest_images(files)
+    engine_images(files)
     subprocess.run(['cc', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
                     'tests/fixtures/core_process.S', '-o', files / 'k4-io'], check=True)
     (files / 'k4.rc').write_bytes(Path('tests/tos1_k4_guest.rc').read_bytes())
@@ -95,6 +97,23 @@ def integration_script(url):
         '}',
         'ryz open /tmp/built-linux recovered >result && cmp expected result && echo K3_DEMAND_OK || exit k3recovery',
         f'hget {url}/k4-io >k4-io && hget {url}/k4.rc >k4.rc && . ./k4.rc || exit k4',
+        'for(app in k5-elf k5-win k5-mac k5-pe k5-mach k5-fault){',
+        f'    hget {url}/$app >$app || exit k5get',
+        '}',
+        'for(app in k5-elf k5-win k5-mac){',
+        '    ryz open $app || exit k5run',
+        '}',
+        'echo K5_LOADERS_OK',
+        'for(app in k5-elf k5-pe k5-mach){',
+        '    id=`{ryz proc start --memory 1 --demand 1 $app}',
+        '    ~ $#id 1 && ryz proc wait $id && ryz proc err $id >receipt || exit k5job',
+        "    if(~ $app k5-elf) grep -s 'steps=28681$' receipt || exit k5elf",
+        "    if(! ~ $app k5-elf) grep -s 'steps=28679 code=0' receipt || exit k5foreign",
+        "    grep -s 'remaining=0' receipt && ryz proc forget $id || exit k5clean",
+        '}',
+        'echo K5_PAGING_OK',
+        'if(ryz open k5-fault >result >[2]receipt) exit k5fault',
+        "grep -s 'unsupported-opcode' receipt && ryz open k5-win && echo K5_RETURN_OK || exit k5recovery",
         '} || exit integration',
     ]
 
