@@ -1463,7 +1463,11 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
                !(link==EXIT_RETURN && thread->exit_sp==sp+8))
                 return 0;
             if(!strcmp(name, "____chkstk_darwin")){
-                if(machine.r[0]>sp+8-pt_bottom(thread))
+                if(machine.r[0]>sp+8-StackBase)
+                    return 0;
+                /* The fixed mapping alone cannot bound a worker stack.
+                 * Heap stacks also lie below StackBase. */
+                if(thread->pool && machine.r[0]>sp+8-pt_bottom(thread))
                     return 0;
                 handled = 1;
                 result = machine.r[0];

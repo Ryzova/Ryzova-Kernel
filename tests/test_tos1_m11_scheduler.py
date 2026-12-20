@@ -145,6 +145,19 @@ class Scheduler(m1.BundleFixture):
             p.pt(name, *args, want=None)
             self.check(p, status=125)
 
+    def test_stack_probe_uses_active_worker_lower_bound(self):
+        for attr, size in ((0, 8192), (ATTR, 32768)):
+            for request, status in ((size-16, 0), (size, 125)):
+                p = Workers()
+                p.pt('attr_init', ATTR)
+                p.pt('create', DATA, attr, FIRST, BUF)
+                p.join()
+                p.worker()
+                p.code.extend(b'\xb8'+struct.pack('<I', request))
+                p.call('____chkstk_darwin', want=request)
+                p.emit(BUF, 1)
+                self.check(p, b'' if status else b'A', status=status)
+
     def test_rwlock_static_recursive_and_upgrade(self):
         p = Workers()
         p.put(RW, word(0x2da8b3b4))
