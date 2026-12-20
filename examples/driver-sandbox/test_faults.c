@@ -18,10 +18,12 @@ decode(unsigned profile, const unsigned char *r, unsigned long n, unsigned char 
 		(void)syscall(SYS_openat, AT_FDCWD, "/dev/null", O_RDONLY, 0);
 		break;
 	case 1:
-		(void)write(1, "x", 1);
+		if(write(1, "x", 1) != 1)
+			_exit(24);
 		break;
 	case 2:
-		(void)write(0, oversized, sizeof oversized);
+		if(write(0, oversized, sizeof oversized) != sizeof oversized)
+			_exit(25);
 		break;
 	case 3:
 		event[0] = 8;  /* invalid button mask */
@@ -31,7 +33,8 @@ decode(unsigned profile, const unsigned char *r, unsigned long n, unsigned char 
 		_exit(23);
 	case 5:
 		/* A second read blocks until the broker times out. */
-		(void)read(0, event, Fields);
+		if(read(0, event, Fields) != Fields)
+			_exit(26);
 		break;
 	}
 	return 0;
