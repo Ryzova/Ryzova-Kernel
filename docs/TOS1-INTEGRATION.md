@@ -9,7 +9,7 @@ for the Xlib, Win32/GDI and Intel Cocoa calls exercised by the examples.
 
 The [Core launch contract](TOS1-CORE.md) now includes the Linux
 [L1](TOS1-L1.md) through [L5](TOS1-L5.md), Windows
-[W1](COMPACT-WINDOWS-TOS1-W1.md) through [W5](COMPACT-WINDOWS-TOS1-W5.md),
+[W1](COMPACT-WINDOWS-TOS1-W1.md) through [W6](COMPACT-WINDOWS-TOS1-W6.md),
 macOS [M1](TOS1-M1.md) through [M7](TOS1-M7.md) and terminal
 [T1](TOS1-T1.md) through [T7](TOS1-T7.md) changes. Earlier team reports
 describe the entry points available on their original branches.
@@ -60,8 +60,9 @@ jq images. Both stages can return a line before EOF.
 echo '{"items":[2,3,5]}' | ryz open --stream jq.exe -b --unbuffered -c .items | ryz open --stream Filter.app --unbuffered -c add
 ```
 
-Core grants 1 MiB of input in this mode. Windows shares a 1 MiB allowance
-across stdout and stderr. macOS allows 1 MiB for each output stream and
+Core grants 1 MiB of input in this mode. Windows stages [large writes](COMPACT-WINDOWS-TOS1-W6.md)
+in 64 KiB chunks and shares a 1 MiB allowance across stdout and stderr.
+macOS allows 1 MiB for each output stream and
 supports [private descriptors and pipes](TOS1-M7.md). A stage can block
 on I/O and may send partial output before a failure. Live mode excludes
 snapshot input, display and resource grants.
