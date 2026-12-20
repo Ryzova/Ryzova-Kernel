@@ -11,15 +11,20 @@ int (*cw_present)(const unsigned char *,unsigned int);
 #define ZF 64U
 #define SF 128U
 #define OF 2048U
-typedef struct Decode { CwMachine *m; const unsigned char *code; uint64_t start,cur; unsigned int rex,prefix,gs,addr32,locked; int error; } Decode;
+typedef struct Decode { CwMachine *m; CwPageIO *pages; const unsigned char *code; uint64_t start,cur; unsigned int rex,prefix,gs,addr32,locked; int error; } Decode;
 typedef struct Operand { int reg,high,rip;uint64_t at; } Operand;
 /* The native 6c compiler emits a call per width mask. Use scalar widths only. */
 #define mask(width) ((width)==8 ? UINT64_MAX : (UINT64_C(1)<<(8*(width)))-1)
 static uint64_t guest_read(Decode *d,uint64_t at,unsigned int n,unsigned int rights) {
-    const unsigned char *b;unsigned int i;uint64_t v=0;
+    const unsigned char *b;unsigned char buf[8];unsigned int i;uint64_t v=0;
     if(d->error)return 0;
     /* Resolve the full span once. Never retain a pointer across accesses. */
-    b=(rights==CW_R || rights==CW_X)?cw_memory(d->m,at,n,rights):NULL;
+    if(d->pages){
+        if(n>sizeof buf || !d->pages->transfer(d->pages->context,at,buf,n,rights)){
+            d->error=CW_MEMORY;return 0;
+        }
+        b=buf;
+    }else b=(rights==CW_R || rights==CW_X)?cw_memory(d->m,at,n,rights):NULL;
     if(!b){d->error=CW_MEMORY;return 0;}
     if(n==1)return b[0];
     for(i=0;i<n;i++)v|=(uint64_t)b[i]<<(8*i);
@@ -28,6 +33,13 @@ static uint64_t guest_read(Decode *d,uint64_t at,unsigned int n,unsigned int rig
 static void writen(Decode *d,uint64_t at,unsigned int n,uint64_t v) {
     unsigned char *b;unsigned int i;
     if(d->error)return;
+    if(d->pages){
+        unsigned char buf[8];
+        if(n>sizeof buf){d->error=CW_MEMORY;return;}
+        for(i=0;i<n;i++)buf[i]=(unsigned char)(v>>(8*i));
+        if(!d->pages->transfer(d->pages->context,at,buf,n,CW_W))d->error=CW_MEMORY;
+        return;
+    }
     b=cw_memory(d->m,at,n,CW_W);
     if(!b){d->error=CW_MEMORY;return;}
     for(i=0;i<n;i++)b[i]=(unsigned char)(v>>(8*i));
@@ -133,10 +145,18 @@ static void push(Decode *d,uint64_t v) {
 static uint64_t pop(Decode *d) {
     uint64_t v=guest_read(d,d->m->r[4],8,CW_R);if(!d->error)d->m->r[4]+=8;return v;
 }
+static int writable(Decode *d,uint64_t at,unsigned n) {
+    if(d->pages)return d->pages->transfer(d->pages->context,at,NULL,n,CW_W);
+    return cw_memory(d->m,at,n,CW_W)!=NULL;
+}
+static int vector_io(Decode *d,uint64_t at,unsigned char *buf,unsigned n,unsigned rights) {
+    if(d->pages)return d->pages->transfer(d->pages->context,at,buf,n,rights)?CW_OK:CW_MEMORY;
+    return rights==CW_W?cw_write(d->m,at,buf,n):cw_read(d->m,at,buf,n,CW_R);
+}
 static void vector(Decode *d,Operand o,unsigned int reg,int to_operand) {
     unsigned char bytes[16];uint64_t at=address(d,o);
-    if(to_operand){memcpy(bytes,d->m->xmm[reg],16);if(o.reg>=0)memcpy(d->m->xmm[o.reg],bytes,16);else if(cw_write(d->m,at,bytes,16))d->error=CW_MEMORY;}
-    else {if(o.reg>=0)memcpy(bytes,d->m->xmm[o.reg],16);else if(cw_read(d->m,at,bytes,16,CW_R)){d->error=CW_MEMORY;return;}memcpy(d->m->xmm[reg],bytes,16);}
+    if(to_operand){memcpy(bytes,d->m->xmm[reg],16);if(o.reg>=0)memcpy(d->m->xmm[o.reg],bytes,16);else if(vector_io(d,at,bytes,16,CW_W))d->error=CW_MEMORY;}
+    else {if(o.reg>=0)memcpy(bytes,d->m->xmm[o.reg],16);else if(vector_io(d,at,bytes,16,CW_R)){d->error=CW_MEMORY;return;}memcpy(d->m->xmm[reg],bytes,16);}
 }
 static uint64_t sign_extend(uint64_t value,unsigned int bytes) {
     uint64_t bits=mask(bytes);return (value&(UINT64_C(1)<<(bytes*8-1)))?value|~bits:value&bits;
@@ -228,7 +248,7 @@ static int xmm_read(Decode *d,Operand o,unsigned char *out,unsigned int n) {
     if(o.reg>=0){memcpy(out,d->m->xmm[o.reg],n);return CW_OK;}
     at=address(d,o);
     if(d->error)return d->error;
-    return cw_read(d->m,at,out,n,CW_R);
+    return vector_io(d,at,out,n,CW_R);
 }
 
 static int xmm_write(Decode *d,Operand o,const unsigned char *src,unsigned int n,int clear) {
@@ -241,7 +261,7 @@ static int xmm_write(Decode *d,Operand o,const unsigned char *src,unsigned int n
     }
     at=address(d,o);
     if(d->error)return d->error;
-    return cw_write(d->m,at,src,n);
+    return vector_io(d,at,(unsigned char *)src,n,CW_W);
 }
 
 #define FP_EXP UINT64_C(0x7ff0000000000000)
@@ -426,13 +446,13 @@ static int packed_integer(Decode *d,unsigned int op,unsigned int reg,Operand o) 
     return CW_OK;
 }
 
-static int tick(CwMachine *m,int windows_bootstrap) {
+static int tick(CwMachine *m,int windows_bootstrap,CwPageIO *pages) {
     Decode d;Operand o,q;unsigned int op,n,reg=0,group=0,prefixes=0;
     uint64_t a,b,v,target=0;int jump=0,notrack=0;
-    d.rex=d.prefix=d.gs=d.addr32=d.locked=0;d.error=0;d.m=m;d.start=d.cur=m->ip;
+    d.rex=d.prefix=d.gs=d.addr32=d.locked=0;d.error=0;d.m=m;d.pages=pages;d.start=d.cur=m->ip;
     /* Validate the maximum x86 instruction span once per tick. The pointer
        expires with this decode, before any subsequent instruction or API. */
-    d.code=cw_memory(m,m->ip,15,CW_X);
+    d.code=pages?NULL:cw_memory(m,m->ip,15,CW_X);
     /* d.code already covers all 15 bytes when non-null. */
     if(d.code){op=d.code[0];d.cur++;}
     else op=(unsigned int)fetch(&d,1);
@@ -472,7 +492,7 @@ static int tick(CwMachine *m,int windows_bootstrap) {
     else if(op==0xcd){
         unsigned char *data;
         int event;
-        if(!cw_present || prefixes || fetch(&d,1)!=0x72 || d.error ||
+        if(pages || !cw_present || prefixes || fetch(&d,1)!=0x72 || d.error ||
            m->r[0]!=0x315a5952U)return CW_OPCODE;
         if(m->r[6]<16 || m->r[6]>65536)return CW_MEMORY;
         data=cw_memory(m,m->r[7],(size_t)m->r[6],CW_R);
@@ -544,7 +564,7 @@ static int tick(CwMachine *m,int windows_bootstrap) {
         if(d.error)return d.error;
         if(d.locked){
             if(o.reg>=0 || group==7)return CW_OPCODE;
-            if(!cw_memory(m,address(&d,o),n,CW_W))return CW_MEMORY;
+            if(!writable(&d,address(&d,o),n))return CW_MEMORY;
         }
         if(op==0x83)b=(uint64_t)(int64_t)(int8_t)b;
         else if(n==8)b=(uint64_t)(int64_t)(int32_t)b;
@@ -586,7 +606,7 @@ static int tick(CwMachine *m,int windows_bootstrap) {
         if(op==0x86)n=1;
         o=operand(&d,&reg,&group,n);
         if(d.locked && o.reg>=0)return CW_OPCODE;
-        if(o.reg<0 && !cw_memory(m,address(&d,o),n,CW_W))return CW_MEMORY;
+        if(o.reg<0 && !writable(&d,address(&d,o),n))return CW_MEMORY;
         a=get(&d,o,n);b=get(&d,regop(&d,reg,n),n);
         put(&d,o,n,b);put(&d,regop(&d,reg,n),n,a);
     }
@@ -744,7 +764,7 @@ static int tick(CwMachine *m,int windows_bootstrap) {
             }
             if(d.error)return d.error;
             if(d.locked && (!operation || o.reg>=0))return CW_OPCODE;
-            if(operation && o.reg<0 && !cw_memory(m,address(&d,o),n,CW_W))return CW_MEMORY;
+            if(operation && o.reg<0 && !writable(&d,address(&d,o),n))return CW_MEMORY;
             a=get(&d,o,n);
             if(d.error)return d.error;
             b=UINT64_C(1)<<(b&(n*8-1));
@@ -755,7 +775,7 @@ static int tick(CwMachine *m,int windows_bootstrap) {
             if(second==0xb0)n=1;
             o=operand(&d,&reg,&group,n);
             if(d.locked && o.reg>=0)return CW_OPCODE;
-            if(o.reg<0 && !cw_memory(m,address(&d,o),n,CW_W))return CW_MEMORY;
+            if(o.reg<0 && !writable(&d,address(&d,o),n))return CW_MEMORY;
             a=get(&d,regop(&d,0,n),n);b=get(&d,o,n);
             if(d.error)return d.error;
             (void)alu(&d,7,a,b,n);
@@ -855,7 +875,12 @@ static int tick(CwMachine *m,int windows_bootstrap) {
     m->ip=jump?target:d.cur;return CW_OK;
 }
 int cw_cpu_step(CwMachine *m) {
-    return tick(m,0);
+    return tick(m,0,NULL);
+}
+
+int cw_cpu_paged(CwMachine *m,CwPageIO *pages) {
+    if(!m || !pages || !pages->transfer)return CW_HEADER;
+    return tick(m,1,pages);
 }
 
 int cw_run(CwMachine *m,uint32_t budget) {
@@ -863,7 +888,7 @@ int cw_run(CwMachine *m,uint32_t budget) {
     if(m->status)return m->status;
     if(m->exited)return CW_OK;
     if(!budget || budget>CW_STEP_LIMIT(m->plan.profile_flags)){cw_files_close_all(m);return m->status=CW_BUDGET;}
-    while(m->instructions<budget){int status;if(m->ip<CW_THUNK_BASE)m->last_guest_ip=m->ip;m->instructions++;status=m->ip>=CW_THUNK_BASE?cw_api_dispatch(m):tick(m,1);if(status){cw_files_close_all(m);return m->status=status;}if(m->exited){cw_files_close_all(m);return CW_OK;}}
+    while(m->instructions<budget){int status;if(m->ip<CW_THUNK_BASE)m->last_guest_ip=m->ip;m->instructions++;status=m->ip>=CW_THUNK_BASE?cw_api_dispatch(m):tick(m,1,NULL);if(status){cw_files_close_all(m);return m->status=status;}if(m->exited){cw_files_close_all(m);return CW_OK;}}
     cw_files_close_all(m);return m->status=CW_BUDGET;
 }
 

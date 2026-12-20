@@ -369,7 +369,7 @@ def main(image):
     for marker in ('K1_LINUX_OK', 'K1_WINDOWS_OK', 'K1_MACOS_OK', 'K1_RETURN_OK',
                    'TOS1_T3_COMMANDS_OK', 'TOS1_T5_GUIDE_OK', 'TOS1_T6_SEARCH_OK',
                    'TOS1_T7_CHAINS_OK', 'TOS1_T8_FILES_OK',
-                   'K13_HOME_OK', 'K11_PE_OK', 'K13_DENIED_OK', 'K12_PIPE_OK', 'K13_STREAM_OK', 'K2_MEMORY_OK', 'K13_RETURN_OK'):
+                   'K13_HOME_OK', 'K11_PE_OK', 'K13_DENIED_OK', 'K12_PIPE_OK', 'K13_STREAM_OK', 'K2_MEMORY_OK', 'K13_RETURN_OK', 'K3_DEMAND_OK'):
         if not re.search(rb'(?m)^' + marker.encode() + rb'\r?$', log):
             raise ValueError('missing combined launch evidence: ' + marker)
     if not re.search(rb'(?m)^C9_ADAPTER_OK\r?$', log):

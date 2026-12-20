@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* K1-K2. A plan is private to one ryzwork invocation. No command strings. */
+/* K1-K3. A plan is private to one ryzwork invocation. No command strings. */
 typedef struct CorePlan CorePlan;
 struct CorePlan {
 	WorkImage image;
@@ -121,6 +121,11 @@ coreparse(CorePlan *p, int argc, char **argv)
 			if(p->memory || ++i >= argc || !(p->memory_mib = ryzmem_mib(argv[i])))
 				return "expected one --memory MIB (1-4112)";
 			p->memory = argv[i];
+		}else if(!strcmp(s, "--demand")){
+			if(p->pages || ++i >= argc || !(p->page_mib = ryzmem_mib(argv[i])))
+				return "expected one --demand MIB (1-4112)";
+			p->image.demand = 1;
+			p->pages = argv[i];
 		}else if(!strcmp(s, "--paged")){
 			if(p->pages || ++i >= argc)
 				return "expected one --paged MIB";
@@ -163,9 +168,9 @@ corememory(CorePlan *p)
 	mib = p->memory_mib;
 	cap = ryzmem_bytes(mib);
 	if(p->pages){
-		p->scope = "frames";
+		p->scope = w->demand ? "pages" : "frames";
 		if(p->page_mib > mib)
-			return "--paged exceeds --memory";
+			return w->demand ? "--demand exceeds --memory" : "--paged exceeds --memory";
 	}else if(!strcmp(w->target, "linux")){
 		p->scope = "arenas";
 		if(mib < RyzMemLinuxMiB)
@@ -212,6 +217,23 @@ corecheck(CorePlan *p, char *requested)
 		if(!strcmp(requested, "linux"))return "expected Linux ELF executable";
 		if(!strcmp(requested, "macos"))return "expected 64-bit little-endian Mach-O";
 		return "unknown Compact target";
+	}
+	if(w->demand){
+		if(p->display || p->libs || p->dir || p->file || p->key || p->input || p->stream ||
+		   w->base || w->bundle || strcmp(w->cpu, "amd64"))
+			return "--demand requires a standalone thin AMD64 image";
+		w->mode = "demand";
+		if(strcmp(target, "linux")){
+			unsigned char header[PgSize];
+			DemandImage image;
+
+			if(p->argc)
+				return "paged PE and Mach-O accept no arguments";
+			if(!fetch(w, 0, header, w->bytes < PgSize ? (unsigned)w->bytes : PgSize) ||
+			   !dm_plan(&image, !strcmp(target, "macos"), header, w->bytes))
+				return "unsupported freestanding demand image";
+			return corememory(p);
+		}
 	}
 	if(p->display && strcmp(w->cpu, "amd64"))
 		return "display requires AMD64";
@@ -283,7 +305,13 @@ corevector(CorePlan *p, char ***result)
 		v[n++] = "/amd64/bin/ryzgui";
 		v[n++] = p->display;
 	}
-	if(!strcmp(target, "linux")){
+	if(p->image.demand){
+		v[n++] = !strcmp(target, "linux") ? "/amd64/bin/compact-linux" :
+		         !strcmp(target, "windows") ? "/amd64/bin/compact-windows" :
+		         "/amd64/bin/compact-macos-m8";
+		v[n++] = "--demand";
+		v[n++] = p->pages;
+	}else if(!strcmp(target, "linux")){
 		v[n++] = "/amd64/bin/compact-linux";
 		if(p->display)v[n++] = "-G";
 		if(p->pages){

@@ -5,6 +5,7 @@ import plistlib
 import struct
 from pathlib import Path
 from work_pages import build as build_paged
+from core_demand import guest_images
 from work_gui import INITIAL
 from compact_windows_w2 import pe
 from phase9_shell import DIGEST as BUSYBOX_SHA
@@ -30,6 +31,7 @@ def integration_checks(files, url, out):
     for level in TERMINAL_FIXTURES:
         fixture = f'tos1_t{level}_guest.rc'
         (files / fixture).write_bytes((Path('tests') / fixture).read_bytes())
+    guest_images(files)
     return integration_script(url)
 
 
@@ -79,6 +81,15 @@ def integration_script(url):
         'cmp expected sum && echo K2_MEMORY_OK || exit memoryresult',
         'echo recovered >expected && ryz open /tmp/built-linux recovered >result && cmp expected result || exit recovery',
         'echo K13_RETURN_OK',
+        'for(app in k3-elf k3-pe k3-mach){',
+        f'    hget {url}/$app >$app || exit k3get',
+        '    if(ryz plan --memory 1 --demand 2 $app) exit k3cap',
+        "    ryz plan --memory 1 --demand 1 $app >plan && grep 'mode=demand' plan || exit k3plan",
+        '    ryz open --memory 1 --demand 1 $app >result >[2]receipt || exit k3run',
+        "    grep 'charged_peak=256 ' receipt && grep -s 'restored=[1-9]' receipt && grep -s 'remaining=0' receipt || exit k3usage",
+        '    if(~ $app k3-elf) grep -s WORK_TAGS_OK result || exit k3tags',
+        '}',
+        'ryz open /tmp/built-linux recovered >result && cmp expected result && echo K3_DEMAND_OK || exit k3recovery',
         '} || exit integration',
     ]
 

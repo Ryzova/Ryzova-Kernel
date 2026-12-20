@@ -23,15 +23,12 @@ enum RyzElf64Error {
     RYZ_ELF_NO_ENTRY
 };
 
-typedef struct RyzElf64Segment {
-    uint64_t file_offset;
-    uint64_t file_bytes;
-    uint64_t address;
-    uint64_t memory_bytes;
-    uint64_t map_start;
-    uint64_t map_end;
-    uint32_t flags;
-} RyzElf64Segment;
+#ifdef RYZ_PLAN9
+#include <ryzmem.h>
+#else
+#include "../../../sys/include/ryzmem.h"
+#endif
+typedef PgSegment RyzElf64Segment;
 
 typedef struct RyzElf64Plan {
     uint64_t entry;

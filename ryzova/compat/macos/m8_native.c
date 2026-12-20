@@ -1,12 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-#include <u.h>
-#include <libc.h>
+#include "../windows/demand.h"
 #include "m8_start.h"
 #include "m8_stdin.h"
 #include "grant.h"
 #include <ryzdisplay.h>
-#include <ryzmem.h>
-extern int (*cw_present)(const unsigned char *,unsigned int);
 #include "universal.h"
 #include "bundle.h"
 
@@ -75,6 +72,11 @@ main(int argc, char **argv)
     Mac9Database database;
     char *database_dir = nil;
 
+    if(argc>=2 && !strcmp(argv[1],"--demand")){
+        if(argc!=4)sysfatal("expected --demand MIB IMAGE");
+        if(dm_run(1,argv[2],argv[3]))exits("demand");
+        exits(nil);
+    }
     if(argc>2 && !strcmp(argv[1],"-G")){cw_present=ryzdisplay;argc--;argv++;}
     if(argc>2 && !strcmp(argv[1],"--memory")){
         mib = ryzmem_mib(argv[2]);

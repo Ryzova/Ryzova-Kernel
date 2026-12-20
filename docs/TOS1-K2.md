@@ -62,5 +62,5 @@ capped BusyBox → Windows jq → macOS jq pipeline against the expected sum.
 The normal recovery launch must also succeed.
 
 K2 operates in user space and leaves the native kernel allocator and the
-existing Linux pager intact. Cross-platform demand paging and general
-multi-gigabyte application support remain future work.
+existing Linux pager intact. See [K3](TOS1-K3.md) for the subsequent
+opt-in shared pager and its supported image profiles.
