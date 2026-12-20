@@ -13,6 +13,19 @@
 #endif
 
 typedef unsigned long long RyzMemWord;
+/* Pager permissions use X/W/R = 1/2/4, matching the ELF interpreter. */
+enum { PgX = 1, PgW = 2, PgR = 4, PgSize = 4096 };
+typedef struct PgSegment PgSegment;
+struct PgSegment {
+    RyzMemWord file_offset;
+    RyzMemWord file_bytes;
+    RyzMemWord address;
+    RyzMemWord memory_bytes;
+    RyzMemWord map_start;
+    RyzMemWord map_end;
+    unsigned flags;
+};
+
 typedef struct RyzMemBudget RyzMemBudget;
 typedef struct RyzMemRegion RyzMemRegion;
 typedef struct RyzMemSpace RyzMemSpace;

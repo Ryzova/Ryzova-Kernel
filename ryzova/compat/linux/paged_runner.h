@@ -119,6 +119,7 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
     struct stat st;
 #endif
     if(argc<4)return 64;
+    if(!strcmp(argv[1],"--demand") && !ryzmem_mib(argv[2]))return 64;
     for(p=argv[2];*p;p++){
         if(*p<'0' || *p>'9')return 64;
         mib=mib*10+(*p-'0');
@@ -143,6 +144,7 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
     n=src.length>RYZ_PAGE?RYZ_PAGE:(size_t)src.length;
     memset(&pool,0,sizeof pool);
     pool.limit=mib*(1048576/RYZ_PAGE);
+    pool.demand=!strcmp(argv[1],"--demand");
     memset(&mem,0,sizeof mem);
     memset(&result,0,sizeof result);
     result.instruction_limit=16777216;
@@ -181,7 +183,15 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
     fprintf(stderr,"WORK_PAGED status=%d peak_pages=%u faults=%u evictions=%u steps=%u\n",
 #endif
            status,pool.peak,pool.faults,pool.evictions,result.executed_steps);
-    if(pool.live || status!=RYZ_VM_OK || !result.exited)return 65;
+    if(pool.demand){
+#ifdef RYZ_PLAN9
+        fprint(2,"K3_PAGES charged_peak=%ud packed=%ud restored=%ud remaining=%ud\n",
+#else
+        fprintf(stderr,"K3_PAGES charged_peak=%u packed=%u restored=%u remaining=%u\n",
+#endif
+               pool.peak_charged,pool.packs,pool.restores,pool.live+pool.packed);
+    }
+    if(pool.live || pool.packed || status!=RYZ_VM_OK || !result.exited)return 65;
     return result.exit_status;
 }
 

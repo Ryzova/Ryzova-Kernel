@@ -18,8 +18,10 @@ typedef unsigned long long Offset;
 #endif
 #ifdef RYZ_PLAN9
 #include <ryzmem.h>
+#include <ryzdemand.h>
 #else
 #include "../../../include/ryzmem.h"
+#include "../../../include/ryzdemand.h"
 #endif
 
 #ifdef RYZ_PLAN9
@@ -36,7 +38,7 @@ typedef unsigned long long Offset;
 enum { SmallImage = 4*1024*1024 };
 typedef struct WorkImage WorkImage;
 struct WorkImage {
-	int fd, bundle;
+	int fd, bundle, demand;
 	Offset bytes,base;
 	char *target, *format, *cpu, *mode;
 	char diagnostic[80];
@@ -168,7 +170,7 @@ inspect(WorkImage *w)
 			return "expected PE32+ executable with section table";
 		w->target = "windows";
 		w->format = "PE32+";
-		if(w->bytes > SmallImage)
+		if(!w->demand && w->bytes > SmallImage)
 			return largepe(w, off+24, size, n);
 	}else if(dword(h) == 0xfeedfacfU){
 		if(!fetch(w, 0, h, 32))
@@ -183,7 +185,7 @@ inspect(WorkImage *w)
 			return "invalid Mach-O executable commands";
 		w->target = "macos";
 		w->format = "Mach-O64";
-		if(w->bytes > SmallImage)
+		if(!w->demand && w->bytes > SmallImage)
 			return "Compact Mach-O image exceeds 4 MiB";
 		if(w->bundle)
 			w->mode = w->base ? "bundle-universal" : "bundle";

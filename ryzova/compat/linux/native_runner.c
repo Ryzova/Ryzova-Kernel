@@ -64,7 +64,8 @@ main(int argc, char **argv)
     RyzVmResult result;
 
     if(argc>2 && !strcmp(argv[1],"-G")){ryz_linux_present=ryzdisplay;x11enable();argc--;argv++;}
-    if(argc>=2 && (!strcmp(argv[1],"--paged") || !strcmp(argv[1],"--paged-stdin"))){
+    if(argc>=2 && (!strcmp(argv[1],"--demand") || !strcmp(argv[1],"--paged") || !strcmp(argv[1],"--paged-stdin"))){
+        if(ryz_linux_present && !strcmp(argv[1],"--demand"))sysfatal("demand requires terminal mode");
         if(ryz_linux_present && !strcmp(argv[1],"--paged-stdin"))sysfatal("stdin requires terminal mode");
         if(paged_run(argc,argv,output))exits("paged");
         exits(nil);

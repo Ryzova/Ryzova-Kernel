@@ -93,6 +93,14 @@ int cw_write(CwMachine *, uint64_t, const unsigned char *, size_t);
 int cw_run(CwMachine *, uint32_t);
 /* Execute one instruction using caller-initialized guest mappings. */
 int cw_cpu_step(CwMachine *);
+/* Optional per-step transfer for K3. NULL data means a permission probe.
+ * The ordinary machine layout and contiguous memory path stay unchanged. */
+typedef struct CwPageIO CwPageIO;
+struct CwPageIO {
+    void *context;
+    int (*transfer)(void *,uint64_t,unsigned char *,size_t,unsigned);
+};
+int cw_cpu_paged(CwMachine *,CwPageIO *);
 /* Trusted synthetic return handling; guest code cannot map these tokens. */
 int cw_bootstrap_return(CwMachine *,uint64_t,uint64_t);
 int cw_import_label(const unsigned char *,const CwPlan *,uint32_t,char *,char *);

@@ -20,9 +20,10 @@ pg_release(PgSpace *s,RyzCpu *c,uint64_t start,uint64_t end)
         return 0;
     }
     for(at=start;at<end;at+=RYZ_PAGE){
-        p=&s->table[(at/RYZ_PAGE)%s->buckets];
+        p=&s->table[pg_bucket(s,at,s->buckets)];
         while(*p && (*p)->address!=at)p=&(*p)->next;
         if(*p)pg_remove(s,p);
+        pg_forget(s,at,NULL);
     }
     return 1;
 }
@@ -51,7 +52,7 @@ pg_mapping(PgSpace *s,RyzCpu *c,const RyzLinuxRegs *r)
     uint64_t size,top=s->ceiling;
     unsigned i;
     if(!r->rsi)return -22;
-    if(r->rsi>RYZ_PROCESS_MAX_SPAN)return -12;
+    if(r->rsi>(s->demand?ryzmem_bytes(RyzMemMaxMiB):RYZ_PROCESS_MAX_SPAN))return -12;
     size=(r->rsi+RYZ_PAGE-1)&~(uint64_t)(RYZ_PAGE-1);
     if(r->rax==11){
         for(i=s->heap+1;i<s->count;i++){
