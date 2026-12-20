@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Single-task AMD64 signal delivery. No host process, path or fd lookups. */
+/* Per-task AMD64 signal delivery. No host process, path or fd lookups. */
 #ifndef RYZ_PAGED_SHELL_H
 #define RYZ_PAGED_SHELL_H
 #define PG_UNMASKABLE ((UINT64_C(1)<<8)|(UINT64_C(1)<<18))
@@ -68,7 +68,7 @@ static int64_t pg_mask(Cpu *c)
     return 0;
 }
 
-/* Only the current synthetic PID/TID exists. Standard signals coalesce.
+/* Only the current synthetic PID/TID can be signalled. Standard signals coalesce.
  * A stopped task cannot be resumed by a second task in this profile. */
 static int64_t pg_raise(Cpu *c,uint64_t sig,int thread)
 {
@@ -104,6 +104,7 @@ static int pg_deliver(Cpu *c)
     p->generated_signals&=~bit;
     if(pg_ignored(sig,handler))return RYZ_VM_OK;
     if(!handler){
+        c->paged_exit_signal=sig;
         p->exited=1;p->exit_status=(uint8_t)(128+sig);
         return RYZ_VM_OK;
     }
@@ -237,7 +238,7 @@ static int pg_shell_call(Cpu *c)
         if(!pg_copy(c,c->r[7],name,sizeof name,RYZ_WRITE))answer=-14;
         break;
     }
-    case 110:answer=1;break; /* Synthetic parent, no host pid. */
+    case 110:answer=c->p->parent_pid?c->p->parent_pid:1;break;
     case 79: /* The virtual root is the only working directory. */
         if(!c->r[6])answer=-22;
         else if(c->r[6]<2)answer=-34;

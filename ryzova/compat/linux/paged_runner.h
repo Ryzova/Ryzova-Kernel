@@ -2,6 +2,7 @@
 #ifndef RYZ_PAGED_RUNNER_H
 #define RYZ_PAGED_RUNNER_H
 #include "paged_abi.h"
+#include "demand_tasks.h"
 #ifndef RYZ_PLAN9
 #include <errno.h>
 #endif
@@ -98,6 +99,7 @@ pg_stack(PgSpace *s,int argc,char **argv,const unsigned char *header,RyzElf64Pla
 static int
 paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *input)
 {
+    DmGroup group;
     PgPool pool;
     PgSpace space;
     RyzPagedInput stream;
@@ -142,6 +144,7 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
     src.context=&fd;
     src.read=read_segment;
     n=src.length>RYZ_PAGE?RYZ_PAGE:(size_t)src.length;
+    memset(&group,0,sizeof group);
     memset(&pool,0,sizeof pool);
     pool.limit=mib*(1048576/RYZ_PAGE);
     pool.demand=!strcmp(argv[1],"--demand");
@@ -172,7 +175,8 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
                 mem.paged_input=&stream;
             }
         }
-        if(sp)status=ryz_cpu_run(process,&mem,plan.entry,sp,&result);
+        if(sp && pool.demand)status=dm_run(&space,&mem,process,plan.entry,sp,&result,&group);
+        else if(sp)status=ryz_cpu_run(process,&mem,plan.entry,sp,&result);
         free(snapshot);
         pg_drop(&space);
     }
@@ -192,7 +196,16 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
 #endif
                pool.peak_charged,pool.packs,pool.restores,pool.live+pool.packed);
     }
-    if(pool.live || pool.packed || status!=RYZ_VM_OK || !result.exited)return 65;
+    if(group.peak || result.forks || group.waits){
+#ifdef RYZ_PLAN9
+        fprint(2,"L9_IPC forks=%ud tasks=%ud cow=%ud copied_records=%ud objects=%ud faults_shared=%ud waits=%ud wakes=%ud remaining_objects=%ud\n",
+#else
+        fprintf(stderr,"L9_IPC forks=%u tasks=%u cow=%u copied_records=%u objects=%u faults_shared=%u waits=%u wakes=%u remaining_objects=%u\n",
+#endif
+            result.forks,result.peak_tasks,pool.copies,group.packed_copies,group.peak,group.shared_faults,
+            group.waits,group.wakes,group.objects);
+    }
+    if(group.live || group.objects || pool.live || pool.packed || status!=RYZ_VM_OK || !result.exited)return 65;
     return result.exit_status;
 }
 
