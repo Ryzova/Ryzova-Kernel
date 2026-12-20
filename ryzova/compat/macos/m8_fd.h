@@ -339,6 +339,23 @@ fd_select(const Mac8Image *plan, unsigned char *arena, unsigned char *stack, Thr
 
 #include "m8_dispatch.h"
 
+static MacFdTable *
+fd_table(Thread *t)
+{
+    MacFdTable *f = t->fds;
+    if(!f){
+        f = malloc(sizeof(*f));
+        if(!f)
+            return 0;
+        memset(f, 0, sizeof(*f));
+        t->fds = f;
+        fd_attach(f, 0, 0);
+        fd_attach(f, 1, 1);
+        fd_attach(f, 2, 2);
+    }
+    return f;
+}
+
 static int
 fd_service(const Mac8Image *plan, unsigned char *arena, unsigned char *stack, Thread *t,
            Mac8Stop *out, const char *name, Word a0, Word a1, Word a2, Word a3,
@@ -370,16 +387,8 @@ fd_service(const Mac8Image *plan, unsigned char *arena, unsigned char *stack, Th
         break;
     default: return 0;
     }
-    if(!f){
-        f = malloc(sizeof(*f));
-        if(!f)
-            return -1;
-        memset(f, 0, sizeof(*f));
-        t->fds = f;
-        fd_attach(f, 0, 0);
-        fd_attach(f, 1, 1);
-        fd_attach(f, 2, 2);
-    }
+    if(!f && !(f=fd_table(t)))
+        return -1;
     if(!strncmp(name, "_dispatch_", 10))
         return ds_service(plan, arena, stack, t, name+10, a0, a1, a2, a3, result);
     if(!strcmp(name, "_kqueue"))
