@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Source from guest rc with a writable /tmp after loading /rc/lib/ryz-env.
+@{
+	rfork e || exit environment
+	scratch=/tmp/tos1-t8-^$pid
+	mkdir $scratch && cd $scratch || exit setup
+	ryz env native || exit profile
+	ryz cmd 'explain create file draft with text hello and rename file draft to final' >preview || exit preview
+	! test -e draft && grep 'Preview only' preview >/dev/null || exit sideeffect
+	ryz cmd 'create folder Drafts and create file Drafts/a with text "one and two"' || exit create
+	ryz cmd 'rename file Drafts/a to b and rename folder Drafts to "My Notes"' || exit rename
+	ryz cmd 'copy file "My Notes/b" to saved and show details for saved' >details || exit copy
+	grep '^bytes 12$' details >/dev/null || exit size
+	if(ryz cmd 'create file saved with text overwrite and create folder Skipped' >[2]err) exit collision
+	if(ryz cmd 'rename file saved to details' >[2]err) exit overwrite
+	! test -e Skipped && cmp saved 'My Notes/b' || exit changed
+	ryz cmd 'rename file saved to final and read file final' >out && cmp out final || exit recovery
+	cd /tmp && rm -r $scratch || exit cleanup
+	echo TOS1_T8_FILES_OK
+}

@@ -92,6 +92,9 @@ fn ryz-help {
 		echo '  create folder Project and go to Project'
 		echo '  create folder PATH | go to PATH | show all files'
 		echo '  read file PATH | find file NAME | help search'
+		echo '  create file PATH [with text "Hello"] | help files'
+		echo '  rename file PATH to NAME | rename folder PATH to NAME'
+		echo '  show details for PATH | copy file SOURCE to DESTINATION'
 		echo '  find files ending with .txt | count folders | show 5 largest files'
 		echo '  copy SOURCE to DESTINATION (new files only)'
 		echo '  show my current workspace | help workspaces'
@@ -124,6 +127,7 @@ fn ryz-select-env {
 fn ryz-questions {
 	echo 'Ask how do I or how can I followed by a topic below.'
 	echo '  chain commands'
+	echo '  create a file | rename a file | rename a folder | see file details'
 	echo '  read a file | copy a file | find a file | list files'
 	echo '  create a folder | change folders | see available tools'
 	echo '  count files | count folders | find folders | find files by name'
@@ -194,6 +198,19 @@ fn ryz-find-file {
 		}
 	}
 }
+fn ryz-file-help {
+	echo 'Quote names and text with spaces. Start from the current folder.'
+	echo '  create file empty.txt'
+	echo '  create file "My Notes.txt" with text "One line of text"'
+	echo '  rename file "My Notes.txt" to draft.txt and show details for draft.txt'
+	echo '  create folder Reports and copy file draft.txt to Reports'
+	echo '  rename folder Reports to Archive'
+	echo 'Text ends with a newline. Use a new name in the same folder when renaming.'
+	echo 'Existing names are kept. Use explain before a command to preview it.'
+}
+fn ryz-file {
+	/amd64/bin/ryzwork file $* || status=file
+}
 fn ryz-copy-new {
 	/amd64/bin/ryzwork copy-new $1 $2 || status=copy
 }
@@ -212,7 +229,7 @@ fn ryz-suggest {
 # Remember a category only. Never keep the command line or error text.
 fn ryz-record-error {
 	switch($"1){
-	case syntax usage directory workspace search copy
+	case syntax usage directory workspace search copy file
 		ryzproblem=$1
 	case *
 		ryzproblem=command
@@ -235,6 +252,8 @@ fn ryz-explain {
 		echo 'Check the name, case and directory access. Search covers 16 levels. Type help search.'
 	case copy
 		echo 'Use a readable file and a new destination name. Existing files are kept.'
+	case file
+		echo 'Check the path, type and permissions. Choose a new name in the same folder. Type help files.'
 	case *
 		echo 'The command failed. Check its diagnostic, file names and access permissions.'
 	}

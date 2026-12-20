@@ -64,6 +64,10 @@ function question(s,    example) {
         else if (dialect=="linux" || dialect=="macos") example="cat notes.txt"
         else example="read file notes.txt"
     } else if (s=="copy a file") example="copy notes.txt to backup.txt"
+    else if (s=="create a file") example="create file notes.txt with text \"Hello\""
+    else if (s=="rename a file") example="rename file notes.txt to draft.txt"
+    else if (s=="rename a folder") example="rename folder Drafts to Reports"
+    else if (s=="see file details") example="show details for notes.txt"
     else if (s=="chain commands") example="create folder Project and go to Project"
     else if (s=="create a folder" || s=="make a folder") example="create folder \"Project A\""
     else if (s=="change folders" || s=="change directory") example="go to \"Project A\""
@@ -241,21 +245,63 @@ function searchphrase(action,    p,type,mode,term,cmp,bytes,cmd,msg) {
     cmd="ryz-search " quote(action) " " quote(type) " " quote(mode) " " quote(term)
     return effect(msg " Search up to 16 levels.",cmd " " quote(cmp) " " quote(bytes))
 }
+# File management uses a relative path and a single new basename. Validate
+# even in a preview or a later step, before an earlier step can run.
+function filepath(s,folder) {
+    if (win) gsub(/\\/, "/", s)
+    if (folder) sub(/\/$/, "", s)
+    sub(/^\.\//, "", s)
+    if (s ~ /[\001-\037\177]/ || s ~ /(^|\/)\.\.?($|\/)/ || index(s,"//") ||
+        s ~ /\/$/ || length(s)+2>=1024) fail()
+    return s
+}
+function filephrase(v,w,    src,dest,cmd,parent) {
+    if (v=="create" && w=="file") {
+        if (n!=3 && !(n==6 && tolower(word[4])=="with" && tolower(word[5])=="text")) fail()
+        cmd="ryz-file new " path(filepath(word[3],0))
+        if (n==3) return effect("Create a new empty file.",cmd)
+        if (length(word[6])>8192) fail()
+        return effect("Create a new file with one line of text.",cmd " " quote(word[6]))
+    }
+    if (v=="rename") {
+        if (n!=5 || (w!="file" && w!="folder") || tolower(word[4])!="to") fail()
+        src=filepath(word[3],w=="folder")
+        dest=word[5]
+        parent=src
+        sub(/[^\/]*$/, "", parent)
+        if (!length(dest) || dest=="." || dest==".." || dest ~ /[\001-\037\177\/]/ ||
+            length(parent)+length(dest)+2>=1024 || (win && dest ~ /[\\:*?]/)) fail()
+        return effect("Rename the " w " in the same folder without replacing another name.",
+                      "ryz-file rename " w " " path(src) " " quote(dest))
+    }
+    if (n==4 && v=="show" && w=="details" && tolower(word[3])=="for")
+        return effect("Show the type and file size without reading contents.",
+                      "ryz-file details " path(filepath(word[4],1)))
+    return ""
+}
 # English phrases occupy a whole step. Keep legacy dialect commands, including
 # Windows copy SRC DST and set NAME=value, on their usual parsing path.
 function phrase(    j,v,w,x,y) {
     v=tolower(word[1]); w=tolower(word[2]); x=tolower(word[3]); y=tolower(word[4])
     # Reserve the separator even with a missing destination. A Windows
     # two-argument copy can spell a literal destination named to as ./to.
+    if (v=="copy" && n==5 && w=="file" && y=="to") {
+        for (j=1;j<=n;j++) if (kind[j]!="word") fail()
+        return effect("Copy to a new file without replacing an existing file.",
+                      "ryz-copy-new " path(word[3]) " " path(word[5]))
+    }
     if (v=="copy" && n>=3 && x=="to") {
         if (n!=4 || kind[2]!="word" || kind[4]!="word") fail()
         return effect("Copy to a new file without replacing an existing file.",
                       "ryz-copy-new " path(word[2]) " " path(word[4]))
     }
     for (j=1;j<=n;j++) if (kind[j]!="word") return ""
+    if (v=="rename" || (v=="create" && w=="file") || (v=="show" && w=="details"))
+        return filephrase(v,w)
     if (v=="count" || (v=="find" && (w=="files" || w=="folders")) ||
         (v=="show" && (w=="largest" || w ~ /^[0-9]+$/))) return searchphrase(v)
     if (n==2 && v=="help" && w=="search") return effect("Show file search help.","ryz-search-help")
+    if (n==2 && v=="help" && w=="files") return effect("Show file management help.","ryz-file-help")
     if (n==2 && v=="help" && w=="chains") return effect("Show command chain help.","ryz-chains")
     if (n==2 && v=="help" && w=="commands") return effect("Show command help.","ryz help cmd")
     if (n==2 && v=="help" && w=="questions") return effect("Show example questions.","ryz-questions")
@@ -288,7 +334,7 @@ function phrase(    j,v,w,x,y) {
 # Only a bare "and VERB" separates steps. A name such as "and" and the
 # conjunction in "ending with .txt and larger than 1 KB" remain operands.
 function chainverb(p) {
-    return plain[p] && tolower(word[p]) ~ /^(create|go|copy|read|show|find|count|save|switch|use|set|list|help|where)$/
+    return plain[p] && tolower(word[p]) ~ /^(create|go|copy|read|rename|show|find|count|save|switch|use|set|list|help|where)$/
 }
 function chain(    p,steps,k,first,folder,cmd,out) {
     if (!chainverb(1)) return ""
@@ -319,7 +365,7 @@ function chain(    p,steps,k,first,folder,cmd,out) {
         cmd=workspace()
         if (!length(cmd)) cmd=phrase()
         if (!length(cmd)) fail()
-        folder=(tolower(word[1])=="create" ? word[3] : "")
+        folder=(tolower(word[1])=="create" && tolower(word[2])=="folder" ? word[3] : "")
         # Braces group a step's own error handler in the current rc shell.
         out=out (k>1 ? " && " : "") "{ " cmd " }"
     }

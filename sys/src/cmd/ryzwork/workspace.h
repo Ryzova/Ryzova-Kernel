@@ -228,6 +228,7 @@ workspace_copy(char *src,char *dest)
 }
 
 #include "search.h"
+#include "files.h"
 
 /* Return -1 for regular image commands. Create-only saves preserve existing
  * contexts and exclude two concurrent writers using the same name. */
@@ -242,6 +243,7 @@ workspace(int argc,char **argv)
     struct stat st;
 #endif
     if(argc<2)return -1;
+    if(!strcmp(argv[1],"file"))return workspace_file(argc,argv);
     if(!strcmp(argv[1],"search"))return workspace_search(argc,argv);
     if(!strcmp(argv[1],"copy-new")){
         if(argc!=4)return workspace_error("copy","expected source and destination");
