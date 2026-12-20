@@ -30,6 +30,14 @@ STDIN_CASES = {
     'invalid': (['-c', '.'], b'{"a":', 5, b'',
                 b'jq: parse error: Unfinished JSON term at EOF at line 1, column 5\n'),
 }
+STREAM_ARGS = ['--unbuffered', '-c', '.']
+STREAM_LINE = b'"'+b'xy'*256+b'"\n'
+STREAM_CASES = {
+    'dialog': (STREAM_ARGS, b'6\n7\n', 0, b'6\n7\n', b''),
+    'large': (STREAM_ARGS, b' '*69632+STREAM_LINE, 0, STREAM_LINE, b''),
+    'partial': (STREAM_ARGS, b'1\n{"a":', 5, b'1\n',
+                b'jq: parse error: Unfinished JSON term at EOF at line 2, column 5\n'),
+}
 TOOLS = {'load-commands': ['otool', '-l'], 'libraries': ['otool', '-L'], 'imports': ['nm', '-m', '-u']}
 
 
@@ -59,10 +67,10 @@ def expected_cases():
                        input_unchanged=True) for name, (argv, stdout) in CASES.items()}
 
 
-def expected_stdin():
+def expected_stdin(cases=STDIN_CASES):
     return {name: dict(argv=argv, stdin_sha256=sha256(data), exit_code=status,
                        stdout_hex=out.hex(), stderr_hex=err.hex())
-            for name, (argv, data, status, out, err) in STDIN_CASES.items()}
+            for name, (argv, data, status, out, err) in cases.items()}
 
 
 M4_EXECUTABLE = 'සිංහල 42'
@@ -102,12 +110,16 @@ def capture(arch, out):
     if cases != expected_cases():
         raise ValueError(f'{arch}: macOS reference differs: {cases}')
     streams = {}
+    live = {}
     with tempfile.TemporaryDirectory() as work:
-        for case, (argv, data, _, _, _) in STDIN_CASES.items():
+        for case, (argv, data, _, _, _) in {**STDIN_CASES, **STREAM_CASES}.items():
             run = subprocess.run([binary, *argv], cwd=work, env={'LC_ALL': 'C'},
                                  input=data, capture_output=True, timeout=15)
-            streams[case] = dict(argv=argv, stdin_sha256=sha256(data), exit_code=run.returncode,
+            results = live if case in STREAM_CASES else streams
+            results[case] = dict(argv=argv, stdin_sha256=sha256(data), exit_code=run.returncode,
                                  stdout_hex=run.stdout.hex(), stderr_hex=run.stderr.hex())
+    if live != expected_stdin(STREAM_CASES):
+        raise ValueError(f'{arch}: macOS stream results differ: {live}')
     if streams != expected_stdin():
         raise ValueError(f'{arch}: macOS stdin results differ: {streams}')
     hashes = {}
@@ -129,7 +141,7 @@ def capture(arch, out):
     save_json(out/'reference.json', dict(schema='compact-macos-m8-jq-reference/v1',
               source_commit=source_head(), architecture=arch, platform=platform.platform(),
               sha256=digest, input_sha256=sha256(INPUT), cases=cases, inventory_sha256=hashes,
-              stdin_cases=streams, **plist_hashes))
+              stdin_cases=streams, stream_cases=live, **plist_hashes))
 
 
 def audit(references, runner, out, limits):
