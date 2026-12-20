@@ -17,4 +17,5 @@ int h3close(unsigned handle);
 int h3detach(unsigned handle);
 int h3count(void);
 int h3shutdown(void);
+int h3pair(int, int (*)(H2Port*, H2Port*));
 #endif

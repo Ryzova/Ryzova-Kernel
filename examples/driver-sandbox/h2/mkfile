@@ -30,6 +30,7 @@ check:V: h2lab
 	./h2lab keyboard 0200040500000000
 
 clean:V:
+	rm -f h4pkg h4usb h4manifest.$O h4store.$O h4pkg.$O h4pair.$O h4usb.$O
 	rm -f $OFILES h2lab h2usb usbmain.$O qemumouse.$O dev.$O dump.$O parse.$O
 	rm -f h3lab h3usb h3sdk.$O h3main.$O h3check.$O h3example.$O h3usbmain.$O h3pair.$O
 
@@ -87,3 +88,30 @@ h3usbmain.$O: native.c $HEADERS
 H3USB=h3usbmain.$O h3pair.$O qemumouse.$O dev.$O dump.$O parse.$O
 h3usb: h2lab $H3USB $H3FILES
 	$LD -o $target $H3USB $H3FILES
+
+H4=../h4
+H4FLAGS=$H3FLAGS -I$H4 -DH4_NATIVE
+H4HEADERS=$H4/h4.h $H3/h3.h $HEADERS
+H4FILES=h4manifest.$O h4store.$O
+
+h4manifest.$O: $H4/manifest.c $H4HEADERS
+	$CC $H4FLAGS -o $target $H4/manifest.c
+
+h4store.$O: $H4/store.c $H4HEADERS
+	$CC $H4FLAGS -o $target $H4/store.c
+
+h4pkg.$O: $H4/pkg.c $H4HEADERS
+	$CC $H4FLAGS -o $target $H4/pkg.c
+
+h4pkg: h4pkg.$O $H4FILES ryzovadrvmatch.$O
+	$LD -o $target $prereq
+
+h4pair.$O: $H3/pair.c $H4HEADERS qemu.h $USB/usb.h
+	$CC $H4FLAGS -DH4_BROKER -o $target $H3/pair.c
+
+h4usb.$O: $H4/usb.c $H4HEADERS
+	$CC $H4FLAGS -o $target $H4/usb.c
+
+H4USB=h3usbmain.$O h4pair.$O h4usb.$O qemumouse.$O dev.$O dump.$O parse.$O
+h4usb: h2lab $H4USB $H4FILES $H3FILES
+	$LD -o $target $H4USB $H4FILES $H3FILES

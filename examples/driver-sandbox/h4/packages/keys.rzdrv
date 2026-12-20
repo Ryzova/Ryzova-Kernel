@@ -1,0 +1,7 @@
+rzdrv 1
+sdk 1
+name keys
+version 1
+profile keyboard
+match any
+capability key-counts

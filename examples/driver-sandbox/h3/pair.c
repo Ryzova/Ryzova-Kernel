@@ -128,19 +128,16 @@ sample(Input *kbd, Input *mouse)
 }
 
 int
-h3main(int argc, char **argv)
+h3pair(int pair, int (*policy)(H2Port*, H2Port*))
 {
 	Input inputs[Pointer+1];
 	Input *kbd, *mouse;
-	int ok, pair;
+	int ok;
 
-	if(argc != 2 || (strcmp(argv[1], "list") && strcmp(argv[1], "pair")))
-		return 0;
 	if(!h2dedicated()){
 		fprint(2, "H3 requires a dedicated USB test guest\n");
 		return 0;
 	}
-	pair = !strcmp(argv[1], "pair");
 	memset(inputs, 0, sizeof inputs);
 	kbd = &inputs[Keyboard];
 	mouse = &inputs[Pointer];
@@ -149,7 +146,10 @@ h3main(int argc, char **argv)
 	if(ok){
 		print("H3_DISCOVER keyboard=%d mouse=%d workers=%d\n",
 			kbd->dev->id, mouse->dev->id, h3count());
-		if(pair)
+		/* Evaluate registry policy before opening either interrupt endpoint. */
+		if(policy != nil)
+			ok = policy(&kbd->port, &mouse->port);
+		if(ok && pair)
 			ok = sample(kbd, mouse);
 	}
 	if(!h3shutdown())
@@ -160,3 +160,13 @@ h3main(int argc, char **argv)
 		ok = 0;
 	return ok;
 }
+
+#ifndef H4_BROKER
+int
+h3main(int argc, char **argv)
+{
+	if(argc != 2 || (strcmp(argv[1], "list") && strcmp(argv[1], "pair")))
+		return 0;
+	return h3pair(!strcmp(argv[1], "pair"), nil);
+}
+#endif
