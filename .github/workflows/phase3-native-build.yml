@@ -21,6 +21,8 @@ on:
       - 'tests/fixtures/core_memory.c'
       - 'tests/test_core_demand.py'
       - 'tests/fixtures/core_demand*'
+      - 'tests/test_core_process.py'
+      - 'tests/fixtures/core_process.*'
       - 'tests/fixtures/core_pressure.c'
       - 'tests/tos1_*_guest.rc'
       - 'tests/test_phase9_work.py'
@@ -61,6 +63,8 @@ on:
       - 'tests/fixtures/core_memory.c'
       - 'tests/test_core_demand.py'
       - 'tests/fixtures/core_demand*'
+      - 'tests/test_core_process.py'
+      - 'tests/fixtures/core_process.*'
       - 'tests/fixtures/core_pressure.c'
       - 'tests/tos1_*_guest.rc'
       - 'tests/test_phase9_work.py'
@@ -133,6 +137,8 @@ jobs:
           python3 -m unittest discover -s tests -p test_phase9_gui.py -v
       - name: Check K3 multi-GiB demand paging under a bounded host address space
         run: python3 -m unittest discover -s tests -p test_core_demand.py -v
+      - name: Check K4 job transitions, launch arguments and bounded stream capture
+        run: python3 -m unittest discover -s tests -p test_core_process.py -v
       - name: Install isolated QEMU dependencies
         timeout-minutes: 8
         run: |

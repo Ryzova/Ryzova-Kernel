@@ -286,6 +286,13 @@ tabcontext(Editline *l, int start, char **options, int *english)
 		}
 		if(preview && strcmp(arg,"target") && strcmp(arg,"workflow"))
 			return TabNone;
+		if(!strcmp(arg,"proc")){
+			if(n==2)
+				*options = "err forget hold list out pause resume start status stop wait";
+			if(n==3 && (!strcmp(w[2],"start") || !strcmp(w[2],"hold")))
+				return TabFile;
+			return TabNone;
+		}
 		if(!strcmp(arg,"env")){
 			if(n==2)
 				*options = "linux macintosh macos native trans windows";
