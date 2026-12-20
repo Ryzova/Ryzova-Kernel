@@ -78,6 +78,21 @@ const char *cw_stream_stdio(CwMachine *m,uint32_t limit) {
     return NULL;
 }
 
+/* Split raw bytes before CRT text conversion. Only the current group is
+   visible to either input API. Keep the unused suffix in place. */
+static void frame_lines(CwStdin *in) {
+    uint32_t i;
+    in->size=in->buffered;
+    if(!in->lines_left)return;
+    for(i=in->position;i<in->size;i++){
+        if(in->data[i]=='\n' && !--in->lines_left){
+            in->size=i+1;
+            in->eof=1;
+            return;
+        }
+    }
+}
+
 /* A single transport read is enough for synchronous ReadFile. Never wait
    for a full request or EOF while the producer is waiting for a response. */
 int cw_stdin_fill(CwStdin *in,uint32_t request) {
@@ -85,6 +100,7 @@ int cw_stdin_fill(CwStdin *in,uint32_t request) {
     long n;
     if(in->fault)return 0;
     if(!in->stream_limit || !request || in->position<in->size || in->eof)return 1;
+    if(in->position<in->buffered){frame_lines(in);return 1;}
     left=in->stream_limit-in->received;
     if(request>CW_STDIN_LIMIT)request=CW_STDIN_LIMIT;
     /* Probe one byte only if a new read is requested at the quota. */
@@ -98,11 +114,59 @@ int cw_stdin_fill(CwStdin *in,uint32_t request) {
     }
     if(n<0){in->fault="stream read failed";return 0;}
     if(n && !left){in->fault="stream input limit";return 0;}
-    in->size=(uint32_t)n;
+    in->buffered=(uint32_t)n;
     in->position=0;
-    in->received+=in->size;
+    in->received+=in->buffered;
     if(!n)in->eof=1;
+    frame_lines(in);
     return 1;
+}
+
+/* A successful guest must consume its group. Never retry a fault, a
+   nonzero exit or a partially processed group. The same transport owns
+   input, output and bulk-work accounting over the entire job. */
+int cw_run_batches(CwMachine *m,const CwInput *image,const CwLaunch *launch,
+                   uint32_t budget,uint32_t lines) {
+    CwServices *s;
+    CwStdin *in;
+    CwRandomRead random_read;
+    void *random_context;
+    uint32_t groups,profile;
+    int status;
+    if(!m || !image || !launch || !lines || lines>CW_STREAM_LIMIT || cw_present ||
+       !(s=m->services) || s->bound_machine!=m || s->files || m->instructions ||
+       m->status || m->exited || !(in=s->standard_input) || !in->stream_limit ||
+       in->received || in->sent || in->fault)return CW_API;
+    profile=m->plan.profile_flags;
+    if(!budget || budget>CW_STEP_LIMIT(profile))return CW_BUDGET;
+    random_read=s->random_read;
+    random_context=s->random_context;
+    for(groups=0;;groups++){
+        in->lines_left=lines;
+        in->eof=0;
+        if(!cw_stdin_fill(in,4096))return CW_API;
+        /* One launch on empty input, no phantom launch after a final LF. */
+        if(groups && in->position==in->size)return CW_OK;
+        if(groups==CW_MAX_BATCHES){in->fault="batch count limit";return CW_API;}
+        if(groups){
+            /* Load from the original immutable bytes, never a reopened
+               path or the previous guest's writable image. Refresh all
+               bindings, TLS, heap, handles and CRT state in the same arena. */
+            status=cw_load_input(image,0,m->image,(size_t)m->plan.image_bytes+CW_STACK,m,profile);
+            if(status)return status;
+            s->bound_machine=NULL;
+            status=cw_attach_services(m,s,launch,s->heap,s->heap_bytes);
+            if(status)return status;
+            s->standard_input=in;
+            s->random_read=random_read;
+            s->random_context=random_context;
+        }
+        status=cw_run(m,budget);
+        if(status || !m->exited || m->exit_code || in->fault)return status;
+        if(!cw_stdin_fill(in,1))return CW_API;
+        if(in->position!=in->size){in->fault="batch input not consumed";return CW_API;}
+        if(in->lines_left)return CW_OK; /* physical EOF in a short group */
+    }
 }
 
 uint32_t cw_console_limit(const CwServices *s) {

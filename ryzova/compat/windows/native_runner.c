@@ -36,6 +36,7 @@ void main(int argc,char **argv) {
     CwDirectoryGrant grant;CwPlan plan;CwInput input;unsigned char *arena,*heap;size_t owned;
     int mode=CW_INPUT_LEGACY,capture=0;
     uint32_t stream=0;
+    uint32_t batch=0;
     uint32_t budget=CW_MAX_STEPS,rights=31,apis=CW_LEGACY_APIS,api_hi=0,api_words[CW_API_WORDS-1]={0},profile=0,heap_limit,word,committed=0;int imagearg,useargv=0,stdio=0,status,syncfd=-1,randomfd=-1,i=1;char *root=nil,*syncpath=nil,*end,*command="flex.exe --w3-test two words",capability[512];
     char *names[CW_ENV_COUNT],*values[CW_ENV_COUNT],*p;
     unsigned int envc=0,j;
@@ -55,6 +56,10 @@ void main(int argc,char **argv) {
         else if(!strcmp(argv[i],"-argv")){useargv=1;i++;break;}
         else if(!strcmp(argv[i],"-stdio"))stdio=1;
         else if(!strcmp(argv[i],"-stdin"))capture=1;
+        else if(!strcmp(argv[i],"-batch")){
+            if(i+1>=argc || batch || !(batch=cw_stream_limit(argv[++i])))
+                sysfatal("invalid batch size, use -stream bytes -batch lines");
+        }
         else if(!strcmp(argv[i],"-stream") && i+1<argc){
             if(stream || !(stream=cw_stream_limit(argv[++i])))sysfatal("invalid stream limit");
             stdio=1;
@@ -76,6 +81,7 @@ void main(int argc,char **argv) {
     heap_limit=CW_HEAP_LIMIT_FOR(profile);
     if(budget>CW_STEP_LIMIT(profile))sysfatal("instruction limit");
     if(i>=argc || (!useargv && i!=argc-1) || (syncpath && !root))sysfatal("executable or grant arguments");
+    if(batch && (!stream || root))sysfatal("-batch requires -stream without directory grants");
     if(stream && (capture || !useargv || cw_present))sysfatal("-stream requires -argv without -stdin or -G");
     if(mode==CW_INPUT_SECTIONS && !useargv)sysfatal("-sections requires -argv");
     if(useargv && mode==CW_INPUT_LEGACY)mode=CW_INPUT_PREFIX;
@@ -132,7 +138,7 @@ void main(int argc,char **argv) {
     owned=input.size+plan.image_bytes+CW_STACK+heap_limit+sizeof(*m)+sizeof(*s)+sizeof(*launch)+(ns?sizeof(*ns):0)
         +(s->standard_input?sizeof(*s->standard_input):0);
     if(!status && profile){randomfd=open("/dev/random",OREAD);if(randomfd>=0){s->random_read=random_bytes;s->random_context=&randomfd;}}
-    if(!status)status=cw_run(m,budget);
+    if(!status)status=batch?cw_run_batches(m,&input,launch,budget,batch):cw_run(m,budget);
     if(randomfd>=0)close(randomfd);
     if(stream && s->standard_input && s->standard_input->fault)
         sysfatal("%s",s->standard_input->fault);
