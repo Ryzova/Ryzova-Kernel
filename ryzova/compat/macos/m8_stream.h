@@ -4,6 +4,7 @@ typedef struct MacStreamReader MacStreamReader;
 struct MacStreamReader {
     Mac9Stream *io;
     Mac9Ready ready;
+    Mac9Wait waitfn;
     unsigned int pos, end;
     int exhausted;
     unsigned char data[Mac9StreamChunk];
