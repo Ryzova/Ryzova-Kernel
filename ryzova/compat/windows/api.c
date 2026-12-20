@@ -192,9 +192,8 @@ static uint64_t write_file(CwMachine *m,const uint64_t *a) {
     if(a[4])return fail(s,ERR_UNSUPPORTED);
     if(n>CW_OUTPUT_LIMIT)return fail(s,ERR_PARAMETER);
     if(n && !(input=cw_memory(m,a[1],n,CW_R)))return fail(s,ERR_NOACCESS);
-    if(n>CW_OUTPUT_LIMIT-s->output_bytes[0]-s->output_bytes[1])return fail(s,ERR_MEMORY);
-    if(n)memcpy(s->output[stream]+s->output_bytes[stream],input,n);
-    s->output_bytes[stream]+=n;put32(written,n);return 1;
+    if(cw_console_write(s,stream,input,n,0,0))return fail(s,ERR_MEMORY);
+    put32(written,n);return 1;
 }
 static uint64_t environment(CwMachine *m,const uint64_t *a) {
     CwServices *s=m->services;uint16_t name[64];unsigned int i,n;uint32_t capacity=(uint32_t)a[2];
@@ -572,6 +571,8 @@ int cw_api_dispatch(CwMachine *m) {
         else if(id>=CW_CREATE_EVENT && id<=CW_DUPLICATE_HANDLE){int status=cw_sync_call(m,id,a,&result);if(status)return status;}
         else return CW_API;
     }
+    /* A stream fault is terminal even when the PE ignores a short transfer. */
+    if(s->standard_input && s->standard_input->fault)return CW_API;
     m->r[0]=result;m->r[4]+=8;
     if(ret>=CW_TLS_RETURN)return cw_bootstrap_return(m,ret,m->r[4]-8);
     else m->ip=ret;
