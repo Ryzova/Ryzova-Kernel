@@ -1,6 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Cooperative bounded guest processes. No native fork, exec or pipe forwarding. */
 #include "jobs.h"
+#ifdef RYZ_PLAN9
+#include <ryzmem.h>
+#else
+#include "../../../sys/include/ryzmem.h"
+#endif
 #ifndef RYZ_PLAN9
 #include <stdlib.h>
 #endif
@@ -42,7 +47,7 @@ typedef struct Jobs {
     RyzTerminal terminal;
     Task tasks[RYZ_JOB_TASKS];
     size_t capacity;
-    uint64_t arena_bytes,arena_peak,arena_limit;
+    RyzMemBudget arenas;
     uint32_t next_pid;
     unsigned int forks;
 } Jobs;
@@ -86,18 +91,22 @@ static int vector(RyzCpu *c,uint64_t at,char strings[RYZ_PROCESS_ARGS][257],cons
 }
 static unsigned char *arena_alloc(Jobs *jobs,size_t size)
 {
-    unsigned char *p;if(size>jobs->arena_limit-jobs->arena_bytes)return NULL;
-    p=malloc(size);if(p){jobs->arena_bytes+=size;if(jobs->arena_bytes>jobs->arena_peak)jobs->arena_peak=jobs->arena_bytes;}return p;
+    RyzMemBudget next=jobs->arenas;
+    unsigned char *p;
+    if(!ryzmem_charge(&next,size))return NULL;
+    p=malloc(size);
+    if(p)jobs->arenas=next;
+    return p;
 }
 static void arena_free(Jobs *jobs,unsigned char *bytes,size_t size)
-{if(bytes){free(bytes);jobs->arena_bytes-=size;}}
+{if(bytes){free(bytes);ryzmem_release(&jobs->arenas,size);}}
 static void mm_release(Jobs *jobs,Task *task)
 {
     MemorySlot *slot;
     if(!task->mm_held)return;
     slot=&jobs->memories[task->mm];task->mm_held=0;
     ryz_memory_commit(&slot->memory,1);
-    if(--slot->refs==0){ryz_memory_drop(&slot->memory);jobs->world.memory_barriers[task->mm]=0;if(slot->owned)arena_free(jobs,slot->memory.bytes,(size_t)slot->memory.size);else jobs->arena_bytes-=jobs->capacity;memset(slot,0,sizeof(*slot));}
+    if(--slot->refs==0){ryz_memory_drop(&slot->memory);jobs->world.memory_barriers[task->mm]=0;if(slot->owned)arena_free(jobs,slot->memory.bytes,(size_t)slot->memory.size);else ryzmem_release(&jobs->arenas,jobs->capacity);memset(slot,0,sizeof(*slot));}
 }
 static int mm_free(Jobs *jobs)
 {
@@ -397,9 +406,9 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
     for(i=0;i<RYZ_JOB_TASKS;i++)jobs->tasks[i].vfork_parent=-1;
     jobs->capacity=capacity<RYZ_PROCESS_MAX_SPAN?capacity:RYZ_PROCESS_MAX_SPAN;
     jobs->capacity &= ~(size_t)(RYZ_PAGE-1);
-    jobs->arena_limit=config->arena_bytes_max?config->arena_bytes_max:9U*(uint64_t)RYZ_PROCESS_MAX_SPAN;
-    if(jobs->arena_limit<jobs->capacity || jobs->arena_limit>9U*(uint64_t)RYZ_PROCESS_MAX_SPAN){free(jobs);return RYZ_VM_BAD_INPUT;}
-    jobs->arena_bytes=jobs->arena_peak=jobs->capacity;
+    ryzmem_init(&jobs->arenas,config->arena_bytes_max?config->arena_bytes_max:9U*(uint64_t)RYZ_PROCESS_MAX_SPAN);
+    if(jobs->arenas.limit>9U*(uint64_t)RYZ_PROCESS_MAX_SPAN ||
+       !ryzmem_charge(&jobs->arenas,jobs->capacity)){free(jobs);return RYZ_VM_BAD_INPUT;}
     jobs->next_pid=1001;jobs->world.execs=config->execs;jobs->world.exec_count=config->exec_count;jobs->world.random=config->random;jobs->world.random_context=config->random_context;
     jobs->world.root_tree=config->root_tree;
     if(config->filesystem && config->filesystem->input && !fs_import(&jobs->world,config->filesystem->input,config->filesystem->input_size)){free(jobs);return RYZ_VM_BAD_INPUT;}
@@ -501,7 +510,7 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
  done:
     if(jobs->world.network_failed)status=RYZ_JOB_NETWORK_LIMIT;
     result->pipe_bytes=jobs->world.pipe_bytes;
-    result->arena_peak_bytes=jobs->arena_peak;result->shared_peak_pages=jobs->world.shared_peak;
+    result->arena_peak_bytes=jobs->arenas.peak;result->shared_peak_pages=jobs->world.shared_peak;
     for(i=0;i<RYZ_JOB_TASKS;i++)if(jobs->tasks[i].state!=FREE){futex_clear(&jobs->tasks[i]);ryz_world_close(&jobs->tasks[i].process,0);}
     for(i=0;i<RYZ_JOB_TASKS;i++)mm_release(jobs,&jobs->tasks[i]);
     if(config->filesystem && config->filesystem->output)fs_export(&jobs->world,config->filesystem);

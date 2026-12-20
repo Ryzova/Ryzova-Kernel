@@ -1,5 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "api.h"
+#ifdef CW_PLAN9
+#include <ryzmem.h>
+#else
+#include "../../../sys/include/ryzmem.h"
+#endif
 #ifndef CW_PLAN9
 #include <errno.h>
 #include <stdlib.h>
@@ -473,7 +478,8 @@ static int unwind_metadata(const unsigned char *f,const CwPlan *p,uint32_t rva,u
 }
 static int plan_image(const unsigned char *f,size_t size,uint64_t base,CwPlan *out,
                        uint32_t *unsupported_directory,uint32_t profile,uint64_t section_file_size) {
-    CwPlan p;uint32_t pe,opt,table,alignment,file_alignment,dirs,i,j,entry_ok=0;
+    RyzMemSpace space;
+    CwPlan p;uint32_t pe,opt,table,alignment,file_alignment,dirs,i,entry_ok=0;
     uint16_t optional,count,characteristics;
     uint64_t file_size=section_file_size?section_file_size:size;
     uint32_t debug_rva=0,debug_bytes=0,imports_rva=0,imports_bytes=0,unwind_rva=0,unwind_bytes=0;
@@ -519,6 +525,8 @@ static int plan_image(const unsigned char *f,size_t size,uint64_t base,CwPlan *o
         else if(unsupported==UINT32_MAX)unsupported=i;
     }
     if(p.reloc_bytes && (characteristics&1))return CW_RELOCATION;
+    ryzmem_space(&space,p.image_bytes);
+    if(!ryzmem_map(&space,p.base,page(p.headers),RyzMemRead))return CW_MAPPING;
     for(i=0;i<count;i++) {
         const unsigned char *s=f+table+i*40;CwSection *d=&p.sections[i];
         uint32_t virtual_size=u32(s+8),flags=u32(s+36);
@@ -530,15 +538,11 @@ static int plan_image(const unsigned char *f,size_t size,uint64_t base,CwPlan *o
            (d->permissions&(CW_W|CW_X))==(CW_W|CW_X) ||
            (d->bytes && (d->raw<p.headers || d->raw%file_alignment || d->bytes%file_alignment || !span(file_size,d->raw,d->bytes))))return CW_MAPPING;
         if(raw_overlap(f+table,i,d->raw,d->bytes))return CW_MAPPING;
-        for(j=0;j<i;j++) {
-            CwSection *q=&p.sections[j];
-            if((uint64_t)d->rva<(uint64_t)q->rva+page(q->size) &&
-               (uint64_t)q->rva<(uint64_t)d->rva+page(d->size))return CW_MAPPING;
-        }
+        if(!ryzmem_map(&space,p.base+d->rva,page(d->size),d->permissions))return CW_MAPPING;
         if((d->permissions&CW_X) && p.entry>=d->rva &&
            span(virtual_size,p.entry-d->rva,1) && span(d->bytes,p.entry-d->rva,1))entry_ok=1;
     }
-    if(!entry_ok)return CW_MAPPING;
+    if(!entry_ok || !ryzmem_access(&space,p.base+p.entry,1,RyzMemExec))return CW_MAPPING;
     if(section_file_size){
         /* Raw file pointers have been validated. Translate only the plan,
            leaving the PE headers seen by the program byte-for-byte intact. */

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "api.h"
 #include <ryzdisplay.h>
+#include <ryzmem.h>
 #include "files_native.h"
 static int random_bytes(void *context,unsigned char *out,size_t n) {
     int fd=*(int *)context;size_t at=0;long got;
@@ -34,7 +35,8 @@ static void reportadmission(const unsigned char *file,size_t size,int status) {
 void main(int argc,char **argv) {
     CwMachine *m;CwServices *s;CwLaunch *launch;CwFileNamespace *ns=nil;CwFileNative *provider=nil;
     CwDirectoryGrant grant;CwPlan plan;CwInput input;unsigned char *arena,*heap;size_t owned;
-    int mode=CW_INPUT_LEGACY,capture=0;
+    int mode=CW_INPUT_LEGACY,capture=0,mib=0;
+    RyzMemBudget memory;
     uint32_t stream=0;
     uint32_t budget=CW_MAX_STEPS,rights=31,apis=CW_LEGACY_APIS,api_hi=0,api_words[CW_API_WORDS-1]={0},profile=0,heap_limit,word,committed=0;int imagearg,useargv=0,stdio=0,status,syncfd=-1,randomfd=-1,i=1;char *root=nil,*syncpath=nil,*end,*command="flex.exe --w3-test two words",capability[512];
     char *names[CW_ENV_COUNT],*values[CW_ENV_COUNT],*p;
@@ -42,6 +44,9 @@ void main(int argc,char **argv) {
     if(argc>2 && !strcmp(argv[1],"-G")){cw_present=ryzdisplay;i++;}
     while(i<argc && argv[i][0]=='-') {
         if(!strcmp(argv[i],"-b") && i+1<argc){budget=strtoul(argv[++i],&end,0);if(*end || !budget || budget>CW_TRACE_MAX_STEPS)sysfatal("instruction limit");}
+        else if(!strcmp(argv[i],"--memory") && i+1<argc){
+            if(mib || !(mib=ryzmem_mib(argv[++i])))sysfatal("invalid guest memory limit");
+        }
         else if(!strcmp(argv[i],"-env") && i+2<argc){
             if(envc==CW_ENV_COUNT)sysfatal("too many environment entries");
             names[envc]=p=argv[++i];
@@ -70,7 +75,7 @@ void main(int argc,char **argv) {
         else if(!strcmp(argv[i],"-R") && i+1<argc){rights=strtoul(argv[++i],&end,0);if(*end || !rights || rights>31)sysfatal("rights");}
         else if(!strcmp(argv[i],"-a") && i+1<argc){apis=strtoul(argv[++i],&end,0);if(*end || apis>CW_LOW_API_MASK)sysfatal("API mask");}
         else if(!strcmp(argv[i],"-A") && i+1<argc){api_hi=strtoul(argv[++i],&end,0);if(*end || (api_hi&~cw_api_word_mask(1)))sysfatal("high API mask");}
-        else sysfatal("usage: compact-windows [-env NAME VALUE] [-stdio] [-stdin | -stream bytes] [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c UTF-8-command-line] [PE | [-sections] -argv PE [args...]]");
+        else sysfatal("usage: compact-windows [--memory MIB] [-env NAME VALUE] [-stdio] [-stdin | -stream bytes] [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c UTF-8-command-line] [PE | [-sections] -argv PE [args...]]");
         i++;
     }
     heap_limit=CW_HEAP_LIMIT_FOR(profile);
@@ -90,7 +95,10 @@ void main(int argc,char **argv) {
         if(useargv)reportadmission(input.bytes,input.size,status);
         print("CW_NATIVE status=%d executed=0 admission=1\n",status);free(input.bytes);exits("admission");
     }
-    if((size_t)plan.image_bytes+CW_STACK+4096+heap_limit>CW_MAX_MEMORY)sysfatal("guest memory admission");
+    ryzmem_init(&memory,mib && ryzmem_bytes(mib)<CW_MAX_MEMORY ? ryzmem_bytes(mib) : CW_MAX_MEMORY);
+    if(!ryzmem_charge(&memory,plan.image_bytes) ||
+       !ryzmem_charge(&memory,CW_STACK+4096) ||
+       !ryzmem_charge(&memory,heap_limit))sysfatal("guest memory admission");
     m=mallocz(sizeof(*m),1);s=mallocz(sizeof(*s),1);launch=mallocz(sizeof(*launch),1);
     arena=malloc((size_t)plan.image_bytes+CW_STACK);heap=malloc(heap_limit);
     if(!m || !s || !launch || !arena || !heap)sysfatal("bounded runtime allocation");
