@@ -38,7 +38,7 @@ void main(int argc,char **argv) {
     int mode=CW_INPUT_LEGACY,capture=0,mib=0;
     RyzMemBudget memory;
     uint32_t stream=0;
-    uint32_t batch=0;
+    uint32_t batch=0,slices=0;
     uint32_t budget=CW_MAX_STEPS,rights=31,apis=CW_LEGACY_APIS,api_hi=0,api_words[CW_API_WORDS-1]={0},profile=0,heap_limit,word,committed=0;int imagearg,useargv=0,stdio=0,status,syncfd=-1,randomfd=-1,i=1;char *root=nil,*syncpath=nil,*end,*command="flex.exe --w3-test two words",capability[512];
     char *names[CW_ENV_COUNT],*values[CW_ENV_COUNT],*p;
     unsigned int envc=0,j;
@@ -61,6 +61,10 @@ void main(int argc,char **argv) {
         else if(!strcmp(argv[i],"-argv")){useargv=1;i++;break;}
         else if(!strcmp(argv[i],"-stdio"))stdio=1;
         else if(!strcmp(argv[i],"-stdin"))capture=1;
+        else if(!strcmp(argv[i],"-slices")){
+            if(i+1>=argc || slices || !(slices=cw_stream_limit(argv[++i])) || slices>CW_MAX_SLICES)
+                sysfatal("invalid slice count, use -stream bytes -slices 1..8");
+        }
         else if(!strcmp(argv[i],"-batch")){
             if(i+1>=argc || batch || !(batch=cw_stream_limit(argv[++i])))
                 sysfatal("invalid batch size, use -stream bytes -batch lines");
@@ -80,12 +84,13 @@ void main(int argc,char **argv) {
         else if(!strcmp(argv[i],"-R") && i+1<argc){rights=strtoul(argv[++i],&end,0);if(*end || !rights || rights>31)sysfatal("rights");}
         else if(!strcmp(argv[i],"-a") && i+1<argc){apis=strtoul(argv[++i],&end,0);if(*end || apis>CW_LOW_API_MASK)sysfatal("API mask");}
         else if(!strcmp(argv[i],"-A") && i+1<argc){api_hi=strtoul(argv[++i],&end,0);if(*end || (api_hi&~cw_api_word_mask(1)))sysfatal("high API mask");}
-        else sysfatal("usage: compact-windows [--memory MIB] [-env NAME VALUE] [-stdio] [-stdin | -stream bytes] [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c UTF-8-command-line] [PE | [-sections] -argv PE [args...]]");
+        else sysfatal("usage: compact-windows [--memory MIB] [-env NAME VALUE] [-stdio] [-stdin | -stream bytes [-batch lines | -slices count]] [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c UTF-8-command-line] [PE | [-sections] -argv PE [args...]]");
         i++;
     }
     heap_limit=CW_HEAP_LIMIT_FOR(profile);
     if(budget>CW_STEP_LIMIT(profile))sysfatal("instruction limit");
     if(i>=argc || (!useargv && i!=argc-1) || (syncpath && !root))sysfatal("executable or grant arguments");
+    if(slices && (!stream || batch || root))sysfatal("-slices requires -stream without -batch or directory grants");
     if(batch && (!stream || root))sysfatal("-batch requires -stream without directory grants");
     if(stream && (capture || !useargv || cw_present))sysfatal("-stream requires -argv without -stdin or -G");
     if(mode==CW_INPUT_SECTIONS && !useargv)sysfatal("-sections requires -argv");
@@ -146,7 +151,11 @@ void main(int argc,char **argv) {
     owned=input.size+plan.image_bytes+CW_STACK+heap_limit+sizeof(*m)+sizeof(*s)+sizeof(*launch)+(ns?sizeof(*ns):0)
         +(s->standard_input?sizeof(*s->standard_input):0);
     if(!status && profile){randomfd=open("/dev/random",OREAD);if(randomfd>=0){s->random_read=random_bytes;s->random_context=&randomfd;}}
-    if(!status)status=batch?cw_run_batches(m,&input,launch,budget,batch):cw_run(m,budget);
+    if(!status){
+        if(slices)status=cw_run_slices(m,budget,slices);
+        else if(batch)status=cw_run_batches(m,&input,launch,budget,batch);
+        else status=cw_run(m,budget);
+    }
     if(randomfd>=0)close(randomfd);
     if(stream && s->standard_input && s->standard_input->fault)
         sysfatal("%s",s->standard_input->fault);
@@ -160,6 +169,8 @@ void main(int argc,char **argv) {
                 sysfatal("unimplemented Windows import %s!%s (slot %ud)",module,symbol,m->stop_import);
             sysfatal("unimplemented Windows import at slot %ud",m->stop_import);
         }
+        if(slices && status==CW_BUDGET)
+            sysfatal("guest stopped: instruction-budget after %ud steps",m->instructions);
         if(status || !m->exited)sysfatal("guest stopped: %s",cw_status_name(status));
         for(i=0;i<2;i++)
             if(s->output_bytes[i] && write(i+1,s->output[i],s->output_bytes[i])!=s->output_bytes[i])

@@ -19,6 +19,8 @@
 /* Aggregate cost of bulk CRT memory operations above the normal call limit. */
 #define CW_STREAM_BULK_LIMIT (4U*CW_STREAM_LIMIT)
 #define CW_MAX_BATCHES 8U
+#define CW_MAX_SLICES 8U
+#define CW_SLICE_IO 65536U
 #define CW_STDIN_HANDLE UINT64_C(0x10000)
 #define CW_STDIN_CLOSED 4U
 #define CW_HEAP_LIMIT (1024U*1024U)
@@ -131,6 +133,8 @@ const char *cw_stream_stdio(CwMachine *,uint32_t);
 int cw_stdin_fill(CwStdin *,uint32_t);
 /* Run independent line groups from one admitted PE and immutable launch. */
 int cw_run_batches(CwMachine *,const CwInput *,const CwLaunch *,uint32_t,uint32_t);
+/* Continue one live guest only while it makes fresh pipe progress. */
+int cw_run_slices(CwMachine *,uint32_t,uint32_t);
 uint32_t cw_console_limit(const CwServices *);
 int cw_console_write(CwServices *,unsigned int,const unsigned char *,uint32_t,int,int);
 /* Zero-initialize services before first attach; a service belongs to one machine.

@@ -26,7 +26,7 @@ int main(int argc,char **argv) {
     CwInput input;int fd,mode=CW_INPUT_PREFIX,capture=0;unsigned char *arena=NULL,*heap=NULL;
     CwMachine m;CwPlan plan;CwLaunch launch;CwServices *s;uint32_t budget=CW_MAX_STEPS,profile=0,heap_limit;int status;
     unsigned int i;
-    uint32_t stream=0,batch=0;
+    uint32_t stream=0,batch=0,slices=0;
 #ifdef CW_TRACE_PROFILE
     int random_fd=-1;
 #endif
@@ -35,6 +35,10 @@ int main(int argc,char **argv) {
 #endif
     while(argc>=3) {
         if(!strcmp(argv[1],"-stdin"))capture=1;
+        else if(!strcmp(argv[1],"-slices")){
+            if(slices || !(slices=cw_stream_limit(argv[2])) || slices>CW_MAX_SLICES)return 64;
+            argc--;argv++;
+        }
         else if(!strcmp(argv[1],"-batch")){
             if(batch || !(batch=cw_stream_limit(argv[2])))return 64;
             argc--;argv++;
@@ -48,9 +52,10 @@ int main(int argc,char **argv) {
         argc--;argv++;
     }
     if(argc<2 || argc>16 || argc==4 || (stream && capture))return 64;
-    if((batch && !stream) || (argc==2 && !strcmp(argv[1],"-batch")))return 64;
+    if((batch && slices) || ((batch || slices) && !stream))return 64;
+    if(argc==2 && (!strcmp(argv[1],"-batch") || !strcmp(argv[1],"-slices")))return 64;
 #ifdef CW_FILES_PROBE
-    if(batch && argc>=9)return 64;
+    if((batch || slices) && argc>=9)return 64;
 #endif
     if(stream && signal(SIGPIPE,SIG_IGN)==SIG_ERR)return 65;
     memset(&launch,0,sizeof(launch));
@@ -110,7 +115,11 @@ int main(int argc,char **argv) {
 #ifdef CW_TRACE_PROFILE
     if(!status){random_fd=open("/dev/urandom",O_RDONLY|O_CLOEXEC);if(random_fd>=0){s->random_read=random_bytes;s->random_context=&random_fd;}}
 #endif
-    if(!status)status=batch?cw_run_batches(&m,&input,&launch,budget,batch):cw_run(&m,budget);
+    if(!status){
+        if(slices)status=cw_run_slices(&m,budget,slices);
+        else if(batch)status=cw_run_batches(&m,&input,&launch,budget,batch);
+        else status=cw_run(&m,budget);
+    }
 #ifdef CW_TRACE_PROFILE
     if(random_fd>=0)close(random_fd);
 #endif
@@ -119,6 +128,9 @@ int main(int argc,char **argv) {
         if(s->standard_input && s->standard_input->fault){
             fprintf(stderr,"Windows input/output: %s\n",s->standard_input->fault);
             code=74;
+        }else if(slices && status==CW_BUDGET){
+            fprintf(stderr,"Windows stopped: instruction-budget after %" PRIu32 " steps\n",m.instructions);
+            code=1;
         }else if(status || !m.exited){
             fprintf(stderr,"Windows stopped: %s\n",cw_status_name(status));
             code=1;

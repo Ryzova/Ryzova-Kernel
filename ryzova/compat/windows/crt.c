@@ -61,12 +61,29 @@ static uint64_t trace_allocate(CwMachine *m,uint64_t size) {
     }
     at=s->trace_crt_base;
     end=at+s->trace_crt_size;
-    for(i=0;i<s->trace_crt_count;i++){
-        CwCrtBlock *next=&s->trace_crt_blocks[i];
-        if(bytes<=next->base-at)break;
-        at=next->base+next->capacity;
+    /* In live filters, keep page-sized temporary buffers away from
+       small persistent objects. Once a request spans a quarter of the
+       arena, place it low so its successor can reuse the high gaps as
+       prior buffers are freed. Both searches use the entire arena and
+       keep the same sorted block table. No live address ever moves. */
+    if(s->standard_input && s->standard_input->stream_limit &&
+       bytes>=4096 && bytes<s->trace_crt_size/4){
+        at=end;
+        for(i=s->trace_crt_count;i;i--){
+            CwCrtBlock *prev=&s->trace_crt_blocks[i-1];
+            if(bytes<=at-(prev->base+prev->capacity))break;
+            at=prev->base;
+        }
+        if(bytes>at-s->trace_crt_base)return 0;
+        at-=bytes;
+    }else{
+        for(i=0;i<s->trace_crt_count;i++){
+            CwCrtBlock *next=&s->trace_crt_blocks[i];
+            if(bytes<=next->base-at)break;
+            at=next->base+next->capacity;
+        }
+        if(bytes>end-at)return 0;
     }
-    if(bytes>end-at)return 0;
     memmove(&s->trace_crt_blocks[i+1],&s->trace_crt_blocks[i],
             (s->trace_crt_count-i)*sizeof(s->trace_crt_blocks[0]));
     s->trace_crt_blocks[i].base=at;
