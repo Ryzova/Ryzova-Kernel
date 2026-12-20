@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Sourced inside the private K1.3 integration directory.
+echo K4_BEGIN
+if(ryz proc start --stdin busybox) exit k4stdin
+if(ryz proc start --gui busybox) exit k4gui
+k4a=`{ryz proc hold --memory 16 /tmp/built-linux privateword}
+~ $#k4a 1 || exit k4linux
+k4b=`{ryz proc hold --memory 1 --demand 1 k3-pe}
+~ $#k4b 1 || exit k4windows
+k4c=`{ryz proc hold --memory 1 --demand 1 k3-mach}
+~ $#k4c 1 || exit k4macos
+ryz proc list >jobs || exit k4list
+for(target in linux windows macos){
+    grep 'target='^$target^' state=held' jobs || exit k4held
+}
+if(grep -s privateword jobs) exit k4leak
+if(ryz proc forget $k4a) exit k4live
+for(id in $k4a $k4b $k4c){
+    ryz proc resume $id || exit k4resume
+}
+for(id in $k4a $k4b $k4c){
+    ryz proc wait $id >state && grep 'state=exited' state || exit k4wait
+}
+ryz proc out $k4a >result && echo privateword >expected && cmp expected result || exit k4out
+for(id in $k4b $k4c){
+    ryz proc err $id >receipt && grep 'restored=[1-9]' receipt || exit k4paging
+}
+for(id in $k4a $k4b $k4c){
+    ryz proc forget $id || exit k4forget
+}
+echo K4_JOBS_OK
+k4s=`{ryz proc start --demand 1 k4-io spin}
+~ $#k4s 1 || exit k4spin
+ryz proc pause $k4s >state && grep 'state=paused' state || exit k4pause
+if(ryz proc stop $k4a) exit k4stale
+ryz proc resume $k4s && ryz proc stop $k4s || exit k4stop
+if(ryz proc wait $k4s >state) exit k4killed
+grep 'state=stopped' state && ryz proc forget $k4s || exit k4stopped
+k4h=`{ryz proc hold --demand 1 k4-io}
+ryz proc stop $k4h || exit k4cancel
+if(ryz proc wait $k4h >state) exit k4heldwait
+grep 'state=stopped' state && grep -s 'stdout=0 stderr=0' state && ryz proc forget $k4h || exit k4heldstop
+echo K4_CONTROL_OK
+k4x=`{ryz proc start --demand 1 k4-io a b}
+if(ryz proc wait $k4x >state) exit k4badexit
+grep 'state=failed' state && ryz proc forget $k4x || exit k4failed
+k4z=`{ryz proc start --demand 1 k4-io}
+ryz proc wait $k4z >state && grep 'stdout=65536' state && grep -s 'out_cut=1 err_cut=0' state || exit k4limit
+ryz proc err $k4z >receipt && grep -s K4_STDERR receipt && grep -s K3_PAGES receipt || exit k4err
+ryz proc out $k4z >result && sha1sum -2 256 result | grep 8972076cb336eb71044adb1be09e761ec0070ceb9e833595dedce38fd1478c2f || exit k4bytes
+ryz proc forget $k4z && echo K4_CAPTURE_OK || exit k4release
+ryz proc >jobs && ! test -s jobs || exit k4leftover
+echo recovered >expected && ryz open /tmp/built-linux recovered >result && cmp expected result && echo K4_RETURN_OK || exit k4recovery

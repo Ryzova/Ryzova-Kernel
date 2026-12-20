@@ -49,6 +49,13 @@ fn ryz-help {
 		echo ryz $1 FILE
 	case gui
 		echo 'ryz gui IMAGE [ARGS...] (foreground W10 app, Ctrl-Q closes)'
+	case proc
+		echo 'ryz proc start [OPTIONS] IMAGE [ARGS...] (print a background job ID)'
+		echo 'ryz proc hold [OPTIONS] IMAGE [ARGS...] (wait for resume before exec)'
+		echo 'ryz proc list | status ID | pause ID | resume ID | stop ID | wait ID'
+		echo 'ryz proc out ID | err ID | forget ID'
+		echo '16 jobs per user, with the first 64 KiB of each stream kept until forget.'
+		echo 'Use ryz open for GUI or stdin. A job ID is local to this boot.'
 	case plan
 		echo 'ryz plan [OPTIONS] IMAGE [ARGS...] (show runtime and grants without launching)'
 	case open
@@ -63,6 +70,7 @@ fn ryz-help {
 		echo 'ryz open --env NAME VALUE PE [ARGS...]'
 		echo 'ryz open --libs DIR MUSL-ELF [ARGS...]'
 		echo 'ryz open --paged MIB STATIC-ELF [ARGS...]'
+		echo 'ryz open --demand MIB IMAGE (static AMD64 ELF or freestanding PE/Mach-O)'
 		echo 'ryz open [--read-dir DIR | --read-file NAME FILE] IMAGE [ARGS...]'
 	case app
 		echo 'ryz app drive linux|windows|macintosh|auto [OPTIONS] FILE [ARGS...]'
@@ -371,7 +379,7 @@ fn ryz {
 	case help
 		switch($#*){
 		case 1
-			for(ryztopic in help start stop status env workflow target git pkg vault control recovery hw hardware storage network service resource system build test debug run work inspect deps plan open gui app cmd shell script) ryz-help $ryztopic
+			for(ryztopic in help start stop status env workflow target git pkg vault control recovery hw hardware storage network service resource system build test debug run work inspect deps plan open proc gui app cmd shell script) ryz-help $ryztopic
 		case 2
 			ryz-help $2
 		case *
@@ -664,6 +672,8 @@ fn ryz {
 			shift
 			ryz app drive auto --gui $*
 		}
+	case proc
+		/amd64/bin/ryzwork $*
 	case plan
 		if(~ $#* 1) ryz-usage plan
 		if not @{

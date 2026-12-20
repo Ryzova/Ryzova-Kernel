@@ -84,8 +84,21 @@ class WorkspaceShellTests(WorkspaceShellCase):
     def test_guest_pipeline_parses_in_rc(self):
         # Parse without running the guest-only tools or opening a network path.
         body = '\n'.join(integration_script('http://10.0.2.2:8080'))
+        body += '\n' + (ROOT / 'tests/tos1_k4_guest.rc').read_text()
         p = self.shell('fn guestproof {\n' + body + '\n}\necho parsed')
         self.assertEqual((p.stdout, p.stderr), ('parsed\n', ''))
+
+    def test_background_job_dispatch(self):
+        result = self.shell("""
+            fn /amd64/bin/ryzwork {
+                ~ $#* 7 && ~ $1 proc && ~ $2 start && ~ $3 --memory && ~ $4 16 &&
+                    ~ $5 'demo app' && ~ $6 'literal ; dollar $' && ~ $7 '' || exit argv
+                echo 1234
+            }
+            ryz proc start --memory 16 'demo app' 'literal ; dollar $' ''
+        """)
+        self.assertEqual(result.stdout, '1234\n')
+        self.assertIn('ryz proc start', self.shell('ryz help proc').stdout)
 
     def test_bare_and_scripted_list(self):
         self.assertEqual(self.shell('ryz work list').stdout, '')

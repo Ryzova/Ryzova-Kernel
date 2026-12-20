@@ -1,11 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* No host syscalls or Linux kernel code. Parsing must not execute images. */
 #include "elf64.h"
-#ifdef RYZ_PLAN9
-#include <ryzmem.h>
-#else
-#include "../../../sys/include/ryzmem.h"
-#endif
 
 #define PT_LOAD 1U
 #define PT_DYNAMIC 2U

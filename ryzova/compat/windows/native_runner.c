@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "api.h"
 #include <ryzdisplay.h>
-#include <ryzmem.h>
+#include "demand.h"
 #include "files_native.h"
 static int random_bytes(void *context,unsigned char *out,size_t n) {
     int fd=*(int *)context;size_t at=0;long got;
@@ -42,6 +42,11 @@ void main(int argc,char **argv) {
     uint32_t budget=CW_MAX_STEPS,rights=31,apis=CW_LEGACY_APIS,api_hi=0,api_words[CW_API_WORDS-1]={0},profile=0,heap_limit,word,committed=0;int imagearg,useargv=0,stdio=0,status,syncfd=-1,randomfd=-1,i=1;char *root=nil,*syncpath=nil,*end,*command="flex.exe --w3-test two words",capability[512];
     char *names[CW_ENV_COUNT],*values[CW_ENV_COUNT],*p;
     unsigned int envc=0,j;
+    if(argc>=2 && !strcmp(argv[1],"--demand")){
+        if(argc!=4)sysfatal("expected --demand MIB IMAGE");
+        if(dm_run(0,argv[2],argv[3]))exits("demand");
+        exits(nil);
+    }
     if(argc>2 && !strcmp(argv[1],"-G")){cw_present=ryzdisplay;i++;}
     while(i<argc && argv[i][0]=='-') {
         if(!strcmp(argv[i],"-b") && i+1<argc){budget=strtoul(argv[++i],&end,0);if(*end || !budget || budget>CW_TRACE_MAX_STEPS)sysfatal("instruction limit");}

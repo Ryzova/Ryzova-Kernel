@@ -146,7 +146,7 @@ complete(void)
 {
 	static char *cmd[] = {"ryz","exit","pwd","cd","ls",nil};
 	/* Keep "ryz wor" + Tab expanding to the established workflow command. */
-	static char *sub[] = {"start","stop","status","shell","build","env","workflow","target","service","network","run","test","debug","app","gui","open","plan","inspect","deps","script","cmd",nil};
+	static char *sub[] = {"start","stop","status","shell","build","env","workflow","target","service","network","run","test","debug","app","gui","open","plan","proc","inspect","deps","script","cmd",nil};
 	static char dir[1024*UTFmax+1];
 	int i, j, n, fd, start;
 	char **list;

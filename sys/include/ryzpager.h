@@ -1,0 +1,304 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Shared interpreter pager. Include ryzmem.h and runtime portable types first.
+ * One owner per cache. Input descriptors remain open until pg_drop. */
+#ifndef RYZ_PAGER_CORE_H
+#define RYZ_PAGER_CORE_H
+#define RYZ_STACK_TOP UINT64_C(0x00007ffffff00000)
+#define PG_ANON_MAX 16U
+typedef struct PgPool PgPool;
+typedef struct PgFrame PgFrame;
+typedef struct PgSlot PgSlot;
+typedef struct PgSpace PgSpace;
+typedef struct PgPacked PgPacked;
+/* An exact representation of a zero page with at most one eight-byte
+ * window of nonzero data. Other dirty pages stay resident. */
+struct PgPacked {
+    uint64_t address;
+    PgPacked *next;
+    unsigned offset;
+    unsigned char data[8];
+};
+struct PgPool {
+    unsigned limit,live,peak,faults,copies,evictions;
+    unsigned demand,packed,packs,restores,peak_charged;
+};
+struct PgFrame {
+    unsigned refs,dirty;
+    unsigned char data[PgSize];
+};
+struct PgSlot {
+    uint64_t address;
+    PgFrame *frame;
+    PgSlot *next;
+};
+struct PgSpace {
+    PgPool *pool;
+    void *context;
+    int (*read)(void *,uint64_t,unsigned char *,size_t);
+    unsigned demand,packed_buckets;
+    PgPacked **packed;
+    /* Immutable image, stack, heap, then private maps in address order. */
+    PgSegment ranges[RyzMemRegions+2+PG_ANON_MAX];
+    unsigned count,buckets,hand,heap;
+    uint64_t brk,ceiling;
+    PgSlot **table;
+};
+
+static int
+pg_start(PgSpace *s,PgPool *pool,PgSegment *loads,unsigned count,void *context,
+         int (*reader)(void *,uint64_t,unsigned char *,size_t),uint64_t available)
+{
+    PgSegment *stack,*heap;
+    unsigned i;
+    memset(s,0,sizeof *s);
+    if(!pool->limit || !reader || !count || count>RyzMemRegions)return 0;
+    s->context=context;
+    s->read=reader;
+    s->pool=pool;
+    s->demand=pool->demand;
+    for(i=0;i<count;i++){
+        if(loads[i].map_end>RYZ_STACK_TOP-65536-PgSize)return 0;
+        if(loads[i].map_end>s->brk)s->brk=loads[i].map_end;
+        s->ranges[i]=loads[i];
+    }
+    stack=&s->ranges[i];
+    stack->map_end=RYZ_STACK_TOP;
+    stack->map_start=stack->address=RYZ_STACK_TOP-65536;
+    stack->memory_bytes=65536;
+    stack->flags=PgR|PgW;
+    s->heap=i+1;
+    heap=&s->ranges[s->heap];
+    heap->address=heap->map_start=heap->map_end=s->brk;
+    heap->flags=PgR|PgW;
+    s->count=s->heap+1;
+    if(!s->demand && available>ryzmem_bytes(RyzMemLinuxMiB))
+        available=ryzmem_bytes(RyzMemLinuxMiB);
+    s->ceiling=s->brk+available;
+    if(s->ceiling>stack->address-PgSize)s->ceiling=stack->address-PgSize;
+    s->buckets=pool->limit<65536?pool->limit:65536;
+    s->table=malloc(s->buckets*sizeof *s->table);
+    if(!s->table)return 0;
+    memset(s->table,0,s->buckets*sizeof *s->table);
+    return 1;
+}
+
+/* Spread large power-of-two strides over the table. Keep legacy placement
+ * for the existing Linux cache and its deterministic eviction order. */
+static unsigned
+pg_bucket(PgSpace *s,uint64_t address,unsigned buckets)
+{
+    uint64_t page=address/PgSize;
+    if(s->demand)page^=(page>>8)^(page>>16)^(page>>24);
+    return (unsigned)(page%buckets);
+}
+
+static void
+pg_remove(PgSpace *s,PgSlot **link)
+{
+    PgSlot *slot=*link;
+    *link=slot->next;
+    if(!--slot->frame->refs){
+        free(slot->frame);
+        s->pool->live--;
+    }
+    free(slot);
+}
+
+static void
+pg_forget(PgSpace *s,uint64_t page,PgFrame *restore)
+{
+    PgPacked **q,*p;
+    if(!s->packed)return;
+    q=&s->packed[pg_bucket(s,page,s->packed_buckets)];
+    while(*q && (*q)->address!=page)q=&(*q)->next;
+    if(!*q)return;
+    p=*q;
+    if(restore){
+        memcpy(restore->data+p->offset,p->data,sizeof p->data);
+        restore->dirty=1;
+        s->pool->restores++;
+    }
+    *q=p->next;
+    free(p);
+    s->pool->packed--;
+}
+
+static void
+pg_drop(PgSpace *s)
+{
+    unsigned i;
+    if(!s->table)return;
+    for(i=0;i<s->buckets;i++)
+        while(s->table[i])pg_remove(s,&s->table[i]);
+    if(s->packed){
+        for(i=0;i<s->packed_buckets;i++)
+            while(s->packed[i])pg_forget(s,s->packed[i]->address,NULL);
+        free(s->packed);
+        s->packed=NULL;
+    }
+    free(s->table);
+    s->table=NULL;
+}
+
+/* Count packed records, including their bookkeeping, against the same
+ * payload ceiling as full frames. The hash indexes are runtime metadata. */
+static unsigned
+pg_charged(PgPool *pool)
+{
+    return pool->live+(unsigned)(((uint64_t)pool->packed*sizeof(PgPacked)+PgSize-1)/PgSize);
+}
+
+static int
+pg_pack(PgSpace *s,PgSlot *slot)
+{
+    unsigned i,end,bucket;
+    PgPacked *p;
+    unsigned char *data=slot->frame->data;
+    /* Keep the live call stack resident once written. It is already
+     * charged to this pool and bounded to 16 pages, including the return
+     * token. Streaming clean file data should never pack the caller. */
+    if(!s->demand || slot->address>=RYZ_STACK_TOP-65536)return 0;
+    for(i=0;i<PgSize && !data[i];i++)
+        ;
+    if(i>PgSize-sizeof p->data)i=PgSize-sizeof p->data;
+    for(end=PgSize;end>i+sizeof p->data;end--)
+        if(data[end-1])return 0;
+    if(!s->packed){
+        s->packed_buckets=s->buckets<4096?s->buckets*16:65536;
+        s->packed=malloc(s->packed_buckets*sizeof *s->packed);
+        if(!s->packed)return 0;
+        memset(s->packed,0,s->packed_buckets*sizeof *s->packed);
+    }
+    p=malloc(sizeof *p);
+    if(!p)return 0;
+    p->address=slot->address;
+    p->offset=i;
+    memcpy(p->data,data+i,sizeof p->data);
+    bucket=pg_bucket(s,p->address,s->packed_buckets);
+    p->next=s->packed[bucket];
+    s->packed[bucket]=p;
+    s->pool->packed++;
+    s->pool->packs++;
+    return 1;
+}
+
+/* Never evict either side of the operation being prepared. A failed
+ * compression or allocation leaves the original dirty frame intact. */
+static int
+pg_room(PgSpace *s,uint64_t lo,uint64_t hi)
+{
+    unsigned i;
+    PgSlot **q,*p;
+    if(pg_charged(s->pool)<s->pool->limit)return 1;
+    for(i=0;i<s->buckets;i++){
+        q=&s->table[s->hand];
+        s->hand=(s->hand+1)%s->buckets;
+        while(*q){
+            p=*q;
+            if((p->address<lo || p->address>hi) && p->frame->refs==1 &&
+               (!p->frame->dirty || pg_pack(s,p))){
+                pg_remove(s,q);
+                s->pool->evictions++;
+                if(pg_charged(s->pool)<s->pool->limit)return 1;
+            }else q=&p->next;
+        }
+    }
+    return 0;
+}
+
+static PgFrame *
+pg_fault(PgSpace *s,PgSegment *r,uint64_t page,int writing,uint64_t lo,uint64_t hi)
+{
+    unsigned i=pg_bucket(s,page,s->buckets);
+    PgSlot *slot;
+    PgFrame *f;
+    uint64_t start,end;
+    for(slot=s->table[i];slot;slot=slot->next)
+        if(slot->address==page)break;
+    if(slot && (!writing || slot->frame->refs==1))return slot->frame;
+    if(!pg_room(s,lo,hi))return NULL;
+    f=malloc(sizeof *f);
+    if(!f)return NULL;
+    if(slot){
+        *f=*slot->frame;
+        slot->frame->refs--;
+        s->pool->copies++;
+    }else{
+        memset(f,0,sizeof *f);
+        slot=malloc(sizeof *slot);
+        if(!slot){free(f);return NULL;}
+        pg_forget(s,page,f);
+        start=page<r->address?r->address:page;
+        end=r->address+r->file_bytes;
+        if(end>page+PgSize)end=page+PgSize;
+        if(!f->dirty && start<end && !s->read(s->context,r->file_offset+(start-r->address),
+                                        f->data+(size_t)(start-page),(size_t)(end-start))){
+            free(slot);free(f);
+            return NULL;
+        }
+        slot->address=page;
+        slot->next=s->table[i];
+        s->table[i]=slot;
+        s->pool->faults++;
+    }
+    slot->frame=f;
+    f->refs=1;
+    if(++s->pool->live>s->pool->peak)s->pool->peak=s->pool->live;
+    if(pg_charged(s->pool)>s->pool->peak_charged)s->pool->peak_charged=pg_charged(s->pool);
+    return f;
+}
+
+static PgSegment *
+pg_range(PgSpace *s,uint64_t pos,size_t n,unsigned rights)
+{
+    PgSegment *r;
+    unsigned j;
+    for(j=0;j<s->count;j++){
+        r=&s->ranges[j];
+        if(pos>=r->address && n<=r->memory_bytes &&
+           pos-r->address<=r->memory_bytes-n && (r->flags&rights)==rights)return r;
+    }
+    return NULL;
+}
+
+/* One instruction operand or at most a page of I/O. Preflight both pages
+ * before committing any data. Byte ranges exclude segment alignment slack. */
+static int
+pg_transfer(void *opaque,uint64_t at,unsigned char *data,size_t n,unsigned rights)
+{
+    PgSpace *s=opaque;
+    PgSegment *range[2];
+    PgFrame *f[2];
+    uint64_t lo,hi,pos;
+    size_t part[2],offset;
+    unsigned i,k;
+    if(!n || n>PgSize || at>UINT64_MAX-n ||
+       (rights!=PgW && rights!=PgR && rights!=PgX &&
+        (data || rights!=(PgR|PgW))))return 0;
+    offset=(size_t)(at%PgSize);
+    lo=at-offset;
+    hi=(at+n-1)/PgSize*PgSize;
+    k=lo==hi?1:2;
+    part[0]=k==1?n:PgSize-offset;
+    part[1]=n-part[0];
+    for(i=0;i<k;i++){
+        pos=i?hi:at;
+        range[i]=pg_range(s,pos,part[i],rights);
+        if(!range[i])return 0;
+    }
+    if(!data)return 1; /* Permission probe only. No faults or COW. */
+    for(i=0;i<k;i++){
+        f[i]=pg_fault(s,range[i],i?hi:lo,rights==PgW,lo,hi);
+        if(!f[i])return 0;
+    }
+    for(i=0;i<k;i++){
+        if(rights==PgW){
+            memcpy(f[i]->data+offset,data,part[i]);
+            f[i]->dirty=1;
+        }else memcpy(data,f[i]->data+offset,part[i]);
+        data+=part[i];
+        offset=0;
+    }
+    return 1;
+}
+#endif

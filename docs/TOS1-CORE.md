@@ -4,6 +4,10 @@ See [K1.1–K1.3](TOS1-INTEGRATION.md) for integrated team changes, large PE rou
 
 See [K2](TOS1-K2.md) for the common 64-bit guest map and per-launch memory limits.
 
+See [K3](TOS1-K3.md) for on-demand execution across supported AMD64 images.
+
+See [K4](TOS1-K4.md) for background terminal jobs, lifecycle control and bounded output.
+
 ## K0 · Audit and ownership
 
 At main commit `02ef9ea8f`, W1–W10 could route three image families.

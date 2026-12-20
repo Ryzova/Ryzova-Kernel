@@ -65,6 +65,9 @@ class InteractiveCompletionTests(unittest.TestCase):
             ('help comm', 'help commands'), ('list wor', 'list workspaces'),
             ('where a', 'where am'), ('use windows co', 'use windows commands'),
             ('copy notes t', 'copy notes to'), ('ryz work us', 'ryz work use'),
+            ('ryz pro', 'ryz proc'), ('ryz help pro', 'ryz help proc'),
+            ('ryz proc res', 'ryz proc resume'), ('ryz proc stat', 'ryz proc status'),
+            ('ryz proc forg', 'ryz proc forget'), ('ryz proc pau', 'ryz proc pause'),
             ('ryz help wor', 'ryz help work'), ('ryz   work   pr', 'ryz   work   probe'),
         ]:
             with self.subTest(fragment=fragment):
