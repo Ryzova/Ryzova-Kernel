@@ -154,7 +154,10 @@ pg_pack(PgSpace *s,PgSlot *slot)
     unsigned i,end,bucket;
     PgPacked *p;
     unsigned char *data=slot->frame->data;
-    if(!s->demand)return 0;
+    /* Keep the live call stack resident once written. It is already
+     * charged to this pool and bounded to 16 pages, including the return
+     * token. Streaming clean file data should never pack the caller. */
+    if(!s->demand || slot->address>=RYZ_STACK_TOP-65536)return 0;
     for(i=0;i<PgSize && !data[i];i++)
         ;
     if(i>PgSize-sizeof p->data)i=PgSize-sizeof p->data;
