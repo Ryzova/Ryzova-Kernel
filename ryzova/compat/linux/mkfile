@@ -6,6 +6,7 @@ OFILES=elf64.$O namespace.$O syscall.$O subset_vm.$O memory.$O process.$O cpu.$O
 HFILES=x11.h /sys/include/ryzw11.h pager.h paged_runner.h segment_io.h jobs_futex.h jobs_process.h resource_fs.h resource_cli.h resource_plan9.h syscall_resources.h filesystem_tree.h memory_files.h network_cli.h network_plan9.h filesystem_state.h portable.h elf64.h namespace.h syscall.h subset_vm.h process.h jobs.h syscall_vfs.h syscall_net.h jobs_signals.h jobs_timers.h jobs_threads.h
 HFILES=$HFILES paged_abi.h
 BIN=/$objtype/bin
+HFILES=$HFILES terminal.h terminal_io.h
 CFLAGS=$CFLAGS -DRYZ_PLAN9
 HFILES=$HFILES x87.h
 

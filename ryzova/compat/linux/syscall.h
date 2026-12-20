@@ -4,6 +4,7 @@
 #define RYZOVA_LINUX_SYSCALL_H
 #include "portable.h"
 #include "namespace.h"
+#include "terminal.h"
 
 #define RYZ_LINUX_FD_MAX 16U
 #define RYZ_LINUX_IO_MAX 65536U
@@ -119,6 +120,7 @@ typedef struct RyzLinuxWorld {
     unsigned int network_waits,network_failed,network_busy[RYZ_NETWORK_GRANTS];
     unsigned int next_port;
     uint64_t output_bytes,pipe_bytes;
+    RyzTerminal *terminal;
     const RyzLinuxExec *execs;
     size_t exec_count;
 } RyzLinuxWorld;
@@ -166,6 +168,8 @@ int ryz_linux_process_init(RyzLinuxProcess *p, uint32_t namespace_id,
     unsigned char *guest_bytes, size_t guest_size,
     RyzLinuxWrite write_output, void *write_context);
 
+void ryz_terminal_init(RyzTerminal *,const RyzTerminalPort *);
+int ryz_terminal_pump(RyzLinuxProcess *,int);
 int ryz_network_budget(RyzLinuxWorld *);
 int ryz_network_idle(RyzLinuxWorld *);
 /* Resolve guest namespace paths, following at most 40 symbolic links. */

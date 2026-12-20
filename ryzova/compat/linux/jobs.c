@@ -39,6 +39,7 @@ typedef struct MemorySlot {RyzLinuxMemory memory;unsigned int refs;int used,owne
 typedef struct Jobs {
     MemorySlot memories[RYZ_JOB_TASKS];
     RyzLinuxWorld world;
+    RyzTerminal terminal;
     Task tasks[RYZ_JOB_TASKS];
     size_t capacity;
     uint64_t arena_bytes,arena_peak,arena_limit;
@@ -131,6 +132,24 @@ static int timer_interrupt(Task *);
 #include "jobs_signals.h"
 #include "jobs_timers.h"
 
+/* Once per process, including multithreaded foreground jobs. Never target
+ * a host PID or another session. A process leader may already be a zombie. */
+static int terminal_group(void *context,uint32_t group,unsigned int sig)
+{
+    Jobs *jobs=context;
+    unsigned int i;
+    int found=0;
+    for(i=0;i<RYZ_JOB_TASKS;i++){
+        Task *t=&jobs->tasks[i];
+        if(t->state==FREE || t->thread || t->process.session_pid!=jobs->terminal.session ||
+           t->process.group_pid!=group || !group_live(jobs,t->process.tgid))continue;
+        found=1;
+        if(sig)signal_queue_process(jobs,t,sig,0,128,0);
+    }
+    if(found && sig)jobs->terminal.signalled=1;
+    return found;
+}
+
 static void release_vfork(Jobs *jobs,Task *task)
 {
     if(task->vfork_parent>=0){Task *parent=&jobs->tasks[task->vfork_parent];if(parent->state==VFORK_WAIT && parent->process.ns.pid==task->vfork_parent_pid && parent->vfork_wait_token==task->vfork_token)parent->state=RUN;task->vfork_parent=-1;}
@@ -181,6 +200,7 @@ static int64_t fork_task(Jobs *jobs,Task *parent,int vfork)
     memcpy(child->process.signal_actions,RYZ_ACTION(&parent->process,0),sizeof child->process.signal_actions);
     child->process.fs_owner=NULL;child->process.action_owner=NULL;child->process.fd_owner=NULL;child->process.fd_shares=1;child->process.fd_detached=0;child->process.generated_signals=0;child->process.barrier_registered=0;
     child->alt_sp=parent->alt_sp;child->alt_size=parent->alt_size;child->signal_depth=parent->signal_depth;
+    for(i=0;i<child->signal_depth;i++)child->futex_frames[i].frame=parent->futex_frames[i].frame;
     ryz_world_fork(&parent->process,&child->process);
     child->process.ns.pid=child->process.tgid=jobs->next_pid++;child->process.parent_pid=parent->process.tgid;
     child->cpu=parent->cpu;child->cpu.p=&child->process;child->cpu.r[0]=0;
@@ -350,6 +370,9 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
         files->output_size=0;memset(files->output,0,files->output_capacity);
     }
     if(!result || !config || config->root_tree>1 || config->max_steps>16777216U || config->exec_count>RYZ_PROCESS_ARGS || (config->exec_count && !config->execs))return RYZ_VM_BAD_INPUT;
+    if(config->terminal && (!config->terminal->next || !config->terminal->rows ||
+       config->terminal->rows>65535 || !config->terminal->columns ||
+       config->terminal->columns>65535 || !output))return RYZ_VM_BAD_INPUT;
     if(config->network){
         const RyzNetworkResources *net=config->network;
         if(!net->count || net->count>RYZ_NETWORK_GRANTS || !net->grants || !net->now_ns || !net->wait || net->wall_milliseconds>10000)return RYZ_VM_BAD_INPUT;
@@ -391,12 +414,28 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
     root->process.parent_pid=1;root->process.files=files;
     root->cpu.m->process=&root->process;root->process.memory_context=root->cpu.m;root->process.memory_read=ryz_memory_read;root->process.memory_write=ryz_memory_write;root->process.memory_call=ryz_memory_call;
     root->process.job_call=job_call;root->process.job_context=jobs;
+    if(config->terminal){
+        RyzTerminal *t=&jobs->terminal;
+        ryz_terminal_init(t,config->terminal);
+        t->session=root->process.session_pid;t->foreground=root->process.group_pid;
+        t->group=terminal_group;t->jobs=jobs;jobs->world.terminal=t;
+        for(i=0;i<3;i++){
+            root->process.fds[i].node=RYZ_NS_TTY;
+            root->process.fds[i].mode=2;
+        }
+    }
     ryz_world_attach(&root->process,&jobs->world);ryz_resource_exec_view(&root->process,"@entry");root->state=RUN;result->peak_tasks=1;
     ryz_cpu_init(&root->cpu,&root->process,&jobs->memories[0].memory,entry,stack,result);
     status=RYZ_VM_OK;
     while(group_live(jobs,root->process.tgid)){
         if(!ryz_network_budget(&jobs->world)){status=RYZ_JOB_NETWORK_LIMIT;break;}
         progress=0;
+        if(config->terminal){
+            jobs->terminal.waiting=jobs->terminal.signalled=0;
+            /* Also poll during CPU-bound jobs so INTR and SUSP reach them. */
+            progress=ryz_terminal_pump(&root->process,0);
+            if(progress<0){status=RYZ_VM_BAD_INPUT;break;}
+        }
         for(i=0;i<RYZ_JOB_TASKS && group_live(jobs,root->process.tgid);i++){
             Task *task=&jobs->tasks[i];
             if(task->state==FREE || task->state==ZOMBIE)continue;
@@ -437,7 +476,7 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
                 if(task->yielded){task->yielded=0;break;}
             }
         }
-        if(!progress){
+        if(!progress && !jobs->terminal.signalled){
             int waiting=0;
             for(i=0;i<RYZ_JOB_TASKS;i++)if(jobs->tasks[i].state==RUN && jobs->tasks[i].blocked)waiting=1;
             if(waiting && jobs->world.network){
@@ -446,6 +485,11 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
                 if(idle<0){status=RYZ_JOB_NETWORK_LIMIT;break;}
             }
             if(timer_advance(jobs))continue;
+            if(jobs->terminal.waiting){
+                int event=ryz_terminal_pump(&root->process,1);
+                if(event>0)continue;
+                if(event<0){status=RYZ_VM_BAD_INPUT;break;}
+            }
             status=RYZ_JOB_DEADLOCK;break;
         }
     }
