@@ -17,7 +17,7 @@ from compact_c1_jq_contract import INPUT, INPUT_NAME, QUERY
 from compact_c2_file_contract import CANARY, CANARY_NAME, CANARY_SHA256, CREATED_NAME, MUTATION_OPERATIONS, PARENT_ESCAPE
 from compact_c2_macos_fixture import fixture as mutation_fixture
 from compact_c3_remote import RESOURCE, SECONDARY_RESOURCE, mount_commands, payload, recovery_commands, route_fixture, transport_evidence
-from compact_macos_m8_jq import (M4_EXECUTABLE, STDIN_CASES, STREAM_CASES, TARGETS, bundle_metadata,
+from compact_macos_m8_jq import (FD_INPUT, verify_descriptors, M4_EXECUTABLE, STDIN_CASES, STREAM_CASES, TARGETS, bundle_metadata,
                                  expected_cases, expected_stdin, source_head,
                                  verified_image, verified_plist)
 from compact_windows_w6_native import bootstrap_provenance, extract_kernel, session, summarize_warm
@@ -139,6 +139,39 @@ def stream_receipt(run, hashes):
                 reply_before_eof=list(TARGETS), recovery=True)
 
 
+def descriptor_checks(commands, markers, output, url, probes):
+    path = '/tmp/m7-input'
+    (output/'m7-input').write_bytes(FD_INPUT)
+    commands.append(f'hget {url}/m7-input >{path} && sha1sum -2 256 {path}')
+    for arch in probes:
+        image = f'/tmp/m7-{arch}'
+        commands.append(f'hget {url}/m7-{arch} >{image} && sha1sum -2 256 {image}')
+        for mode in ('stdin', 'stream'):
+            prefix = f'{image}-{mode}'
+            marker = f'TOS1_M7_OK_{arch}_{mode}'
+            markers[len(commands)] = marker
+            launch = f'$m --{mode} {image} -- fd-probe <{path} >{prefix}.out >[2]{prefix}.err'
+            commands.append(f'if({launch}) echo {marker}; if not cat {prefix}.err')
+            commands.append(f'sha1sum -2 256 {prefix}.out {prefix}.err')
+
+
+def descriptor_receipt(run, probes):
+    if digest_line(run, '/tmp/m7-input')!=hashlib.sha256(FD_INPUT).hexdigest():
+        raise ValueError('native descriptor input differs')
+    for arch, evidence in probes.items():
+        image = f'/tmp/m7-{arch}'
+        if digest_line(run, image)!=evidence['sha256']:
+            raise ValueError(f'{arch}: native descriptor probe differs')
+        for mode in ('stdin', 'stream'):
+            if run.splitlines().count(f'TOS1_M7_OK_{arch}_{mode}'.encode())!=1:
+                raise ValueError(f'{arch}: missing {mode} descriptor result')
+            for stream in ('out', 'err'):
+                digest = hashlib.sha256(bytes.fromhex(evidence['std'+stream+'_hex'])).hexdigest()
+                if digest_line(run, f'{image}-{mode}.{stream}')!=digest:
+                    raise ValueError(f'{arch}: descriptor {mode}.{stream} differs')
+    return dict(architectures=probes, modes=['stdin', 'stream'], input_hex=FD_INPUT.hex())
+
+
 def qualify_guest_commit(image, output, binaries, url, setup, program, runner_sha, resource):
     mount = '/tmp/sqlite-storage'
     barrier = mount+'/.ryzova-sync-v1'
@@ -243,6 +276,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
             cases_by_arch[arch] = dict(receipt['cases'], disk_read=receipt['file_reference']['cases']['reopen'])
             binaries[arch] = name, digest
     else:
+        probes = {}
         (output/INPUT_NAME).write_bytes(INPUT)
         (output/CANARY_NAME).write_bytes(CANARY)
         for arch, (name, _, digest, _, _) in TARGETS.items():
@@ -262,6 +296,10 @@ def verify(image, bootstrap, references, output, sqlite=False):
                 raise ValueError(f'{arch}: native stdin reference evidence mismatch')
             if receipt['stream_cases'] != expected_stdin(STREAM_CASES):
                 raise ValueError(f'{arch}: native live reference evidence mismatch')
+            probe = (ref/'fd-probe').read_bytes()
+            probes[arch] = receipt['fd_probe']
+            verify_descriptors(arch, probe, probes[arch])
+            (output/f'm7-{arch}').write_bytes(probe)
             plists[arch] = verified_plist(arch, (ref/'Info.plist').read_bytes(), receipt['bundle_plist_sha256'])
             plists['unicode-'+arch] = verified_plist(
                 arch, (ref/'Unicode.plist').read_bytes(), receipt['unicode_plist_sha256'], M4_EXECUTABLE)
@@ -382,6 +420,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
                 bundle_hashes = bundle_checks(commands, markers, output, url, binaries, plists)
                 stdin_hashes = stdin_checks(commands, markers, output, url)
                 stream_hashes = stream_checks(commands, markers, output, url)
+                descriptor_checks(commands, markers, output, url, probes)
                 commands.append(f'if(! test -e /tmp/c2m/{CREATED_NAME}) echo M8_C2_CREATED_ABSENT')
                 commands.append(f'sha1sum -2 256 {GUEST_INPUT} {CANARY_PATH}')
             if sqlite:
@@ -543,6 +582,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
         receipt['tos1_m4']['executable'] = M4_EXECUTABLE
         receipt['tos1_m5'] = stdin_receipt(run, formats, stdin_hashes)
         receipt['tos1_m6'] = stream_receipt(run, stream_hashes)
+        receipt['tos1_m7'] = descriptor_receipt(run, probes)
         input_digest = hashlib.sha256(INPUT).hexdigest()
         if any(digest_line(run, name) != input_digest for name in ('/tmp/m8-input-original', GUEST_INPUT)):
             raise ValueError('native input digest changed')

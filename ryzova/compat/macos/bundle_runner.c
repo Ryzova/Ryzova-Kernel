@@ -2,6 +2,7 @@
 /* Portable host proof of M8 admission and execution without file grants. */
 #define _POSIX_C_SOURCE 200809L
 #define _FILE_OFFSET_BITS 64
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
@@ -13,6 +14,29 @@
 #include "universal.h"
 
 static unsigned char image[Mac8Limit], arena[Mac8ArenaBytes];
+
+static int
+terminal_ready(void *ctx, unsigned int channel)
+{
+    struct pollfd p;
+    int n, mask = 0;
+    (void)ctx;
+    if(channel>2)
+        return -1;
+    p.fd = channel;
+    p.events = channel ? POLLOUT : POLLIN;
+    do {
+        n = poll(&p, 1, 0);
+    } while(n<0 && errno==EINTR);
+    if(n<0)
+        return -1;
+    if(p.revents&POLLIN) mask |= 1|64;
+    if(p.revents&POLLOUT) mask |= 4;
+    if(p.revents&POLLERR) mask |= 8;
+    if(p.revents&POLLHUP) mask |= 16;
+    if(p.revents&POLLNVAL) mask |= 32;
+    return mask;
+}
 
 static const char *
 read_image(int fd, unsigned *bytes)
@@ -74,8 +98,8 @@ main(int argc, char **argv)
             return 125;
         io.pull = terminal_pull;
         io.push = terminal_push;
-        status = mac9_run_stream(image, bytes, arena, sizeof arena, 0x1234567800000000ULL,
-                 argc-at, (const char *const *)(argv+at), Mac8MaxBudget, &io, &result);
+        status = mac9_run_events(image, bytes, arena, sizeof arena, 0x1234567800000000ULL,
+                 argc-at, (const char *const *)(argv+at), Mac8MaxBudget, &io, terminal_ready, &result);
         if(io.error){
             fprintf(stderr, "%s\n", io.error);
             return 125;
