@@ -56,7 +56,14 @@ typedef struct RyzLinuxExec {
     size_t size;
 } RyzLinuxExec;
 #define RYZ_VFS_NODES 32U
+#define RYZ_SEAL_SEAL 1U
+#define RYZ_SEAL_SHRINK 2U
+#define RYZ_SEAL_GROW 4U
+#define RYZ_SEAL_WRITE 8U
+#define RYZ_SEAL_FUTURE_WRITE 16U
+#define RYZ_WRITE_SEALS (RYZ_SEAL_WRITE|RYZ_SEAL_FUTURE_WRITE)
 typedef struct RyzVnode {
+    unsigned int memfd,seals,write_maps;
     int used, linked, directory, symlink;
     unsigned int parent, permissions, backing;
     uint64_t inode;

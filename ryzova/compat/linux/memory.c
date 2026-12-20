@@ -50,18 +50,26 @@ static int freepages(RyzLinuxMemory *m, uint64_t lo, uint64_t hi)
             return 0;
     return 1;
 }
-static int address_admit(RyzLinuxMemory *m,uint64_t lo,uint64_t hi)
+static int address_fits(RyzLinuxMemory *m,uint64_t lo,uint64_t hi,uint64_t total)
 {
-    uint64_t i,total=hi-lo;
+    uint64_t i;
     if(!m->process)return 1;
     for(i=0;i<m->size/RYZ_PAGE;i++)if((m->pages[i]&RYZ_MAP) && (m->base+i*RYZ_PAGE<lo || m->base+i*RYZ_PAGE>=hi))total+=RYZ_PAGE;
     return total<=m->process->address_limit;
 }
+static int address_admit(RyzLinuxMemory *m,uint64_t lo,uint64_t hi)
+{
+    return address_fits(m,lo,hi,hi-lo);
+}
+#include "memory_resize.h"
+
 static int64_t dynamic_memory(RyzLinuxMemory *m,const RyzLinuxRegs *r)
 {
     uint64_t size,lo,hi,i,at,minimum,ceiling=m->stack-RYZ_PAGE,prot=r->rdx,offset=r->r9;
     unsigned int flags,kept,free_shared=0;int fixed,anonymous,shared;const RyzLinuxExec *file=NULL;RyzVnode *node=NULL;unsigned int vnode=0;
     RyzLinuxProcess *p=m->process;
+    if(r->rax==25)return vm_resize(m,r);
+    if(r->rax==28)return vm_discard(m,r);
     if(r->rax==26){
         if((r->rdi & (RYZ_PAGE-1)) || (r->rdx & ~UINT64_C(7)) || (r->rdx & 5)==5)return -22;
         if(!r->rsi)return 0;
@@ -83,6 +91,7 @@ static int64_t dynamic_memory(RyzLinuxMemory *m,const RyzLinuxRegs *r)
                 if(node->directory)return -19;
                 if(prot&4)return -1;
                 if(shared && (prot&2) && p->fds[r->r8].mode!=2)return -13;
+                if(shared && (prot&2) && (node->seals&RYZ_WRITE_SEALS))return -1;
             }else return -19;
         }
         minimum=alignpage(m->brk);lo=r->rdi;
@@ -110,6 +119,7 @@ static int64_t dynamic_memory(RyzLinuxMemory *m,const RyzLinuxRegs *r)
             if(shared && !m->file_baseline){m->file_baseline=malloc(RYZ_FILEMAP_PAGES*RYZ_PAGE);if(!m->file_baseline)return -12;}
         }
         file_unbind(m,lo,hi);
+        vm_region(m,lo,hi,anonymous && !shared?VM_PRIVATE:(node && node->memfd?VM_MEMFD:0));
         flags=RYZ_MAP|16|((prot&1)?RYZ_READ:0)|((prot&2)?RYZ_WRITE:0)|((prot&4)?RYZ_EXEC:0);
         if(file && !(prot&2))flags|=64;
         if(node || (anonymous && shared)){flags|=RYZ_SHARED_FILE;if(prot&2)flags|=RYZ_READ;}
@@ -118,7 +128,8 @@ static int64_t dynamic_memory(RyzLinuxMemory *m,const RyzLinuxRegs *r)
         mark(m,lo,hi,flags);
         if(node || (anonymous && shared))for(i=0;i<size;i+=RYZ_PAGE){
             RyzFilePage *binding=&m->filepages[m->file_count++];memset(binding,0,sizeof(*binding));
-            binding->page=lo+i;binding->offset=offset+i;binding->vnode=vnode;binding->private_map=!shared;binding->maywrite=anonymous || !shared || p->fds[r->r8].mode==2;
+            binding->page=lo+i;binding->offset=offset+i;binding->vnode=vnode;binding->private_map=!shared;binding->maywrite=anonymous || !shared ||
+                (p->fds[r->r8].mode==2 && !(node->seals&RYZ_WRITE_SEALS));
             if(anonymous){
                 unsigned int slot;for(slot=0;slot<RYZ_SHARED_ANON_PAGES;slot++)if(!m->world->shared_pages[slot].refs)break;
                 memset(&m->world->shared_pages[slot],0,sizeof(RyzSharedPage));m->world->shared_pages[slot].identity=++m->world->shared_next;binding->anonymous_id=slot+1;
@@ -139,7 +150,7 @@ static int64_t dynamic_memory(RyzLinuxMemory *m,const RyzLinuxRegs *r)
         for(i=(lo-m->base)/RYZ_PAGE;i<(hi-m->base)/RYZ_PAGE;i++)if(!(m->pages[i]&RYZ_MAP))return -12;
         ryz_memory_commit(m,1);return 0;
     }
-    if(r->rax==11){file_unbind(m,lo,hi);mark(m,lo,hi,0);memset(m->bytes+(size_t)(lo-m->base),0,(size_t)size);return 0;}
+    if(r->rax==11){file_unbind(m,lo,hi);vm_region(m,lo,hi,0);mark(m,lo,hi,0);memset(m->bytes+(size_t)(lo-m->base),0,(size_t)size);return 0;}
     if((prot & ~UINT64_C(7)) || (prot&6)==6)return -1;
     for(i=(lo-m->base)/RYZ_PAGE;i<(hi-m->base)/RYZ_PAGE;i++){
         if(!(m->pages[i]&RYZ_MAP))return -12;
@@ -173,6 +184,7 @@ int64_t ryz_memory_call(void *context, const RyzLinuxRegs *r)
             memset(m->bytes + (size_t)(old-m->base),0,(size_t)(hi-old));
         } else if (hi < old) {
             file_unbind(m,hi,old);
+            vm_region(m,hi,old,0);
             mark(m,hi,old,0);
             memset(m->bytes + (size_t)(hi-m->base),0,(size_t)(old-hi));
         }

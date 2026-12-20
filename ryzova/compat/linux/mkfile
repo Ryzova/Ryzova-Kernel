@@ -14,4 +14,5 @@ HFILES=$HFILES x87.h
 HFILES=$HFILES paged_shell.h
 </sys/src/cmd/mkone
 
-syscall.$O: syscall_events.h
+syscall.$O: syscall_events.h syscall_memfd.h
+memory.$O: memory_resize.h
