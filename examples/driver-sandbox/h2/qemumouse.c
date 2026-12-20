@@ -6,10 +6,9 @@
 #include <thread.h>
 #include "usb.h"
 #include "h2.h"
+#include "qemu.h"
 
 enum { HidGetProtocol = 3, HidSetProtocol = 11 };
-
-int h2readmouse(int, uchar*, int);
 
 static int
 enabled(char *path)
@@ -25,8 +24,14 @@ enabled(char *path)
 	return (n == 1 || (n == 2 && buf[1] == 0)) && buf[0] == '1';
 }
 
-static int
-getprotocol(Dev *dev)
+int
+h2dedicated(void)
+{
+	return enabled("#ec/h2qemu") && enabled("#ec/nousbrc");
+}
+
+int
+h2getprotocol(Dev *dev)
 {
 	uchar value;
 
@@ -35,25 +40,25 @@ getprotocol(Dev *dev)
 	return value;
 }
 
-static int
-setprotocol(Dev *dev, int value)
+int
+h2setprotocol(Dev *dev, int value)
 {
 	return usbcmd(dev, Rh2d|Rclass|Riface, HidSetProtocol, value, 0, nil, 0) == 0 &&
-		getprotocol(dev) == value;
+		h2getprotocol(dev) == value;
 }
 
-static int
-mouseport(Dev *dev, H2Port *p)
+int
+h2usbport(Dev *dev, H2Port *p)
 {
 	Usbdev *u;
 	Conf *c;
 	Iface *f;
 	Ep *ep;
-	int i;
+	int i, kind, size;
 
 	u = dev->usb;
 	if(u == nil || u->vid != 0x0627 || u->did != 1 || u->nconf != 1 ||
-	   u->product == nil || strcmp(u->product, "QEMU USB Mouse") != 0)
+	   u->product == nil)
 		return 0;
 	c = u->conf[0];
 	if(c == nil || c->iface[0] == nil)
@@ -62,11 +67,19 @@ mouseport(Dev *dev, H2Port *p)
 		if(c->iface[i] != nil)
 			return 0;
 	f = c->iface[0];
-	if(f->id || f->alt || f->next != nil || f->csp != CSP(3, 1, Pointer))
+	if(f->id || f->alt || f->next != nil || Class(f->csp) != Clhid ||
+	   Subclass(f->csp) != 1)
+		return 0;
+	kind = Proto(f->csp);
+	if(kind == Pointer && !strcmp(u->product, "QEMU USB Mouse"))
+		size = 4;
+	else if(kind == Keyboard && !strcmp(u->product, "QEMU USB Keyboard"))
+		size = 8;
+	else
 		return 0;
 	ep = f->ep[0];
 	if(ep == nil || f->ep[1] != nil || ep->next != nil || ep->id != 1 ||
-	   ep->type != Eintr || ep->dir != Ein || ep->attrib != 3 || ep->maxpkt != 4)
+	   ep->type != Eintr || ep->dir != Ein || ep->attrib != 3 || ep->maxpkt != size)
 		return 0;
 	p->key.bus = RzbusUsb;
 	p->key.vendor = u->vid;
@@ -80,7 +93,8 @@ mouseport(Dev *dev, H2Port *p)
 	p->endpoint = 0x80|ep->id;
 	p->attributes = ep->attrib;
 	p->maximum = ep->maxpkt;
-	return 1;
+	p->boot = 0;
+	return h2profile(p);
 }
 
 int
@@ -96,7 +110,7 @@ h2mouse(char *id)
 	int original, data, ok, n, changed;
 	long number;
 
-	if(!enabled("#ec/h2qemu") || !enabled("#ec/nousbrc")){
+	if(!h2dedicated()){
 		fprint(2, "H2 requires a dedicated USB test guest\n");
 		return 0;
 	}
@@ -109,7 +123,7 @@ h2mouse(char *id)
 		return 0;
 	ok = changed = 0;
 	data = original = -1;
-	if(dev->id != number || !mouseport(dev, &port))
+	if(dev->id != number || h2usbport(dev, &port) != Pointer)
 		goto done;
 	/* Only open the existing interrupt endpoint. Do not create, reset,
 	 * reconfigure or detach any endpoint. The kernel enforces exclusive use. */
@@ -117,12 +131,12 @@ h2mouse(char *id)
 	data = open(path, OREAD|OCEXEC);
 	if(data < 0)
 		goto done;
-	original = getprotocol(dev);
+	original = h2getprotocol(dev);
 	if(original != 0 && original != 1)
 		goto done;
 	if(original == 1){
 		changed = 1;
-		if(!setprotocol(dev, 0))
+		if(!h2setprotocol(dev, 0))
 			goto done;
 	}
 	port.boot = 1;
@@ -130,7 +144,7 @@ h2mouse(char *id)
 	if(!grant)
 		goto done;
 	print("H2_USB_READY\n");
-	n = h2readmouse(data, report, sizeof report);
+	n = h2readusb(data, report, sizeof report);
 	/* A QEMU mouse can pad a boot report with a zero wheel byte. */
 	if(n == 4 && report[3] == 0)
 		n = 3;
@@ -143,7 +157,7 @@ done:
 		ok = 0;
 	if(lease.pid != 0)
 		ok = 0;
-	if(changed && !setprotocol(dev, original))
+	if(changed && !h2setprotocol(dev, original))
 		ok = 0;
 	if(data >= 0)
 		close(data);

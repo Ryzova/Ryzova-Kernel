@@ -8,7 +8,24 @@
 int h2mouse(char*);
 #endif
 
-static int control = -1;
+typedef struct Child Child;
+struct Child {
+	int pid, control, reaped;
+};
+static Child children[H2Slots];
+static int unaccounted;
+
+static Child*
+child(int pid)
+{
+	int i;
+
+	for(i = 0; i < H2Slots; i++)
+		if(children[i].pid == pid)
+			return &children[i];
+	return nil;
+}
+
 static int inworker;
 static volatile int interrupted, timeouts;
 
@@ -55,7 +72,7 @@ h2recv(int fd, unsigned char *data, int n)
 #ifdef H2_QEMU
 /* An alarm must discard even a concurrent successful read. */
 int
-h2readmouse(int fd, uchar *buf, int size)
+h2readusb(int fd, uchar *buf, int size)
 {
 	int n, before;
 
@@ -75,8 +92,10 @@ h2start(unsigned kind, int *fd)
 {
 	char name[48], mode[3];
 	int p[2], pid;
+	Child *c;
 
-	if(control != -1 || pipe(p) < 0)
+	c = child(0);
+	if(unaccounted || c == nil || pipe(p) < 0)
 		return -1;
 	mode[0] = '0'+kind;
 	mode[1] = '0';
@@ -99,8 +118,10 @@ h2start(unsigned kind, int *fd)
 		return -1;
 	}
 	snprint(name, sizeof name, "#p/%d/ctl", pid);
-	control = open(name, OWRITE|OCEXEC);
-	if(control < 0){
+	c->pid = pid;
+	c->reaped = 0;
+	c->control = open(name, OWRITE|OCEXEC);
+	if(c->control < 0){
 		h2stop(pid, p[0]);
 		return -1;
 	}
@@ -112,22 +133,41 @@ int
 h2stop(int pid, int fd)
 {
 	Waitmsg *w;
-	int ok;
+	Child *c, *done;
 
-	/* The worker may have exited already. Only its wait receipt counts. */
+	/* wait() may deliver an earlier sibling exit first. Keep each receipt
+	 * until its owner drops that channel. This broker owns all children. */
+	c = child(pid);
+	if(pid <= 0 || c == nil)
+		return 0;
 	interrupted = 0;
 	alarm(H2Deadline);
-	if(control >= 0){
-		write(control, "kill", 4);
-		close(control);
+	if(c->control >= 0){
+		if(!c->reaped)
+			write(c->control, "kill", 4);
+		close(c->control);
+		c->control = -1;
 	}
 	close(fd);
-	w = wait();
+	while(!c->reaped && !interrupted){
+		w = wait();
+		if(w == nil)
+			break;
+		done = child(w->pid);
+		free(w);
+		if(done == nil || done->reaped){
+			unaccounted = 1;
+			break;
+		}
+		done->reaped = 1;
+	}
 	alarm(0);
-	ok = w != nil && w->pid == pid;
-	free(w);
-	control = ok ? -1 : -2;
-	return ok;
+	if(!c->reaped){
+		unaccounted = 1;
+		return 0;
+	}
+	c->pid = 0;
+	return 1;
 }
 
 void
@@ -153,6 +193,17 @@ h2stall(void)
 void
 main(int argc, char **argv)
 {
+#ifdef H3_BROKER
+	int i;
+
+	if(!atnotify(note, 1) || !h3main(argc, argv) || unaccounted)
+		sysfatal("H3 broker rejected");
+	for(i = 0; i < H2Slots; i++)
+		if(children[i].pid)
+			sysfatal("H3 worker left over");
+	print("H3 NATIVE PASS workers=0 auto-bind=no\n");
+	exits(nil);
+#else
 #ifndef H2_QEMU
 	int p[2];
 	char *s;
@@ -211,5 +262,6 @@ main(int argc, char **argv)
 	close(p[1]);
 	print("H2 NATIVE PASS fixtures-only hardware-verified=no auto-bind=no\n");
 	exits(nil);
+#endif
 #endif
 }

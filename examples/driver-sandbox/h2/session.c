@@ -13,13 +13,21 @@ width(unsigned kind)
 	return kind == Keyboard ? 8 : 3;
 }
 
+/* Discovery can precede protocol selection. Only boot=1 authorizes I/O. */
+int
+h2profile(H2Port *p)
+{
+	return p != 0 && rzdrvmatch(&p->key, rules, 2) >= 0 &&
+		p->boot <= 1 && p->address > 0 && p->address < 128 && p->number < 256 &&
+		p->endpoint >= 0x81 && p->endpoint <= 0x8f && p->attributes == 3 &&
+		p->maximum >= (unsigned)width(p->key.protocol) && p->maximum <= 64 ?
+		p->key.protocol : 0;
+}
+
 static int
 allowed(H2Port *p)
 {
-	return p != 0 && rzdrvmatch(&p->key, rules, 2) >= 0 &&
-		p->boot == 1 && p->address > 0 && p->address < 128 && p->number < 256 &&
-		p->endpoint >= 0x81 && p->endpoint <= 0x8f && p->attributes == 3 &&
-		p->maximum >= (unsigned)width(p->key.protocol) && p->maximum <= 64;
+	return h2profile(p) && p->boot == 1;
 }
 
 static int
@@ -66,6 +74,7 @@ h2grant(H2Lease *l, H2Port *p, int approved)
 	l->pid = pid;
 	l->port = *p;
 	l->serial = 0;
+	l->pending = 0;
 	l->generation++;
 	if(!h2recv(fd, ready, H2Ready) ||
 	   !equal(ready, (unsigned char*)"ready", H2Ready)){
@@ -81,6 +90,7 @@ h2drop(H2Lease *l, unsigned grant)
 	if(l->pid <= 0 || grant != l->generation)
 		return 0;
 	/* Poison the slot if we cannot account for the worker's exit. */
+	l->pending = 0;
 	if(!h2stop(l->pid, l->fd)){
 		l->pid = -1;
 		return 0;
@@ -90,19 +100,15 @@ h2drop(H2Lease *l, unsigned grant)
 }
 
 int
-h2report(H2Lease *l, unsigned grant, H2Port *p, unsigned char *r,
-	unsigned long n, H2Event *event)
+h2submit(H2Lease *l, unsigned grant, H2Port *p, unsigned char *r, unsigned long n)
 {
-	unsigned char in[Tag+MaxReport], out[H2Reply], *v;
-	unsigned kind;
+	unsigned char in[Tag+MaxReport];
 	int i, len;
-	H2Event e;
 
 	if(l->pid <= 0 || grant != l->generation || !allowed(p) ||
-	   !sameport(&l->port, p) || r == 0 || event == 0)
+	   !sameport(&l->port, p) || r == 0 || l->pending)
 		return 0;
-	kind = l->port.key.protocol;
-	len = width(kind);
+	len = width(l->port.key.protocol);
 	if(n != (unsigned long)len)
 		return 0;
 	if(l->serial >= H2MaxSerial)
@@ -111,8 +117,28 @@ h2report(H2Lease *l, unsigned grant, H2Port *p, unsigned char *r,
 	putnumber(in+4, ++l->serial);
 	for(i = 0; i < len; i++)
 		in[Tag+i] = r[i];
-	if(!h2send(l->fd, in, Tag+len) || !h2recv(l->fd, out, H2Reply) ||
-	   !equal(in, out, Tag) || out[Tag] != kind)
+	if(!h2send(l->fd, in, Tag+len))
+		goto failed;
+	l->pending = 1;
+	return 1;
+failed:
+	h2drop(l, grant);
+	return 0;
+}
+
+int
+h2collect(H2Lease *l, unsigned grant, H2Event *event)
+{
+	unsigned char tag[Tag], out[H2Reply], *v;
+	unsigned kind;
+	H2Event e;
+
+	if(l->pid <= 0 || grant != l->generation || event == 0 || !l->pending)
+		return 0;
+	kind = l->port.key.protocol;
+	putnumber(tag, grant);
+	putnumber(tag+4, l->serial);
+	if(!h2recv(l->fd, out, H2Reply) || !equal(tag, out, Tag) || out[Tag] != kind)
 		goto failed;
 	v = out+Tag+1;
 	e.profile = kind;
@@ -129,11 +155,19 @@ h2report(H2Lease *l, unsigned grant, H2Port *p, unsigned char *r,
 		e.b = v[1];
 		e.c = 0;
 	}
+	l->pending = 0;
 	*event = e;
 	return 1;
 failed:
 	h2drop(l, grant);
 	return 0;
+}
+
+int
+h2report(H2Lease *l, unsigned grant, H2Port *p, unsigned char *r,
+	unsigned long n, H2Event *event)
+{
+	return event != 0 && h2submit(l, grant, p, r, n) && h2collect(l, grant, event);
 }
 
 /* Profile is fixed before startup. A pipe is a byte stream, so both ends

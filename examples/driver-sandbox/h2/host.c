@@ -14,17 +14,29 @@
 #include <unistd.h>
 #include "h2.h"
 
-static int active, timeouts;
+static int children[H2Slots], timeouts;
 static int inherited = 77;
+
+static int
+slot(int pid)
+{
+	int i;
+
+	for(i = 0; i < H2Slots; i++)
+		if(children[i] == pid)
+			return i;
+	return -1;
+}
 
 int
 h2start(unsigned kind, int *fd)
 {
-	int p[2], pid, linkfd;
+	int p[2], pid, linkfd, index;
 	char mode[3] = {'0', '0', 0};
 	struct timeval tv = {H2Deadline/1000, (H2Deadline%1000)*1000};
 
-	if(active || socketpair(AF_UNIX, SOCK_STREAM, 0, p) < 0)
+	index = slot(0);
+	if(index < 0 || socketpair(AF_UNIX, SOCK_STREAM, 0, p) < 0)
 		return -1;
 	if(setsockopt(p[0], SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv) < 0 ||
 	   setsockopt(p[0], SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv) < 0){
@@ -53,7 +65,7 @@ h2start(unsigned kind, int *fd)
 		return -1;
 	}
 	*fd = p[0];
-	active = pid;
+	children[index] = pid;
 	return pid;
 }
 
@@ -67,16 +79,18 @@ h2isolate(void)
 int
 h2stop(int pid, int fd)
 {
-	int status, r;
+	int status, r, index;
 
-	if(pid <= 0 || pid != active)
+	index = slot(pid);
+	if(pid <= 0 || index < 0)
 		return 0;
 	kill(pid, SIGKILL);
 	close(fd);
 	do
 		r = waitpid(pid, &status, 0);
 	while(r < 0 && errno == EINTR);
-	active = 0;
+	if(r == pid)
+		children[index] = 0;
 	return r == pid;
 }
 
@@ -126,7 +140,11 @@ h2stall(void)
 static int
 run(int argc, char **argv)
 {
-	int status;
+	int status, i;
+#ifdef H3_BROKER
+	if(!h3main(argc, argv))
+		return 1;
+#else
 	H2Event e;
 
 	if(argc == 3 && (!strcmp(argv[1], "mouse") || !strcmp(argv[1], "keyboard"))){
@@ -140,14 +158,22 @@ run(int argc, char **argv)
 	}
 	if(argc != 1 || !h2checks())
 		return 1;
-	if(active || waitpid(-1, &status, WNOHANG) != -1 || errno != ECHILD ||
+#endif
+	for(i = 0; i < H2Slots; i++)
+		if(children[i])
+			return 1;
+	if(waitpid(-1, &status, WNOHANG) != -1 || errno != ECHILD ||
 	   fcntl(inherited, F_GETFD) < 0 || !getenv("H2_PARENT"))
 		return 1;
 #ifdef H2_TEST
-	if(timeouts != 1)
+	if(timeouts != (argc == 1))
 		return 1;
 #endif
+#ifdef H3_BROKER
+	puts("H3 HOST PASS workers=0 auto-bind=no");
+#else
 	puts("H2 HOST PASS transport=linux namespace=untested hardware-verified=no");
+#endif
 	return 0;
 }
 

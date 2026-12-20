@@ -31,13 +31,14 @@ check:V: h2lab
 
 clean:V:
 	rm -f $OFILES h2lab h2usb usbmain.$O qemumouse.$O dev.$O dump.$O parse.$O
+	rm -f h3lab h3usb h3sdk.$O h3main.$O h3check.$O h3example.$O h3usbmain.$O h3pair.$O
 
 # The test broker links the existing USB library sources locally. Its
 # fixed child ./h2lab never links the device-handling code.
 usbmain.$O: native.c $HEADERS
 	$CC $CFLAGS -DH2_QEMU -o $target native.c
 
-qemumouse.$O: qemumouse.c $USB/usb.h $HEADERS
+qemumouse.$O: qemumouse.c qemu.h $USB/usb.h $HEADERS
 	$CC $CFLAGS qemumouse.c
 
 dev.$O: $USB/dev.c $USB/usb.h
@@ -52,3 +53,37 @@ parse.$O: $USB/parse.c $USB/usb.h $USB/m1class.h
 USBFILES=usbmain.$O qemumouse.$O dev.$O dump.$O parse.$O session.$O checks.$O fixture.$O hid.$O m1class.$O ryzovadrvmatch.$O
 h2usb: h2lab $USBFILES
 	$LD -o $target $USBFILES
+
+# H3 brokers reuse the fixed h2lab worker. No USB objects are added to it.
+H3=../h3
+H3FLAGS=$CFLAGS -DH3_BROKER -I$H3 -I.
+H3FILES=h3sdk.$O session.$O checks.$O hid.$O m1class.$O ryzovadrvmatch.$O
+
+h3sdk.$O: $H3/sdk.c $H3/h3.h $HEADERS
+	$CC $H3FLAGS -o $target $H3/sdk.c
+
+h3example.$O: $H3/example.c $H3/h3.h $HEADERS
+	$CC $H3FLAGS -o $target $H3/example.c
+
+h3check.$O: $H3/check.c $H3/h3.h $HEADERS
+	$CC $H3FLAGS -o $target $H3/check.c
+
+h3pair.$O: $H3/pair.c $H3/h3.h $HEADERS qemu.h $USB/usb.h
+	$CC $H3FLAGS -o $target $H3/pair.c
+
+h3main.$O: native.c $HEADERS
+	$CC $H3FLAGS -o $target native.c
+
+h3lab: h2lab h3main.$O h3example.$O h3check.$O $H3FILES
+	$LD -o $target h3main.$O h3example.$O h3check.$O $H3FILES
+
+h3check:V: h3lab
+	./h3lab
+	./h3lab demo
+
+h3usbmain.$O: native.c $HEADERS
+	$CC $H3FLAGS -DH2_QEMU -o $target native.c
+
+H3USB=h3usbmain.$O h3pair.$O qemumouse.$O dev.$O dump.$O parse.$O
+h3usb: h2lab $H3USB $H3FILES
+	$LD -o $target $H3USB $H3FILES

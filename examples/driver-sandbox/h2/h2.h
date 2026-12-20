@@ -5,6 +5,12 @@
 #include "ryzovadrvmatch.h"
 
 enum {
+	H2MaxWorkers = 4,
+#ifdef H3_BROKER
+	H2Slots = H2MaxWorkers,
+#else
+	H2Slots = 1,
+#endif
 	H2Ready = 5,
 	H2Reply = Tag + 1 + Fields,
 	H2Deadline = 1500,
@@ -23,7 +29,7 @@ struct H2Port {
 struct H2Lease {
 	H2Port port;
 	unsigned generation, serial;
-	int fd, pid;
+	int fd, pid, pending;
 };
 
 struct H2Event {
@@ -32,13 +38,19 @@ struct H2Event {
 };
 
 /* A zero-initialized lease belongs to one single-threaded broker. */
+int h2profile(H2Port*);
 unsigned h2grant(H2Lease*, H2Port*, int);
+int h2submit(H2Lease*, unsigned, H2Port*, unsigned char*, unsigned long);
+int h2collect(H2Lease*, unsigned, H2Event*);
 int h2report(H2Lease*, unsigned, H2Port*, unsigned char*, unsigned long, H2Event*);
 int h2drop(H2Lease*, unsigned);
 int h2worker(unsigned);
 int h2checks(void);
 int h2fixture(unsigned, char*, H2Event*);
 void h2failed(int);
+#ifdef H3_BROKER
+int h3main(int, char**);
+#endif
 
 /* Process adapter, implemented by either native.c or host.c. */
 int h2start(unsigned, int*);

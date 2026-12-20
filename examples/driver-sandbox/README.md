@@ -3,7 +3,9 @@
 
 The instructions below cover the H1 Linux host experiment. See
 [H2 native broker and emulated USB](h2/README.md) for the Ryzova build,
-guest tests and opt-in QEMU mouse exercise.
+guest tests and opt-in QEMU mouse exercise. See the
+[H3 SDK](h3/README.md) for class discovery, four simultaneous worker
+leases, and a paired QEMU keyboard and mouse test.
 
 This example tests whether two device models can share one decoder, while
 separate workers limit the effect of a bad report or a failed decoder. It

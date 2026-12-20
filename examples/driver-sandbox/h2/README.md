@@ -7,6 +7,8 @@ M0 class matcher and M1 HID length guard. The default lab uses synthetic
 reports. A separate, opt-in broker reads an emulated QEMU mouse. Both
 return events to the test caller only.
 No boot, driver, registry, terminal dispatcher or shared CI files change.
+The optional [H3 targets](../h3/README.md) reuse the same worker and add
+multiple broker slots. The H2 commands below retain their single slot.
 
 ## Run on a Linux x86-64 development host
 

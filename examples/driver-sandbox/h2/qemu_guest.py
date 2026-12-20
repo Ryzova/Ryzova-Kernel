@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Build pc64 and verify H2 in disposable AMD64 guests."""
+"""Build pc64 and verify H2 and optional H3 in disposable AMD64 guests."""
 import argparse
 import functools
 import gzip
@@ -42,13 +42,15 @@ def archive(dest, paths):
     return sha(dest)
 
 
-def prepare(web):
+def prepare(web, h3=False):
     kernel = archive(web / "kernel.tgz", ["sys/src/9", "sys/include", "amd64/include",
                                          "arm64/include", "sys/src/cmd/nusb"])
     inputs = [LAB + "/hid.c", LAB + "/worker.h", LAB + "/h2/mkfile"]
     for pattern in [LAB + "/h2/*.[ch]", "sys/src/cmd/nusb/lib/*.[ch]",
                     "sys/src/9/port/ryzovadrvmatch.[ch]"]:
         inputs.extend(str(p.relative_to(ROOT)) for p in ROOT.glob(pattern))
+    if h3:
+        inputs.extend(str(p.relative_to(ROOT)) for p in ROOT.glob(LAB + "/h3/*.[ch]"))
     return kernel, archive(web / "h2.tgz", sorted(inputs))
 
 
@@ -144,7 +146,14 @@ def session(disk, output, label, stages, timeout=180):
                     for off in range(0, len(line), 8):
                         guest.stdin.write(line[off:off + 8])
                         time.sleep(0.03)
-                    if action and action != "reconnect":
+                    if action == "pair":
+                        wait(rb"^(?:H3_PAIR_READY workers=2|" + marker + rb")\r?\n", start)
+                        if b"H3_PAIR_READY workers=2" not in data[start:].splitlines():
+                            raise RuntimeError("H3 did not acquire both interfaces")
+                        print("QMP send-key shift (emulated modifier only)", flush=True)
+                        request(qmp, "send-key", keys=[{"type": "qcode", "data": "shift"}])
+                        move(qmp, 12, -4)
+                    elif action and action != "reconnect":
                         wait(rb"^(?:H2_USB_READY|" + marker + rb")\r?\n", start)
                         if b"H2_USB_READY" not in data[start:].splitlines():
                             raise RuntimeError("USB broker did not acquire mouse")
@@ -212,7 +221,19 @@ def file_hash(section, name):
     return values[0].decode()
 
 
-def verify(image, output, work, url, hashes):
+def h3tests():
+    found = "H3_DISCOVER keyboard=3 mouse=4 workers=0"
+    clean = "H3 NATIVE PASS workers=0 auto-bind=no"
+    return [
+        ("mk h3usb && echo H3_BUILT; sha1sum -2 256 h3usb", ["H3_BUILT"]),
+        ("./h3usb list && echo H3_LISTED", [found, clean, "H3_LISTED"]),
+        ("./h3usb pair && echo H3_PAIRED", [found, "H3_PAIR_READY workers=2",
+         "H3_MOUSE buttons=0 dx=12 dy=-4", "H3_KEYBOARD keys=0 modifiers=1",
+         "H3_KEYBOARD_RELEASED", clean, "H3_PAIRED"], "pair"),
+        ("cat /dev/usb/ep3.1/ctl /dev/usb/ep4.1/ctl; ps | grep h[23]", [])]
+
+
+def verify(image, output, work, url, hashes, h3=False):
     def fetch(name, digest):
         return (f"hget {url}/{name}.tgz >/tmp/{name}.tgz && sha1sum -2 256 /tmp/{name}.tgz",
                 [digest + "\t/tmp/" + name + ".tgz"])
@@ -239,6 +260,16 @@ def verify(image, output, work, url, hashes):
     setup = [(NETWORK, []), fetch("h2", hashes[1]),
              ("mkdir -p /tmp/src; cd /tmp/src && tar xzf /tmp/h2.tgz && "
               "cd examples/driver-sandbox/h2 && echo H2_UNPACKED", ["H2_UNPACKED"])]
+    extra = [
+        ("mk h3check && echo H3_CHECK_OK; sha1sum -2 256 h3lab",
+         ["PASS H3 class discovery and explicit approval",
+          "PASS H3 four simultaneous grants and reverse collection",
+          "PASS H3 composite detach and stale grant rejection",
+          "PASS H3 healthy peer served while sibling stalled",
+          "PASS H3 exit order, corrupt replies and shutdown",
+          "H3 demo models=2 pointer-workers=2 reverse-collect=ok survivor=ok", "H3_CHECK_OK"]),
+        ("mk h3usb && ! ./h3usb pair && echo H3_NORMAL_DENIED",
+         ["H3 requires a dedicated USB test guest", "H3_NORMAL_DENIED"])] if h3 else []
     normal = session(overlay(work / "normal.qcow2", kernel), output, "native", [
         IDENTITY, *setup,
         ("mk clean && mk check && echo H2_CHECK_OK; sha1sum -2 256 h2lab",
@@ -247,7 +278,7 @@ def verify(image, output, work, url, hashes):
         ("! ./h2lab keyboard 0000040400000000 && echo H2_KEYS_DENIED", ["H2_KEYS_DENIED"]),
         ("./h2lab mouse 02f906 && echo H2_RESTART_OK", ["fixture buttons=2 dx=-7 dy=6", "H2_RESTART_OK"]),
         ("mk h2usb && ! ./h2usb qemu-mouse 4 && echo H2_NORMAL_DENIED",
-         ["H2 requires a dedicated USB test guest", "H2_NORMAL_DENIED"])])
+         ["H2 requires a dedicated USB test guest", "H2_NORMAL_DENIED"]), *extra])
     idle = ("cat /dev/usb/ep4.1/ctl; ps | grep h2", [])
     usb = session(overlay(work / "mouse.qcow2", raw, "raw"), output, "usb", [
         IDENTITY,
@@ -262,16 +293,26 @@ def verify(image, output, work, url, hashes):
         ("sleep 3; cat /dev/usb/ctl; ps | grep h2", []),
         ("sleep 4; cat /dev/usb/ctl", [], "reconnect"),
         ("./h2usb qemu-mouse 4", ["H2_USB_READY", "H2_USB_EVENT buttons=0 dx=-7 dy=6", "H2_USB_CLOSED"], (-7, 6)),
-        idle])
+        idle] + (h3tests() if h3 else []))
+    more = {}
+    if h3:
+        if (len(re.findall(rb"^enabled interrupt r .* idle$", usb[-1], re.M)) != 2 or
+                re.search(rb"\bh[23](?:lab|usb)\b", usb[-1])):
+            raise ValueError("H3 endpoint or worker still active")
+        if normal[-2].splitlines().count(b"H3 NATIVE PASS workers=0 auto-bind=no") != 2:
+            raise ValueError("H3 native test or SDK example incomplete")
+        more = {"native_h3lab": file_hash(normal[-2], "h3lab"),
+                "usb_h3usb": file_hash(usb[-4], "h3usb"),
+                "h3_fixture_workers": 4, "h3_emulated_usb_workers": 2}
     if any(not re.search(rb"^enabled interrupt r .* idle$", section, re.M)
-           for section in (usb[8], usb[10], usb[-1])) or b"H2_USB_READY" in usb[6]:
+           for section in (usb[8], usb[10], usb[15])) or b"H2_USB_READY" in usb[6]:
         raise ValueError("unexpected USB ownership")
     if (b"QEMU USB Keyboard" not in usb[12] or b"QEMU USB Mouse" in usb[12] or
             b"ep4.1" in usb[12] or b"QEMU USB Mouse" not in usb[13]):
         raise ValueError("guest USB enumeration mismatch across unplug")
     if any(re.search(rb"^warning:|^.*: suicide:", stage, re.M) for stage in normal + usb):
         raise ValueError("native compiler warning or process crash")
-    return {"image_sha256": PIN, "source_kernel_tgz": hashes[0], "source_h2_tgz": hashes[1],
+    return {**more, "image_sha256": PIN, "source_kernel_tgz": hashes[0], "source_h2_tgz": hashes[1],
             "kernel_sha256": kernel_sha, "native_h2lab": file_hash(normal[4], "h2lab"),
             "usb_h2lab": file_hash(usb[5], "h2lab"), "usb_h2usb": file_hash(usb[5], "h2usb"),
             "qemu": run("qemu-system-x86_64", "--version").decode().splitlines()[0],
@@ -282,6 +323,7 @@ def verify(image, output, work, url, hashes):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--h3", action="store_true", help="include multi-worker and dual USB checks")
     parser.add_argument("image", type=Path, help="pinned 9front-11952.amd64.qcow2.gz")
     parser.add_argument("output", type=Path, help="fresh directory for evidence")
     args = parser.parse_args()
@@ -292,17 +334,18 @@ def main():
         work = Path(folder)
         web = work / "web"
         web.mkdir()
-        inputs = prepare(web)
+        inputs = prepare(web, args.h3)
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(web))
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
-                result = verify(args.image, args.output, work, f"http://10.0.2.2:{server.server_port}", inputs)
+                result = verify(args.image, args.output, work, f"http://10.0.2.2:{server.server_port}",
+                                inputs, args.h3)
             finally:
                 server.shutdown()
     summary = json.dumps(result, indent=2) + "\n"
     (args.output / "summary.json").write_text(summary)
-    print(summary, "PASS H2 native and QEMU USB tests")
+    print(summary, "PASS", "H2/H3" if args.h3 else "H2", "native and QEMU USB tests")
 
 
 if __name__ == "__main__":
