@@ -11,7 +11,7 @@ The [Core launch contract](TOS1-CORE.md) now includes the Linux
 [L1](TOS1-L1.md) through [L6](TOS1-L6.md), Windows
 [W1](COMPACT-WINDOWS-TOS1-W1.md) through [W6](COMPACT-WINDOWS-TOS1-W6.md),
 macOS [M1](TOS1-M1.md) through [M8](TOS1-M8.md) and terminal
-[T1](TOS1-T1.md) through [T7](TOS1-T7.md) changes. Earlier team reports
+[T1](TOS1-T1.md) through [T8](TOS1-T8.md) changes. Earlier team reports
 describe the entry points available on their original branches.
 
 In an AMD64 guest with a writable home directory, try the following in a
@@ -25,12 +25,17 @@ ryz work save studio
 ryz cmd 'explain count files'
 ryz cmd 'show 1 largest files'
 ryz cmd 'explain create folder Draft and go there'
+ryz cmd 'explain create file notes.txt with text "Hello" and rename file notes.txt to draft.txt'
 ryz work use studio
 ```
 
 A chain can join up to eight English commands. A syntax error prevents the
 whole chain from running. A failed step stops later steps and preserves
 earlier changes. Remove `explain` to run the previewed line.
+Use `help files` in `ryz shell` for file creation, same-folder renames,
+copying and file details. In these English commands, use a fresh name
+for the destination. On 9front, a concurrent rename also depends on
+the file server's collision handling.
 
 Linux job control uses the [L5 private terminal](TOS1-L5.md) when a caller
 supplies the event source. The default launcher leaves host input disconnected.
@@ -94,6 +99,6 @@ python3 -m unittest discover -s tests -p 'test_compact_windows_w*_tos1_*.py' -v
 Use byacc for rc. Follow [L4](TOS1-L4.md), [L5](TOS1-L5.md) and [M5](TOS1-M5.md) for
 the pinned Linux and macOS host fixtures. The Phase 3 workflow builds
 the kernel and tools in QEMU. Its `u1_jq.py` check requires the terminal
-T3/T5/T6/T7 markers, both PE modes, rejection of 65,537 bytes on each
+T3/T5/T6/T7/T8 markers, both PE modes, rejection of 65,537 bytes on each
 platform, byte-exact snapshot and live pipeline results and a clean subsequent launch.
 It retains the existing W10/W11 graphics, K1 grants and Q9 checks.

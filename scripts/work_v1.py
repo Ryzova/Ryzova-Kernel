@@ -9,7 +9,7 @@ from work_gui import INITIAL
 from compact_windows_w2 import pe
 from phase9_shell import DIGEST as BUSYBOX_SHA
 
-TERMINAL_FIXTURES = (3, 5, 6, 7)
+TERMINAL_FIXTURES = (3, 5, 6, 7, 8)
 
 
 def integration_checks(files, url, out):
