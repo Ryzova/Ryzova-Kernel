@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: GPL-3.0-only
+</$objtype/mkfile
+
+USB=../../../sys/src/cmd/nusb/lib
+PORT=../../../sys/src/9/port
+CFLAGS=$CFLAGS -I$USB -I$PORT -I.. -DH2_TEST
+OFILES=native.$O session.$O checks.$O fixture.$O hid.$O m1class.$O ryzovadrvmatch.$O
+HEADERS=h2.h isolate9.h ../worker.h $USB/m1class.h $PORT/ryzovadrvmatch.h
+
+default:V: h2lab
+
+h2lab: $OFILES
+	$LD -o $target $prereq
+
+%.$O: %.c $HEADERS
+	$CC $CFLAGS $stem.c
+
+hid.$O: ../hid.c $HEADERS
+	$CC $CFLAGS ../hid.c
+
+m1class.$O: $USB/m1class.c $USB/m1class.h
+	$CC $CFLAGS $USB/m1class.c
+
+ryzovadrvmatch.$O: $PORT/ryzovadrvmatch.c $PORT/ryzovadrvmatch.h
+	$CC $CFLAGS $PORT/ryzovadrvmatch.c
+
+check:V: h2lab
+	./h2lab
+	./h2lab mouse 0105fe
+	./h2lab keyboard 0200040500000000
+
+clean:V:
+	rm -f $OFILES h2lab h2usb usbmain.$O qemumouse.$O dev.$O dump.$O parse.$O
+
+# The test broker links the existing USB library sources locally. Its
+# fixed child ./h2lab never links the device-handling code.
+usbmain.$O: native.c $HEADERS
+	$CC $CFLAGS -DH2_QEMU -o $target native.c
+
+qemumouse.$O: qemumouse.c $USB/usb.h $HEADERS
+	$CC $CFLAGS qemumouse.c
+
+dev.$O: $USB/dev.c $USB/usb.h
+	$CC $CFLAGS $USB/dev.c
+
+dump.$O: $USB/dump.c $USB/usb.h
+	$CC $CFLAGS $USB/dump.c
+
+parse.$O: $USB/parse.c $USB/usb.h $USB/m1class.h
+	$CC $CFLAGS $USB/parse.c
+
+USBFILES=usbmain.$O qemumouse.$O dev.$O dump.$O parse.$O session.$O checks.$O fixture.$O hid.$O m1class.$O ryzovadrvmatch.$O
+h2usb: h2lab $USBFILES
+	$LD -o $target $USBFILES
