@@ -7,8 +7,8 @@ function quote(s) {
 function fail() { bad=1; exit 1 }
 function addword() {
     if (started) {
-        kind[++n]="word"; word[n]=value
-        value=""; started=0
+        kind[++n]="word"; word[n]=value; plain[n]=!literal
+        value=""; started=literal=0
     }
 }
 function variable(   name,t,k) {
@@ -24,7 +24,7 @@ function variable(   name,t,k) {
     if (name !~ /^[A-Za-z_][A-Za-z0-9_]*$/) fail()
     t=ENVIRON["ryzt_" name]
     if (t ~ /[\r\n]/) fail()
-    value=value t; started=1
+    value=value t; started=literal=1
 }
 function scan(   c,k) {
     for (i=1; i<=length(line); i++) {
@@ -34,7 +34,7 @@ function scan(   c,k) {
             if (delim==c) delim=""
             else if (!delim) delim=c
             else value=value c
-            started=1; continue
+            started=literal=1; continue
         }
         if (delim!=q && ((win && c=="%") || (!win && c=="$"))) { variable(); continue }
         if (!delim && (c=="|" || c==">" || c=="<")) {
@@ -64,6 +64,7 @@ function question(s,    example) {
         else if (dialect=="linux" || dialect=="macos") example="cat notes.txt"
         else example="read file notes.txt"
     } else if (s=="copy a file") example="copy notes.txt to backup.txt"
+    else if (s=="chain commands") example="create folder Project and go to Project"
     else if (s=="create a folder" || s=="make a folder") example="create folder \"Project A\""
     else if (s=="change folders" || s=="change directory") example="go to \"Project A\""
     else if (s=="list files" || s=="show files") example="show all files"
@@ -89,14 +90,17 @@ function question(s,    example) {
 # compiled command in preview mode, even if a later stage has no annotation.
 function effect(message,code) {
     if (preview) {
+        if (nextnote) {
+            message="If successful, " tolower(substr(message,1,1)) substr(message,2)
+            nextnote=0
+        }
         notes=notes " " message
-        if (length(notes)>1024) fail()
+        if (length(notes)>(chaining ? 2048 : 1024)) fail()
     }
     return code
 }
 function profile(s) { return s ~ /^(native|linux|windows|macos|macintosh)$/ }
-# Normally rc validates the workspace arguments. A preview never calls rc's
-# workspace dispatcher, so check the supported forms without opening a record.
+# Validate previews and every step of a chain without opening any records.
 function worknote(action,first,last,fold,    name,option,p) {
     if (action=="list" && first>last) return effect("List saved workspaces.")
     name=word[first]
@@ -146,7 +150,7 @@ function workspace(   verb,noun,cmd,j,action) {
         if (kind[j]!="word") fail()
         cmd=cmd " " quote(j==3 ? word[j] : tolower(word[j]))
     }
-    if (preview) worknote(action,3,n,1)
+    if (preview || chaining) worknote(action,3,n,1)
     return cmd
 }
 # Compare only a candidate verb with a fixed keyword. Stop after one edit.
@@ -237,7 +241,7 @@ function searchphrase(action,    p,type,mode,term,cmp,bytes,cmd,msg) {
     cmd="ryz-search " quote(action) " " quote(type) " " quote(mode) " " quote(term)
     return effect(msg " Search up to 16 levels.",cmd " " quote(cmp) " " quote(bytes))
 }
-# English phrases occupy a whole line. Keep legacy dialect commands, including
+# English phrases occupy a whole step. Keep legacy dialect commands, including
 # Windows copy SRC DST and set NAME=value, on their usual parsing path.
 function phrase(    j,v,w,x,y) {
     v=tolower(word[1]); w=tolower(word[2]); x=tolower(word[3]); y=tolower(word[4])
@@ -252,9 +256,12 @@ function phrase(    j,v,w,x,y) {
     if (v=="count" || (v=="find" && (w=="files" || w=="folders")) ||
         (v=="show" && (w=="largest" || w ~ /^[0-9]+$/))) return searchphrase(v)
     if (n==2 && v=="help" && w=="search") return effect("Show file search help.","ryz-search-help")
+    if (n==2 && v=="help" && w=="chains") return effect("Show command chain help.","ryz-chains")
     if (n==2 && v=="help" && w=="commands") return effect("Show command help.","ryz help cmd")
     if (n==2 && v=="help" && w=="questions") return effect("Show example questions.","ryz-questions")
     if (n==3) {
+        if (chaining && v=="where" && w=="am" && x=="i")
+            return effect("Show the current directory, workflow and build target.","ryz-work-here")
         if (v=="create" && w=="folder") return effect("Create a directory.","/bin/mkdir " path(word[3]))
         if (v=="read" && w=="file") return effect("Read a file to standard output.","/bin/cat " path(word[3]))
         if (v=="go" && w=="to") return effect("Change the current directory.","cd " path(word[3]) " || status=directory")
@@ -264,7 +271,7 @@ function phrase(    j,v,w,x,y) {
             return effect("Find an exact file name up to 16 levels deep.","ryz-find-file " quote(word[3]))
         }
         if (v=="use" && x=="commands") {
-            if (preview && !profile(w)) fail()
+            if ((preview || chaining) && !profile(w)) fail()
             return effect("Change only the command workflow.","ryz workflow " quote(w))
         }
         if (v=="show" && w=="available" && x=="tools") return effect("Check which terminal tools are installed.","ryz-tools")
@@ -273,10 +280,50 @@ function phrase(    j,v,w,x,y) {
     if (n==4 && v=="show" && w=="my" && x=="current" && y=="workspace")
         return effect("Show the current directory, workflow and build target.","ryz-work-here")
     if (n==5 && v=="set" && w=="build" && x=="target" && y=="to") {
-        if (preview && !profile(tolower(word[5]))) fail()
+        if ((preview || chaining) && !profile(tolower(word[5]))) fail()
         return effect("Change only the build target.","ryz target " quote(tolower(word[5])))
     }
-    return preview ? "" : suggestion(v,w)
+    return (preview || chaining) ? "" : suggestion(v,w)
+}
+# Only a bare "and VERB" separates steps. A name such as "and" and the
+# conjunction in "ending with .txt and larger than 1 KB" remain operands.
+function chainverb(p) {
+    return plain[p] && tolower(word[p]) ~ /^(create|go|copy|read|show|find|count|save|switch|use|set|list|help|where)$/
+}
+function chain(    p,steps,k,first,folder,cmd,out) {
+    if (!chainverb(1)) return ""
+    for (p=1;p<=n;p++) {
+        if (kind[p]!="word") return ""
+        if (p>=3 && p<n && plain[p] && tolower(word[p])=="and" && chainverb(p+1)) {
+            if (++steps>=8) fail()
+            cut[steps]=p
+        }
+    }
+    if (!steps) return ""
+    chaining=1
+    cut[++steps]=n+1
+    for (p=1;p<=n;p++) original[p]=word[p]
+    first=1
+    for (k=1;k<=steps;k++) {
+        # Reuse the single-phrase parsers, keeping all syntax checks ahead
+        # of evaluation. Never fall back to a dialect command in a chain.
+        for (p=1;p<=n;p++) delete word[p]
+        n=0
+        for (p=first;p<cut[k];p++) word[++n]=original[p]
+        first=cut[k]+1
+        if (n==2 && tolower(word[1])=="go" && tolower(word[2])=="there") {
+            if (!length(folder)) fail()
+            word[2]="to"; word[++n]=folder
+        }
+        nextnote=k>1
+        cmd=workspace()
+        if (!length(cmd)) cmd=phrase()
+        if (!length(cmd)) fail()
+        folder=(tolower(word[1])=="create" ? word[3] : "")
+        # Braces group a step's own error handler in the current rc shell.
+        out=out (k>1 ? " && " : "") "{ " cmd " }"
+    }
+    return out
 }
 function command(   v,first,count,cmd,j,endopts,name,k,a) {
     if (kind[pos]!="word") fail()
@@ -344,11 +391,13 @@ BEGIN { q=sprintf("%c",39); win=(dialect=="windows") }
         for (j=1;j<n;j++) {
             word[j]=word[j+1]
             kind[j]=kind[j+1]
+            plain[j]=plain[j+1]
         }
-        delete word[n]; delete kind[n]; n--
+        delete word[n]; delete kind[n]; delete plain[n]; n--
         if (!n) fail()
     }
-    result=workspace()
+    result=chain()
+    if (!length(result)) result=workspace()
     if (!length(result)) result=phrase()
     if (length(result)) next
     pos=1
