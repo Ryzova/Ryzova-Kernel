@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef RYZ_PAGED_RUNNER_H
 #define RYZ_PAGED_RUNNER_H
-#include "paged_abi.h"
+#include "paged_tasks.h"
 #ifndef RYZ_PLAN9
 #include <errno.h>
 #endif
@@ -99,11 +99,9 @@ static int
 paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *input)
 {
     PgPool pool;
-    PgSpace space;
+    PgTask *root;
     RyzPagedInput stream;
     PgSnapshot *snapshot=NULL;
-    RyzLinuxProcess *process;
-    RyzLinuxMemory mem;
     RyzVmResult result;
     RyzElf64Source src;
     RyzElf64Plan plan;
@@ -143,22 +141,20 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
     n=src.length>RYZ_PAGE?RYZ_PAGE:(size_t)src.length;
     memset(&pool,0,sizeof pool);
     pool.limit=mib*(1048576/RYZ_PAGE);
-    memset(&mem,0,sizeof mem);
     memset(&result,0,sizeof result);
     result.instruction_limit=16777216;
-    process=malloc(sizeof *process);
-    if(process && read_segment(&fd,0,header,n) &&
+    root=malloc(sizeof *root);
+    if(root)memset(root,0,sizeof *root);
+    if(root && read_segment(&fd,0,header,n) &&
        ryz_elf64_plan_paged(header,n,src.length,&plan)==RYZ_ELF_OK &&
-       pg_init(&space,&pool,&plan,&src)){
-        memset(process,0,sizeof *process);
-        process->write_output=out;
-        process->ns.pid=process->ns.uid=process->ns.gid=PG_ID;
-        process->job_call=pg_process_call;
-        process->job_context=&space;
-        mem.pager=&space;
-        mem.paged_input=input;
-        mem.transfer=pg_transfer;
-        sp=pg_stack(&space,argc-3,argv+3,header,&plan);
+       pg_init(&root->space,&pool,&plan,&src)){
+        root->process.write_output=out;
+        root->process.ns.pid=root->process.ns.uid=root->process.ns.gid=PG_ID;
+        root->process.parent_pid=1;
+        root->memory.pager=&root->space;
+        root->memory.paged_input=input;
+        root->memory.transfer=pg_transfer;
+        sp=pg_stack(&root->space,argc-3,argv+3,header,&plan);
         if(sp && !input && !strcmp(argv[1],"--paged-stdin")){
             snapshot=pg_capture();
             if(!snapshot)sp=0;
@@ -166,15 +162,23 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
                 stream.context=snapshot;
                 stream.read_input=pg_snapshot_read;
                 stream.finite=1;
-                mem.paged_input=&stream;
+                root->memory.paged_input=&stream;
             }
         }
-        if(sp)status=ryz_cpu_run(process,&mem,plan.entry,sp,&result);
+        if(sp)status=pg_schedule(root,plan.entry,sp,&result);
         free(snapshot);
-        pg_drop(&space);
+        pg_drop(&root->space);
     }
-    free(process);
+    free(root);
     close(fd);
+    if(result.forks){
+#ifdef RYZ_PLAN9
+        fprint(2,"WORK_PAGED_TASKS forks=%ud peak=%ud copies=%ud waits=%ud live_pages=%ud\n",
+#else
+        fprintf(stderr,"WORK_PAGED_TASKS forks=%u peak=%u copies=%u waits=%u live_pages=%u\n",
+#endif
+                result.forks,result.peak_tasks,pool.copies,result.blocked_syscalls,pool.live);
+    }
 #ifdef RYZ_PLAN9
     fprint(2,"WORK_PAGED status=%d peak_pages=%ud faults=%ud evictions=%ud steps=%ud\n",
 #else

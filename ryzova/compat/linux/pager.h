@@ -29,7 +29,9 @@ struct PgSpace {
     RyzElf64Source source;
     /* Immutable image, stack, heap, then private maps in address order. */
     RyzElf64Segment ranges[RYZ_ELF64_MAX_LOAD+2+PG_ANON_MAX];
-    unsigned count,buckets,hand,heap;
+    unsigned count,buckets,hand,heap,resident;
+    /* Indexed like ranges, only meaningful on anonymous mappings. */
+    unsigned char advice[RYZ_ELF64_MAX_LOAD+2+PG_ANON_MAX];
     uint64_t brk,ceiling;
     PgSlot **table;
 };
@@ -76,6 +78,7 @@ pg_remove(PgSpace *s,PgSlot **link)
 {
     PgSlot *slot=*link;
     *link=slot->next;
+    s->resident--;
     if(!--slot->frame->refs){
         free(slot->frame);
         s->pool->live--;
@@ -103,6 +106,7 @@ ryz_pg_clone(PgSpace *dst,PgSpace *src)
     unsigned i;
     if(dst==src || !src->table)return 0;
     *dst=*src;
+    dst->resident=0;
     dst->table=malloc(src->buckets*sizeof *dst->table);
     if(!dst->table)return 0;
     memset(dst->table,0,src->buckets*sizeof *dst->table);
@@ -114,6 +118,7 @@ ryz_pg_clone(PgSpace *dst,PgSpace *src)
             q->frame->refs++;
             q->next=dst->table[i];
             dst->table[i]=q;
+            dst->resident++;
         }
     }
     return 1;
@@ -174,6 +179,7 @@ pg_fault(PgSpace *s,RyzElf64Segment *r,uint64_t page,int writing,uint64_t lo,uin
         slot->address=page;
         slot->next=s->table[i];
         s->table[i]=slot;
+        s->resident++;
         s->pool->faults++;
     }
     slot->frame=f;

@@ -66,6 +66,7 @@ typedef struct RyzCpu {
     int repeat,operand16;
     uint64_t paged_frames[8],paged_thread_signals;
     unsigned int paged_depth,paged_bytes;
+    unsigned int paged_exit_signal,paged_child_pid,paged_child_status;
     unsigned int rex,rex_present,size;
     int fault;
     RyzLinuxMemory *m;
@@ -78,6 +79,7 @@ typedef struct RyzCpu {
 #define RYZ_CPU_MOVED 10
 void ryz_cpu_init(RyzCpu *,RyzLinuxProcess *,RyzLinuxMemory *,uint64_t,uint64_t,RyzVmResult *);
 int ryz_cpu_tick(RyzCpu *);
+int ryz_cpu_paged_child(RyzCpu *,unsigned,unsigned,int *,int *);
 int ryz_cpu_slice(RyzCpu *,unsigned int *,uint64_t *);
 int ryz_prepare_job(const unsigned char *,size_t,unsigned char *,size_t,const RyzProcessArgs *,RyzLinuxWorld *,RyzLinuxMemory *,uint64_t *,uint64_t *);
 int ryz_prepare_segments(const unsigned char *,size_t,const RyzElf64Source *,

@@ -10,7 +10,7 @@ HFILES=$HFILES terminal.h terminal_io.h
 CFLAGS=$CFLAGS -DRYZ_PLAN9
 HFILES=$HFILES x87.h
 
-HFILES=$HFILES paged_shell.h
+HFILES=$HFILES paged_shell.h paged_tasks.h
 </sys/src/cmd/mkone
 
 syscall.$O: syscall_events.h

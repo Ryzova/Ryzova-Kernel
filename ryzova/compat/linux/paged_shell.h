@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Single-task AMD64 signal delivery. No host process, path or fd lookups. */
+/* Per-task AMD64 signal delivery. No host process, path or fd lookups. */
 #ifndef RYZ_PAGED_SHELL_H
 #define RYZ_PAGED_SHELL_H
 #define PG_UNMASKABLE ((UINT64_C(1)<<8)|(UINT64_C(1)<<18))
@@ -68,8 +68,7 @@ static int64_t pg_mask(Cpu *c)
     return 0;
 }
 
-/* Only the current synthetic PID/TID exists. Standard signals coalesce.
- * A stopped task cannot be resumed by a second task in this profile. */
+/* Explicit sends remain self-only. Standard signals coalesce. */
 static int64_t pg_raise(Cpu *c,uint64_t sig,int thread)
 {
     uint64_t bit;
@@ -80,6 +79,7 @@ static int64_t pg_raise(Cpu *c,uint64_t sig,int thread)
     if(!(c->p->generated_signals&bit) &&
        !pg_ignored((unsigned)sig,pg_word(RYZ_ACTION(c->p,sig-1)))){
         c->p->generated_signals|=bit;
+        if(sig==17)c->paged_child_pid=0;
         if(thread)c->paged_thread_signals|=bit;
         else c->paged_thread_signals&=~bit;
     }
@@ -104,6 +104,7 @@ static int pg_deliver(Cpu *c)
     p->generated_signals&=~bit;
     if(pg_ignored(sig,handler))return RYZ_VM_OK;
     if(!handler){
+        c->paged_exit_signal=sig;
         p->exited=1;p->exit_status=(uint8_t)(128+sig);
         return RYZ_VM_OK;
     }
@@ -122,6 +123,13 @@ static int pg_deliver(Cpu *c)
     pg_put(info,sig);
     if(c->paged_thread_signals&bit)pg_put(info+8,UINT32_C(0xfffffffa)); /* SI_TKILL */
     pg_put(info+16,pg_pid(c)|((uint64_t)(p->ns.uid?p->ns.uid:1000U)<<32));
+    if(sig==17 && c->paged_child_pid){
+        unsigned status=c->paged_child_status;
+        pg_put(info+8,(status&127)?2:1); /* CLD_KILLED or CLD_EXITED */
+        pg_put(info+16,c->paged_child_pid|((uint64_t)p->ns.uid<<32));
+        pg_put(info+24,(status&127)?(status&127):(status>>8));
+        c->paged_child_pid=0;
+    }
     pg_put(fx,0x37f);pg_put(fx+24,UINT64_C(0x0000ffff00001f80));
 #ifdef RYZ_X87_DEFAULT
     pg_put(fx,c->x87.control|((uint64_t)((c->x87.top<<11)|c->x87.condition)<<16)|
@@ -143,6 +151,39 @@ static int pg_deliver(Cpu *c)
     c->r[4]=sp;c->r[7]=sig;c->r[6]=sp+312;c->r[2]=sp+8;c->r[0]=0;
     c->flags&=~UINT64_C(0x500);c->cur=handler;
     return RYZ_VM_OK;
+}
+
+/* Child exit occurs between slices. Complete a matching wait before
+ * delivering SIGCHLD. An unrelated, caught signal can interrupt a wait. */
+int ryz_cpu_paged_child(RyzCpu *c,unsigned pid,unsigned status,int *waiting,int *reap)
+{
+    unsigned char *action=RYZ_ACTION(c->p,16);
+    uint64_t handler=pg_word(action),flags=pg_word(action+8),bit=UINT64_C(1)<<16;
+    int match=*waiting==-1 || *waiting==(int)pid;
+    int rv;
+    *reap=handler==1 || (flags&2); /* SIG_IGN or SA_NOCLDWAIT */
+    if(match)*waiting=0;
+    if(pg_ignored(17,handler))return RYZ_VM_OK;
+    if(!(c->p->generated_signals&bit)){
+        c->p->generated_signals|=bit;
+        c->paged_thread_signals&=~bit;
+        c->paged_child_pid=pid;
+        c->paged_child_status=status;
+    }
+    if(match || (c->p->signal_mask&bit))return RYZ_VM_OK;
+    if(*waiting){
+        *waiting=0;
+        if(!(flags&0x10000000U)){ /* No SA_RESTART */
+            c->ip=c->r[1]=c->cur;
+            c->r[11]=c->flags;
+            c->r[0]=(uint64_t)-4;
+            c->result->syscall_count++;
+        }
+    }
+    c->cur=c->ip;
+    rv=pg_deliver(c);
+    c->ip=c->cur;
+    return rv;
 }
 
 static int pg_return(Cpu *c)
@@ -237,7 +278,11 @@ static int pg_shell_call(Cpu *c)
         if(!pg_copy(c,c->r[7],name,sizeof name,RYZ_WRITE))answer=-14;
         break;
     }
-    case 110:answer=1;break; /* Synthetic parent, no host pid. */
+    case 110:answer=c->p->parent_pid?c->p->parent_pid:1;break;
+    case 61:
+        state=guest_syscall(c);
+        if(state!=RYZ_VM_OK)return state;
+        return pg_deliver(c);
     case 79: /* The virtual root is the only working directory. */
         if(!c->r[6])answer=-22;
         else if(c->r[6]<2)answer=-34;

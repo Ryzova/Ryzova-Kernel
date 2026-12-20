@@ -132,7 +132,7 @@ class PagedShell(unittest.TestCase):
                               'cmpw $47,area\njne fail\n' + call(63, 'area+8180', expect=-14) +
                               call(63, 'area+4000', expect=0) +
                               'cmpl $0x756e694c,area+4000\njne fail\ncmpb $120,area+4260\njne fail'))
-        for nr in [2, 41, 57, 59, 257]:
+        for nr in [2, 41, 56, 58, 59, 257, 435]:
             self.check(self.probe(call(nr)), status=5)
 
     def test_input_is_explicit_and_preflighted(self):
