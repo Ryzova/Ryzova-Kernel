@@ -6,6 +6,9 @@
 #include "usb.h"
 #include "h3.h"
 #include "qemu.h"
+#ifdef H5_RUNTIME
+#include "../h5/h5.h"
+#endif
 
 typedef struct Input Input;
 struct Input {
@@ -77,7 +80,11 @@ claim(Input *d)
 	}else if(protocol != 0)
 		return 0;
 	d->port.boot = 1;
+#ifdef H5_RUNTIME
+	d->handle = h5usbopen(&d->port);
+#else
 	d->handle = h3open(&d->port, 1);
+#endif
 	return d->handle != 0;
 }
 

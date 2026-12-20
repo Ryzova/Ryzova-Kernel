@@ -109,7 +109,11 @@ h2start(unsigned kind, int *fd)
 		if(dup(p[1], 0) != 0)
 			_exits("pipe");
 		/* Only a fixed lab binary in the trusted build directory. */
+#ifdef H5_RUNTIME
+		execl("./h5worker", "h5worker", "worker", mode, nil);
+#else
 		execl("./h2lab", "h2lab", "worker", mode, nil);
+#endif
 		_exits("exec");
 	}
 	close(p[1]);
@@ -198,6 +202,10 @@ main(int argc, char **argv)
 
 	if(!atnotify(note, 1) || !h3main(argc, argv) || unaccounted)
 		sysfatal("H3 broker rejected");
+#ifdef H5_RUNTIME
+	if(timeouts != (argc == 1))
+		sysfatal("unexpected H5 timeout count");
+#endif
 	for(i = 0; i < H2Slots; i++)
 		if(children[i].pid)
 			sysfatal("H3 worker left over");
@@ -205,9 +213,11 @@ main(int argc, char **argv)
 	exits(nil);
 #else
 #ifndef H2_QEMU
-	int p[2];
 	char *s;
+#ifndef H5_RUNTIME
+	int p[2];
 	H2Event e;
+#endif
 
 	if(argc == 3 && strcmp(argv[1], "worker") == 0){
 		s = argv[2];
@@ -226,6 +236,9 @@ main(int argc, char **argv)
 		_exits(h2worker(s[0]-'0') ? nil : "worker");
 	}
 #endif
+#ifdef H5_RUNTIME
+	sysfatal("H5 worker requires a broker");
+#else
 	if(!atnotify(note, 1))
 		sysfatal("H2 note setup");
 #ifdef H2_QEMU
@@ -262,6 +275,7 @@ main(int argc, char **argv)
 	close(p[1]);
 	print("H2 NATIVE PASS fixtures-only hardware-verified=no auto-bind=no\n");
 	exits(nil);
+#endif
 #endif
 #endif
 }

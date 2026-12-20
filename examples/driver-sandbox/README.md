@@ -8,6 +8,8 @@ guest tests and opt-in QEMU mouse exercise. See the
 leases, and a paired QEMU keyboard and mouse test. The
 [H4 package registry](h4/README.md) adds data-only driver profiles,
 automatic class matching and explicit installation and session approvals.
+The [H5 runtime](h5/README.md) runs bounded event transformations in isolated
+workers and tests explicit restart and emulated USB input.
 
 This example tests whether two device models can share one decoder, while
 separate workers limit the effect of a bad report or a failed decoder. It

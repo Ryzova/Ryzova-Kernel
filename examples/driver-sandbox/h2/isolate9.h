@@ -63,7 +63,12 @@ h2isolate(void)
 	if(access("#c/drivers", AEXIST) == 0 || access("#d", AEXIST) == 0 ||
 	   access("#e", AEXIST) == 0 || access("#p", AEXIST) == 0 ||
 	   access("#u/usb", AEXIST) == 0 || access("/dev/usb", AEXIST) == 0 ||
-	   access("/bin/rc", AEXIST) == 0 || access("./h2lab", AEXIST) == 0 ||
+	   access("/bin/rc", AEXIST) == 0 ||
+#ifdef H5_RUNTIME
+	   access("./h5worker", AEXIST) == 0 ||
+#else
+	   access("./h2lab", AEXIST) == 0 ||
+#endif
 	   pipe(p) >= 0)
 		return 0;
 	return 1;

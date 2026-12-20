@@ -3,6 +3,19 @@
 #include <u.h>
 #include <libc.h>
 #include "h4.h"
+#ifdef H5_RUNTIME
+#include "../h5/h5.h"
+
+static H5Program motion;
+static H5Program counts = {{H5Version, Keyboard, 2, 1, H5Pass}};
+
+/* Keep the release check on unmodified keyboard counts. */
+unsigned
+h5usbopen(H2Port *port)
+{
+	return h5launch(port, h3probe(port) == Pointer ? &motion : &counts);
+}
+#endif
 
 static H4Registry registry;
 static char **approval;
@@ -33,9 +46,17 @@ h3main(int argc, char **argv)
 {
 	int pair, ok;
 
+#ifdef H5_RUNTIME
+	pair = argc == 6 && !strcmp(argv[1], "pair");
+	if(!pair || !h5load(&motion, argv[4], argv[5]) || !h5valid(&motion, Pointer)){
+		print("H5_DENIED invalid module or approval\n");
+		return 0;
+	}
+#else
 	pair = argc == 4 && !strcmp(argv[1], "pair");
 	if(!pair && !(argc == 2 && !strcmp(argv[1], "scan")))
 		return 0;
+#endif
 	approval = pair ? argv+2 : nil;
 	if(!h4lock(&registry)){
 		print("H4_DENIED registry missing, busy or invalid\n");

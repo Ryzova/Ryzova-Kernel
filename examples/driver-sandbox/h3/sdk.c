@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "h3.h"
+#ifdef H5_RUNTIME
+#include "../h5/h5.h"
+#endif
 
 #ifndef H3_BROKER
 #error H3 requires the multi-worker process adapter
@@ -130,3 +133,33 @@ h3shutdown(void)
 {
 	return release(0);
 }
+
+#ifdef H5_RUNTIME
+int
+h5live(unsigned handle)
+{
+	return lookup(handle) != 0;
+}
+
+/* Internal transport for trusted H5 callers, after explicit approval. */
+unsigned
+h5launch(H2Port *port, H5Program *program)
+{
+	H2Lease *l;
+	unsigned handle;
+	unsigned char ack[2];
+
+	if(!h5valid(program, h3probe(port)))
+		return 0;
+	handle = h3open(port, 1);
+	l = lookup(handle);
+	if(!l)
+		return 0;
+	if(!h2send(l->fd, program->bytes, H5Frame) || !h2recv(l->fd, ack, 2) ||
+	   ack[0] != 'o' || ack[1] != 'k'){
+		h3close(handle);
+		return 0;
+	}
+	return handle;
+}
+#endif

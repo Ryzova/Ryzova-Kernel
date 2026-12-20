@@ -1,6 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Lab policy for fixture and emulated HID reports. No automatic binding. */
 #include "h2.h"
+#ifdef H5_RUNTIME
+#include "../h5/h5.h"
+#define Greeting "h5rdy"
+#else
+#define Greeting "ready"
+#endif
 
 static Rzdrvrule rules[] = {
 	{RzbusUsb, RzruleClassProtocol, 0, 0, 3, 1, Keyboard, 0, 65535},
@@ -77,7 +83,7 @@ h2grant(H2Lease *l, H2Port *p, int approved)
 	l->pending = 0;
 	l->generation++;
 	if(!h2recv(fd, ready, H2Ready) ||
-	   !equal(ready, (unsigned char*)"ready", H2Ready)){
+	   !equal(ready, (unsigned char*)Greeting, H2Ready)){
 		h2drop(l, l->generation);
 		return 0;
 	}
@@ -177,6 +183,10 @@ h2worker(unsigned kind)
 {
 	unsigned char in[Tag+MaxReport], out[H2Reply];
 	int i, n;
+#ifdef H5_RUNTIME
+	H5Program program;
+	int left, fuel;
+#endif
 
 	if((kind != Pointer && kind != Keyboard) || !h2isolate())
 		return 0;
@@ -184,8 +194,16 @@ h2worker(unsigned kind)
 	if(fault == Fsetup)
 		return 0;
 #endif
-	if(!h2send(0, (unsigned char*)"ready", H2Ready))
+	if(!h2send(0, (unsigned char*)Greeting, H2Ready))
 		return 0;
+#ifdef H5_RUNTIME
+	/* Load one verified module after the worker has dropped device access. */
+	if(!h2recv(0, program.bytes, H5Frame) || !h5valid(&program, kind) ||
+	   !h2send(0, (unsigned char*)"ok", 2))
+		return 0;
+	left = program.bytes[2];
+	fuel = H5Fuel;
+#endif
 	n = width(kind);
 	while(h2recv(0, in, Tag+n)){
 		for(i = 0; i < Tag; i++)
@@ -193,6 +211,14 @@ h2worker(unsigned kind)
 		out[Tag] = kind;
 		if(!decode(kind, in+Tag, n, out+Tag+1))
 			return 0;
+#ifdef H5_RUNTIME
+		if(!left || fuel < program.bytes[3])
+			return 0;
+		left--;
+		fuel -= program.bytes[3];
+		if(!h5execute(&program, kind, out+Tag+1))
+			return 0;
+#endif
 #ifdef H2_TEST
 		switch(fault){
 		case Fexit: return 0;

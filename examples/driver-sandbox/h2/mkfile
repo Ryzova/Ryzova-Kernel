@@ -30,6 +30,8 @@ check:V: h2lab
 	./h2lab keyboard 0200040500000000
 
 clean:V:
+	rm -f h5lab h5worker h5usb h5main.$O h5worker.$O h5usbmain.$O h5pair.$O h5usb.$O
+	rm -f h5lab.$O h5check.$O h5runtime.$O h5sdk.$O h5module.$O h5vm.$O h5session.$O
 	rm -f h4pkg h4usb h4manifest.$O h4store.$O h4pkg.$O h4pair.$O h4usb.$O
 	rm -f $OFILES h2lab h2usb usbmain.$O qemumouse.$O dev.$O dump.$O parse.$O
 	rm -f h3lab h3usb h3sdk.$O h3main.$O h3check.$O h3example.$O h3usbmain.$O h3pair.$O
@@ -115,3 +117,63 @@ h4usb.$O: $H4/usb.c $H4HEADERS
 H4USB=h3usbmain.$O h4pair.$O h4usb.$O qemumouse.$O dev.$O dump.$O parse.$O
 h4usb: h2lab $H4USB $H4FILES $H3FILES
 	$LD -o $target $H4USB $H4FILES $H3FILES
+
+# H5 has a distinct handshake. Never mix its worker with H2-H4 brokers.
+H5=../h5
+H5FLAGS=$H4FLAGS -I$H5 -DH5_RUNTIME -DH5_NATIVE
+H5HEADERS=$H5/h5.h $H4HEADERS
+H5CORE=h5session.$O h5vm.$O checks.$O hid.$O m1class.$O ryzovadrvmatch.$O
+H5COMMON=h5sdk.$O h5module.$O $H5CORE $H4FILES
+H5LAB=h5main.$O h5check.$O h5lab.$O h5runtime.$O
+H5USB=h5usbmain.$O h5pair.$O h5usb.$O qemumouse.$O dev.$O dump.$O parse.$O
+
+h5worker.$O: native.c $H5HEADERS
+	$CC $CFLAGS -DH5_RUNTIME -o $target native.c
+
+h5session.$O: session.c $H5HEADERS
+	$CC $H5FLAGS -o $target session.c
+
+h5vm.$O: $H5/vm.c $H5HEADERS
+	$CC $H5FLAGS -o $target $H5/vm.c
+
+h5worker: h5worker.$O $H5CORE
+	$LD -o $target $prereq
+
+h5main.$O: native.c $H5HEADERS
+	$CC $H5FLAGS -o $target native.c
+
+h5sdk.$O: $H3/sdk.c $H5HEADERS
+	$CC $H5FLAGS -o $target $H3/sdk.c
+
+h5module.$O: $H5/module.c $H5HEADERS
+	$CC $H5FLAGS -o $target $H5/module.c
+
+h5check.$O: $H5/check.c $H5HEADERS
+	$CC $H5FLAGS -o $target $H5/check.c
+
+h5lab.$O: $H5/lab.c $H5HEADERS
+	$CC $H5FLAGS -o $target $H5/lab.c
+
+h5runtime.$O: $H5/runtime.c $H5HEADERS
+	$CC $H5FLAGS -o $target $H5/runtime.c
+
+h5lab: h5worker $H5LAB $H5COMMON
+	$LD -o $target $H5LAB $H5COMMON
+
+h5check:V: h5lab
+	./h5lab
+	./h5lab inspect ../h5/modules/rotate.rzmod
+	./h5lab run ../h5/modules/rotate.rzmod 01020403020405 0105fe
+	./h5lab run ../h5/modules/private.rzmod 010104020d0c 0200040500000000
+
+h5usbmain.$O: native.c $H5HEADERS
+	$CC $H5FLAGS -DH2_QEMU -o $target native.c
+
+h5pair.$O: $H3/pair.c $H5HEADERS qemu.h $USB/usb.h
+	$CC $H5FLAGS -DH4_BROKER -o $target $H3/pair.c
+
+h5usb.$O: $H4/usb.c $H5HEADERS
+	$CC $H5FLAGS -o $target $H4/usb.c
+
+h5usb: h5worker $H5USB $H5COMMON
+	$LD -o $target $H5USB $H5COMMON
