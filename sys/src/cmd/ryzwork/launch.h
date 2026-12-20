@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* K1. A plan is private to one ryzwork invocation. No command strings. */
+/* K1-K2. A plan is private to one ryzwork invocation. No command strings. */
 typedef struct CorePlan CorePlan;
 struct CorePlan {
 	WorkImage image;
@@ -7,6 +7,9 @@ struct CorePlan {
 	char *display, *dir, *alias, *file, *libs, *pages, *key, *value;
 	Dependencies *objects;
 	int input, stream;
+	char *memory, *scope;
+	int memory_mib, page_mib;
+	char arena_bytes[16];
 	int argc;
 	char **argv;
 };
@@ -114,6 +117,10 @@ coreparse(CorePlan *p, int argc, char **argv)
 			p->value = argv[++i];
 			if(!corename(p->key, 1) || !corevalue(p->value))
 				return "invalid Windows environment entry";
+		}else if(!strcmp(s, "--memory")){
+			if(p->memory || ++i >= argc || !(p->memory_mib = ryzmem_mib(argv[i])))
+				return "expected one --memory MIB (1-4112)";
+			p->memory = argv[i];
 		}else if(!strcmp(s, "--paged")){
 			if(p->pages || ++i >= argc)
 				return "expected one --paged MIB";
@@ -125,6 +132,7 @@ coreparse(CorePlan *p, int argc, char **argv)
 			}
 			if(!mib)
 				return "expected frame budget 1-4112 MiB";
+			p->page_mib = mib;
 		}else
 			return "unknown launch option (use -- before the image)";
 	}
@@ -138,11 +146,60 @@ coreparse(CorePlan *p, int argc, char **argv)
 	return 0;
 }
 
+/* An explicit cap can only tighten an existing runtime ceiling. Preview
+ * reads PE SizeOfImage, never the (possibly sparse) file extent. The native
+ * interpreter makes the final decision using its own validated plan. */
+static char*
+corememory(CorePlan *p)
+{
+	WorkImage *w;
+	Offset need, cap, pe;
+	unsigned char data[4];
+	int mib;
+
+	if(!p->memory)
+		return 0;
+	w = &p->image;
+	mib = p->memory_mib;
+	cap = ryzmem_bytes(mib);
+	if(p->pages){
+		p->scope = "frames";
+		if(p->page_mib > mib)
+			return "--paged exceeds --memory";
+	}else if(!strcmp(w->target, "linux")){
+		p->scope = "arenas";
+		if(mib < RyzMemLinuxMiB)
+			return "Linux requires at least 16 MiB for the initial arena";
+		if(mib > RyzMemLinuxMaxMiB)
+			mib = RyzMemLinuxMaxMiB;
+#ifdef RYZ_PLAN9
+		snprint(p->arena_bytes, sizeof p->arena_bytes, "%d", mib*RyzMemMiB);
+#else
+		snprintf(p->arena_bytes, sizeof p->arena_bytes, "%d", mib*RyzMemMiB);
+#endif
+	}else if(!strcmp(w->target, "windows")){
+		p->scope = "image-stack-heap";
+		if(!fetch(w, 60, data, 4))
+			return "missing PE offset";
+		pe = dword(data);
+		if(!fetch(w, pe+24+56, data, 4) || !dword(data))
+			return "invalid PE image size";
+		need = (Offset)dword(data) + RyzMemWinExtra;
+		if(need > cap || need > RyzMemWinMax)
+			return "Windows image and runtime exceed guest memory limit";
+	}else{
+		p->scope = "arena";
+		if(cap < RyzMemMacArena)
+			return "macOS requires at least 9 MiB for the guest arena";
+	}
+	return 0;
+}
+
 static char*
 corecheck(CorePlan *p, char *requested)
 {
 	WorkImage *w;
-	char *target;
+	char *target, *err;
 	unsigned char h[64], ph[4];
 	unsigned i, n;
 
@@ -163,8 +220,10 @@ corecheck(CorePlan *p, char *requested)
 	if(p->input || p->stream){
 		if(p->display || p->libs || p->dir || p->file || p->key)
 			return "redirected input requires a standalone terminal application";
-		if(!strcmp(target, "linux") && !p->pages)
-			p->pages = "16";
+		if(!strcmp(target, "linux") && !p->pages){
+			p->pages = p->memory && p->memory_mib < 16 ? p->memory : "16";
+			p->page_mib = ryzmem_mib(p->pages);
+		}
 	}
 	if(p->pages){
 		if(strcmp(target, "linux") || p->display || p->libs || p->dir || p->file || p->key)
@@ -179,6 +238,9 @@ corecheck(CorePlan *p, char *requested)
 			   dword(ph) == 2 || dword(ph) == 3 || dword(ph) == 7)
 				return "paging does not support dynamic loading or TLS";
 	}
+	err = corememory(p);
+	if(err)
+		return err;
 	if(p->key && (strcmp(target, "windows") || p->display))
 		return "--env requires Windows CLI";
 	if(p->dir && !strcmp(target, "macos"))
@@ -200,8 +262,8 @@ corecheck(CorePlan *p, char *requested)
 }
 
 /* Build the exact vector used by exec before reporting a successful plan.
- * The fixed prefix holds at most 3 display words, 23 Windows options or
- * 6 Linux options + 2 per object, and 3 image words. */
+ * The fixed prefix holds at most 3 display words, 25 Windows options or
+ * 8 Linux options + 2 per object, and 3 image words. */
 static char*
 corevector(CorePlan *p, char ***result)
 {
@@ -232,6 +294,10 @@ corevector(CorePlan *p, char ***result)
 			v[n++] = "-r";
 			v[n++] = "-b";
 			v[n++] = "16777216";
+			if(p->memory){
+				v[n++] = "-B";
+				v[n++] = p->arena_bytes;
+			}
 			if(p->dir){
 				strcpy(mountarg, "r:/home/share=");
 				strcat(mountarg, p->dir);
@@ -256,6 +322,10 @@ corevector(CorePlan *p, char ***result)
 		redirected = p->input || p->stream;
 		v[n++] = "/amd64/bin/compact-windows";
 		if(p->display)v[n++] = "-G";
+		if(p->memory){
+			v[n++] = "--memory";
+			v[n++] = p->memory;
+		}
 		v[n++] = "-stdio";
 		if(p->input)v[n++] = "-stdin";
 		if(p->stream){
@@ -292,6 +362,10 @@ corevector(CorePlan *p, char ***result)
 	}else if(!strcmp(target, "macos")){
 		v[n++] = "/amd64/bin/compact-macos-m8";
 		if(p->display)v[n++] = "-G";
+		if(p->memory){
+			v[n++] = "--memory";
+			v[n++] = p->memory;
+		}
 		v[n++] = p->stream ? "--stream" : p->input ? "--stdin" : "--run";
 		if(p->file){
 			v[n++] = "--read-only";
@@ -346,11 +420,13 @@ corelaunch(int argc, char **argv, int preview)
 		return err;
 	if(preview){
 		/* Only fixed tokens, validated numbers and counts. No paths or argv. */
-		workprint("core=1 target=%s format=%s cpu=%s mode=%s display=%s read=%s libs=%d env=%d paged_mib=%s%s args=%d check=header\n",
+		workprint("core=1 target=%s format=%s cpu=%s mode=%s display=%s read=%s libs=%d env=%d paged_mib=%s%s%s%s%s%s args=%d check=header\n",
 			p.image.target, p.image.format, p.image.cpu, p.image.mode,
 			p.display ? p.display : "off", p.dir ? "dir" : p.file ? "file" : "none",
 			p.objects ? (int)p.objects->n : 0, p.key != 0, p.pages ? p.pages : "0",
-			p.stream ? " stream=1048576" : p.input ? " stdin=65536" : "", p.argc);
+			p.stream ? " stream=1048576" : p.input ? " stdin=65536" : "",
+			p.memory ? " memory_mib=" : "", p.memory ? p.memory : "",
+			p.memory ? " scope=" : "", p.memory ? p.scope : "", p.argc);
 		free(v);
 		return 0;
 	}

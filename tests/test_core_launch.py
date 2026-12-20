@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""K1 policy, preview and exact interpreter argv. Real execution runs in U1."""
+"""K1/K2 policy, preview and exact interpreter argv. Real execution runs in U1."""
 from pathlib import Path
 import plistlib
 import struct
@@ -20,8 +20,10 @@ class LaunchTest(unittest.TestCase):
         cls.d = Path(tmp.name)
         cls.work = cls.d/'ryzwork'
         cls.probe = cls.d/'vector'
+        cls.memory = cls.d/'memory'
         for src, out in [('sys/src/cmd/ryzwork/ryzwork.c', cls.work),
-                         ('tests/fixtures/core_launch.c', cls.probe)]:
+                         ('tests/fixtures/core_launch.c', cls.probe),
+                         ('tests/fixtures/core_memory.c', cls.memory)]:
             subprocess.run(['cc', '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror',
                             '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
                             '-no-pie', ROOT/src, '-o', out], check=True)
@@ -36,6 +38,7 @@ class LaunchTest(unittest.TestCase):
         pe[:2] = b'MZ'
         struct.pack_into('<I', pe, 60, 128)
         struct.pack_into('<4sHH12xHHH', pe, 128, b'PE\0\0', 0x8664, 1, 240, 2, 0x20b)
+        struct.pack_into('<I', pe, 128+24+56, 8192)
         (cls.d/cls.pe).write_bytes(pe)
         for name, cpu in [(cls.mac, 0x01000007), ('arm', 0x0100000c)]:
             (cls.d/name).write_bytes(struct.pack('<8I', 0xfeedfacf, cpu, 0, 2, 1, 8, 0, 0)+bytes(8))
@@ -111,6 +114,50 @@ class LaunchTest(unittest.TestCase):
                 else:
                     self.assertIn('-M' if image == self.elf else '-R', v)
 
+    def test_memory_accounting_and_virtual_ranges(self):
+        self.invoke(self.memory)
+
+    def test_memory_is_scoped_and_preserves_arguments(self):
+        for image, limit, scope in [(self.pe, '5', 'image-stack-heap'), (self.mac, '9', 'arena'),
+                                     ('arm', '9', 'arena'), (self.elf, '16', 'arenas')]:
+            opts = ['--memory', limit]
+            plan = self.invoke(self.work, 'plan', 'auto', *opts, image, 'private').stdout
+            self.assertIn(f' memory_mib={limit} scope={scope} '.encode(), plan)
+            self.assertNotIn(b'private', plan)
+            self.assertEqual(self.vector(image, *opts), self.vector(image)+opts)
+            self.invoke(self.probe, 'auto', '--memory', str(int(limit)-1), image, ok=False)
+            if image != self.elf:
+                base = self.vector('--stream', image)
+                self.assertEqual(self.vector(*opts, '--stream', image), base[:1]+opts+base[1:])
+                if image != 'arm':
+                    base = self.vector('--capture', image)
+                    self.assertEqual(self.vector('--capture', *opts, image), base[:4]+opts+base[4:])
+        for n in ('16', '32', '144', '4112'):
+            expected = self.vector('--libs', 'lib dir', 'dynamic')
+            expected[5:5] = ['-B', str(min(int(n), 144) << 20)]
+            self.assertEqual(self.vector('--memory', n, '--libs', 'lib dir', 'dynamic'), expected)
+
+    def test_frame_budget_and_memory_cap(self):
+        for n, frames in [('1', '1'), ('16', '16'), ('4112', '16')]:
+            self.assertEqual(self.vector('--stdin', '--memory', n, self.elf),
+                             self.vector('--stdin', '--paged', frames, self.elf))
+        for opts in (['--memory', '1', '--paged', '2'], ['--paged', '2', '--memory', '1']):
+            self.invoke(self.probe, 'auto', *opts, self.elf, ok=False)
+        plan = self.invoke(self.work, 'plan', 'auto', '--memory', '4112', '--paged', '4096', self.elf)
+        self.assertIn(b'paged_mib=4096 memory_mib=4112 scope=frames', plan.stdout)
+
+    def test_reject_invalid_caps_and_wrapping_pe_size(self):
+        for n in ('', '0', '4113', '00001', '0x10', '-1', '+1', ' 1', '1M', '9'*4096):
+            self.invoke(self.probe, 'auto', '--memory', n, self.elf, ok=False)
+        self.invoke(self.probe, 'auto', '--memory', '32', '--memory', '16', self.elf, ok=False)
+        self.invoke(self.probe, 'auto', '--memory', ok=False)
+        data = bytearray((self.d/self.pe).read_bytes())
+        for n in (0, 64 << 20, 0xffffffff):
+            struct.pack_into('<I', data, 128+24+56, n)
+            (self.d/'bad-pe').write_bytes(data)
+            self.invoke(self.probe, 'auto', '--memory', '4112', 'bad-pe', ok=False)
+        self.assertEqual(self.vector('--memory', '5', self.pe)[-1], './'+self.pe)
+
     def test_standalone_paging(self):
         for n in ('1', '4112'):
             self.assertEqual(self.vector('--paged', n, self.elf, 'x'),
@@ -164,6 +211,7 @@ class LaunchTest(unittest.TestCase):
             plan = self.invoke(self.work, 'plan', 'auto', path, ok=bool(mode))
             if mode:
                 self.assertIn(('mode='+mode+' ').encode(), plan.stdout)
+                self.assertIn('--memory', self.vector('--memory', '5', path))
                 v = self.vector('--stdin', path, '-sections')
                 self.assertEqual('-sections' in v[:v.index('-argv')], mode == 'sections')
                 self.assertEqual(v[-1], '-sections')

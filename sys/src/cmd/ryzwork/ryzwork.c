@@ -16,6 +16,11 @@ typedef uvlong Offset;
 typedef unsigned long long Offset;
 #define workprint printf
 #endif
+#ifdef RYZ_PLAN9
+#include <ryzmem.h>
+#else
+#include "../../../include/ryzmem.h"
+#endif
 
 #ifdef RYZ_PLAN9
 #include "universal.h"

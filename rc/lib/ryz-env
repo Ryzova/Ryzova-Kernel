@@ -53,6 +53,8 @@ fn ryz-help {
 		echo 'ryz plan [OPTIONS] IMAGE [ARGS...] (show runtime and grants without launching)'
 	case open
 		echo 'ryz open [OPTIONS] [--] IMAGE [ARGS...]'
+		echo 'Use --memory MIB before IMAGE to cap guest arenas or paged Linux frames.'
+		echo 'ryz plan --memory MIB IMAGE shows the scope before launch.'
 		echo 'Combine a read grant with display, Linux --libs or Windows --env.'
 		echo 'ryz open --stdin IMAGE [ARGS...] (finite input up to 64 KiB, no other grants)'
 		echo 'Use a static Linux ELF (optional --paged MIB), Windows PE, Mach-O or .app bundle.'
