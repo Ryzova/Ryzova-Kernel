@@ -12,7 +12,15 @@ static void file_hold(RyzLinuxWorld *w,const RyzFilePage *f,int delta)
     if(f->anonymous_id){
         RyzSharedPage *page=&w->shared_pages[f->anonymous_id-1];
         if(delta>0)page->refs++;else if(page->refs && --page->refs==0){page->identity=0;w->shared_live--;}
-    }else if(delta>0)w->mapped_nodes[f->vnode]++;else if(w->mapped_nodes[f->vnode])w->mapped_nodes[f->vnode]--;
+    }else{
+        RyzVnode *node=&w->nodes[f->vnode];
+        if(delta>0)w->mapped_nodes[f->vnode]++;
+        else if(w->mapped_nodes[f->vnode])w->mapped_nodes[f->vnode]--;
+        if(node->memfd && !f->private_map && f->maywrite){
+            if(delta>0)node->write_maps++;
+            else node->write_maps--;
+        }
+    }
 }
 void ryz_memory_commit(RyzLinuxMemory *m,int clear)
 {

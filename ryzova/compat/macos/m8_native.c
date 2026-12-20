@@ -6,6 +6,7 @@
 #include <ryzdisplay.h>
 #include "universal.h"
 #include "bundle.h"
+#include "m8_parallel.h"
 
 static unsigned char *
 read_file(char *path, unsigned int *size, unsigned int limit, int empty_ok)
@@ -66,6 +67,7 @@ main(int argc, char **argv)
     const char *alias = nil, *error;
     char *image_path = nil, *input_path = nil;
     const char *const *guest_argv = nil;
+    int workers = 0;
     uvlong guard;
     Mac8Stop result;
     Mac9Stream io;
@@ -94,7 +96,15 @@ main(int argc, char **argv)
         input_path = argv[3];
         guest_argc = nelem(query);
         guest_argv = query;
-    }else if(argc>=5 && (!strcmp(argv[1], "--run") || !strcmp(argv[1], "--stdin") || !strcmp(argv[1], "--stream"))){
+    }else if(argc>=5 && (!strcmp(argv[1], "--run") || !strcmp(argv[1], "--stdin") ||
+                          !strcmp(argv[1], "--stream") || !strcmp(argv[1], "--parallel"))){
+        if(!strcmp(argv[1], "--parallel")){
+            if(argc<7 || argv[2][0]<'2' || argv[2][0]>'4' || argv[2][1] || strcmp(argv[3], "--stdin"))
+                sysfatal("expected --parallel 2|3|4 --stdin IMAGE -- ARGV0 [ARG ...]");
+            workers = argv[2][0]-'0';
+            argc -= 2;
+            argv += 2;
+        }
         at = 2;
         live = !strcmp(argv[1], "--stream");
         if(live || !strcmp(argv[1], "--stdin")){
@@ -174,6 +184,13 @@ main(int argc, char **argv)
         database.size = mac_grant_size;
         database.read_at = mac_grant_read;
         database.write_at = mac_grant_write;
+    }
+    if(workers){
+        status = batch_run(workers, image, image_bytes, arena, guard, guest_argc,
+                           guest_argv, input, input_bytes);
+        if(status)
+            sysfatal("parallel batch stopped (%d)", status);
+        exits(nil);
     }
     if(version)
         status = mac8_start(image, image_bytes, arena, Mac8ArenaBytes, guard, &result);

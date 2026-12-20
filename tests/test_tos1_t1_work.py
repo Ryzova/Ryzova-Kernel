@@ -85,6 +85,7 @@ class WorkspaceShellTests(WorkspaceShellCase):
         # Parse without running the guest-only tools or opening a network path.
         body = '\n'.join(integration_script('http://10.0.2.2:8080'))
         body += '\n' + (ROOT / 'tests/tos1_k4_guest.rc').read_text()
+        body += '\n' + (ROOT / 'tests/tos1_k5_guest.rc').read_text()
         p = self.shell('fn guestproof {\n' + body + '\n}\necho parsed')
         self.assertEqual((p.stdout, p.stderr), ('parsed\n', ''))
 

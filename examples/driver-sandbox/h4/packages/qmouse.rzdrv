@@ -1,0 +1,7 @@
+rzdrv 1
+sdk 1
+name qmouse
+version 1
+profile pointer
+match 0627-0001
+capability pointer-events

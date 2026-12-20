@@ -1,0 +1,459 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Build pc64 and verify H2 through H5 in disposable AMD64 guests."""
+import argparse
+import functools
+import gzip
+import hashlib
+import http.server
+import json
+import os
+from pathlib import Path
+import re
+import select
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[3]
+LAB = "examples/driver-sandbox"
+PIN = "3c1b57c4b609525e76cb0abac48bc657f71187fd3506674dba4e49b42141729c"
+NETWORK = "ip/ipconfig -d ether /net/ether0; webfs"
+IDENTITY = ("cat '#Z/version'; cat '#Z/foundation'; cat '#Z/abi'",
+            ["Ryzova Kernel 0.1.0-dev", "9front-derived", "experimental-0"])
+READY = "H2 NATIVE PASS fixtures-only hardware-verified=no auto-bind=no"
+
+
+def sha(path):
+    with path.open("rb") as src:
+        return hashlib.file_digest(src, "sha256").hexdigest()
+
+
+def run(*args):
+    return subprocess.run(args, check=True, stdout=subprocess.PIPE).stdout
+
+
+def archive(dest, paths):
+    run("tar", "--sort=name", "--format=ustar", "--owner=0", "--group=0",
+        "--mtime=@1700000000", "-czf", dest, "-C", ROOT, *paths)
+    return sha(dest)
+
+
+def prepare(web, h3=False, h4=False, h5=False):
+    h4 = h4 or h5
+    h3 = h3 or h4
+    kernel = archive(web / "kernel.tgz", ["sys/src/9", "sys/include", "amd64/include",
+                                         "arm64/include", "sys/src/cmd/nusb"])
+    inputs = [LAB + "/hid.c", LAB + "/worker.h", LAB + "/h2/mkfile"]
+    for pattern in [LAB + "/h2/*.[ch]", "sys/src/cmd/nusb/lib/*.[ch]",
+                    "sys/src/9/port/ryzovadrvmatch.[ch]"]:
+        inputs.extend(str(p.relative_to(ROOT)) for p in ROOT.glob(pattern))
+    if h3:
+        inputs.extend(str(p.relative_to(ROOT)) for p in ROOT.glob(LAB + "/h3/*.[ch]"))
+    if h4:
+        for pattern in [LAB + "/h4/*.[ch]", LAB + "/h4/packages/*.rzdrv"]:
+            inputs.extend(str(p.relative_to(ROOT)) for p in ROOT.glob(pattern))
+    if h5:
+        for pattern in [LAB + "/h5/*.[ch]", LAB + "/h5/modules/*.rzmod"]:
+            inputs.extend(str(p.relative_to(ROOT)) for p in ROOT.glob(pattern))
+    return kernel, archive(web / "h2.tgz", sorted(inputs))
+
+
+def request(stream, command, **arguments):
+    stream.write(json.dumps({"execute": command, "arguments": arguments}).encode() + b"\n")
+    while True:
+        message = json.loads(stream.readline())
+        if "error" in message:
+            raise RuntimeError(message)
+        if "return" in message:
+            return message["return"]
+
+
+def move(stream, dx, dy):
+    mice = request(stream, "query-mice")
+    if not any(m["current"] and m["name"] == "QEMU HID Mouse" for m in mice):
+        raise RuntimeError(f"USB mouse not selected: {mice}")
+    events = [{"type": "rel", "data": {"axis": axis, "value": value}}
+              for axis, value in (("x", dx), ("y", dy))]
+    print("QMP input-send-event", events, flush=True)
+    request(stream, "input-send-event", events=events)
+
+
+def reconnect(stream):
+    if any(m["name"] == "QEMU HID Mouse" for m in request(stream, "query-mice")):
+        raise RuntimeError("old USB mouse still attached")
+    print("QMP device_add h2mouse", flush=True)
+    request(stream, "device_add", driver="usb-mouse", id="h2mouse", bus="h2usb.0")
+    # Unplug selects the emulated PS/2 mouse. Target the new HID device explicitly.
+    index, = [m["index"] for m in request(stream, "query-mice") if m["name"] == "QEMU HID Mouse"]
+    request(stream, "human-monitor-command", **{"command-line": "mouse_set %d" % index})
+
+
+def session(disk, output, label, stages, timeout=180):
+    """Use serial stdio and a host-loopback monitor for generated motion."""
+    with socket.socket() as listener, (output / (label + ".log")).open("wb") as trace, \
+            (output / (label + "-qemu.log")).open("wb") as log:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(15)
+        cmd = ["qemu-system-x86_64", "-machine", "pc,accel=tcg", "-cpu", "qemu64",
+               "-m", "2048", "-smp", "2", "-device", "virtio-scsi-pci,id=scsi",
+               "-drive", f"if=none,id=vd0,file={disk},format=qcow2",
+               "-device", "scsi-hd,drive=vd0,scsi-id=0", "-device", "virtio-net-pci,netdev=n0",
+               "-netdev", "user,id=n0", "-vga", "std", "-display", "none",
+               "-serial", "stdio", "-monitor", "none", "-no-reboot", "-no-shutdown",
+               "-device", "qemu-xhci,id=h2usb", "-device", "usb-kbd,bus=h2usb.0",
+               "-device", "usb-mouse,id=h2mouse,bus=h2usb.0",
+               "-qmp", f"tcp:127.0.0.1:{listener.getsockname()[1]}"]
+        log.write((json.dumps(cmd) + "\n").encode())
+        log.flush()
+        guest = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
+                                 bufsize=0)
+        end = time.monotonic() + timeout
+        data = bytearray()
+
+        def wait(pattern, offset=0):
+            regex = re.compile(pattern, re.M)
+            while time.monotonic() < end:
+                match = regex.search(data, offset)
+                if match:
+                    return match.end()
+                if select.select([guest.stdout], [], [], 1)[0]:
+                    block = os.read(guest.stdout.fileno(), 65536)
+                    if not block:
+                        raise RuntimeError(f"{label} serial closed")
+                    data.extend(block)
+                    trace.write(block)
+                    trace.flush()
+            raise TimeoutError((label, pattern))
+
+        try:
+            client, _ = listener.accept()
+            client.settimeout(10)
+            with client, client.makefile("rwb", buffering=0) as qmp:
+                if "QMP" not in json.loads(qmp.readline()):
+                    raise RuntimeError("missing QMP greeting")
+                request(qmp, "qmp_capabilities")
+                wait(rb"bootargs is ")
+                guest.stdin.write(b"\r")
+                wait(rb"user(?:\[glenda\])?:")
+                guest.stdin.write(b"glenda\r")
+                wait(rb"term% ")
+                sections = []
+                for i, (command, markers, *actions) in enumerate(stages):
+                    print(label, i, command[:68], flush=True)
+                    action = actions[0] if actions else None
+                    if action == "reconnect":
+                        reconnect(qmp)
+                    start = len(data)
+                    marker = f"H2_END_{i}".encode()
+                    line = command.encode() + b"; echo " + marker + b"\r"
+                    for off in range(0, len(line), 8):
+                        guest.stdin.write(line[off:off + 8])
+                        time.sleep(0.03)
+                    if action in ("pair", "registry-pair", "module-pair"):
+                        wait(rb"^(?:H3_PAIR_READY workers=2|" + marker + rb")\r?\n", start)
+                        if b"H3_PAIR_READY workers=2" not in data[start:].splitlines():
+                            raise RuntimeError("H3 did not acquire both interfaces")
+                        print("QMP send-key shift (emulated modifier only)", flush=True)
+                        request(qmp, "send-key", keys=[{"type": "qcode", "data": "shift"}])
+                        dx, dy = {"pair": (12, -4), "registry-pair": (-9, 3), "module-pair": (7, -3)}[action]
+                        move(qmp, dx, dy)
+                    elif action and action != "reconnect":
+                        wait(rb"^(?:H2_USB_READY|" + marker + rb")\r?\n", start)
+                        if b"H2_USB_READY" not in data[start:].splitlines():
+                            raise RuntimeError("USB broker did not acquire mouse")
+                        if action == "unplug":
+                            print("QMP device_del h2mouse", flush=True)
+                            request(qmp, "device_del", id="h2mouse")
+                        else:
+                            move(qmp, *action)
+                    done = wait(rb"^" + marker + rb"\r?\n", start)
+                    section = bytes(data[start:done]).replace(b"\r", b"")
+                    for expected in markers:
+                        if section.splitlines().count(expected.encode()) != 1:
+                            raise ValueError((label, i, expected, section[-1200:]))
+                    if command.startswith(("! ./h4usb", "./h4usb scan", "! ./h5usb")) and (
+                            b"H3_PAIR_READY" in section or b"H4_APPROVED" in section):
+                        raise ValueError("USB discovery or denial started a session")
+                    if action == "unplug" or "H2_USB_TIMEOUT" in markers:
+                        if b"H2_USB_EVENT" in section or b"H2_USB_CLOSED" in section:
+                            raise ValueError("event or success reported after failed read")
+                    if command.endswith("ps | grep h2") and re.search(rb"^.*\bh2(lab|usb)\b", section, re.M):
+                        raise ValueError("H2 process still running")
+                    sections.append(section)
+                    wait(rb"^(?:term%|ryz\[[^\]]+\]>) ", done)
+                return sections
+        finally:
+            guest.terminate()
+            try:
+                guest.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                guest.kill()
+                guest.wait()
+            guest.stdin.close()
+            guest.stdout.close()
+
+
+def overlay(path, base, fmt="qcow2"):
+    run("qemu-img", "create", "-f", "qcow2", "-F", fmt, "-b", base, path)
+    return path
+
+
+def usb_disk(kernel, raw, expected):
+    """Check the installed kernel independently. Change only a private raw copy."""
+    run("qemu-img", "convert", "-O", "raw", "-S", "4k", kernel, raw)
+    with raw.open("rb") as disk:
+        for pos in range(0, 128 * 1024 * 1024, 512):
+            block = disk.read(512)
+            if block[510:] != b"\x55\xaa" or b"FAT" not in (block[54:57], block[82:85]):
+                continue
+            fat = f"{raw}@@{pos}"
+            if hashlib.sha256(run("mcopy", "-i", fat, "::9pc64", "-")).hexdigest() != expected:
+                raise ValueError("FAT kernel mismatch")
+            config = run("mcopy", "-i", fat, "::plan9.ini", "-")
+            if b"bootfile=9pc64" not in config.splitlines():
+                raise ValueError("unexpected boot file")
+            ini = raw.with_suffix(".ini")
+            ini.write_bytes(config.rstrip() + b"\nnousbrc=1\nh2qemu=1\n")
+            run("mcopy", "-i", fat, "-o", ini, "::plan9.ini")
+            if hashlib.sha256(run("mcopy", "-i", fat, "::9pc64", "-")).hexdigest() != expected:
+                raise ValueError("kernel changed while preparing USB guest")
+            return
+    raise ValueError("9fat unavailable")
+
+
+def file_hash(section, name):
+    values = re.findall(rb"^([0-9a-f]{64})[ \t]+" + re.escape(name.encode()) + rb"$", section, re.M)
+    if len(values) != 1:
+        raise ValueError("missing or duplicate digest for " + name)
+    return values[0].decode()
+
+
+def h3tests():
+    found = "H3_DISCOVER keyboard=3 mouse=4 workers=0"
+    clean = "H3 NATIVE PASS workers=0 auto-bind=no"
+    return [
+        ("mk h3usb && echo H3_BUILT; sha1sum -2 256 h3usb", ["H3_BUILT"]),
+        ("./h3usb list && echo H3_LISTED", [found, clean, "H3_LISTED"]),
+        ("./h3usb pair && echo H3_PAIRED", [found, "H3_PAIR_READY workers=2",
+         "H3_MOUSE buttons=0 dx=12 dy=-4", "H3_KEYBOARD keys=0 modifiers=1",
+         "H3_KEYBOARD_RELEASED", clean, "H3_PAIRED"], "pair"),
+        ("cat /dev/usb/ep3.1/ctl /dev/usb/ep4.1/ctl; ps | grep h[23]", [])]
+
+
+def h4tests():
+    k, m, q = "keys.1.keyboard.any", "motion.1.pointer.any", "qmouse.1.pointer.0627-0001"
+    packages = "../h4/packages"
+    scan = "./h4usb scan && echo H4_SCANNED"
+    pair = f"./h4usb pair {k} "
+    denied = ["H4_DENIED no matching approval", "H4_REJECTED"]
+    fallback = f"H4_SCAN keyboard={k} pointer={m} workers=0"
+    exact = f"H4_SCAN keyboard={k} pointer={q} workers=0"
+    return [
+        ("mk h4pkg h4usb && ./h4pkg init && echo H4_BUILT; sha1sum -2 256 h4pkg h4usb",
+         ["registry ready", "H4_BUILT"]),
+        (scan, ["H4_SCAN keyboard=none pointer=none workers=0", "H4_SCANNED"]),
+        (f"./h4pkg inspect {packages}/keys.rzdrv", [f"approval={k} capability=key-counts"]),
+        (f"! ./h4pkg install {packages}/keys.rzdrv {m} && echo H4_WRONG_TOKEN",
+         ["approval mismatch", "H4_WRONG_TOKEN"]),
+        ("./h4pkg list", ["installed=0 auto-bind=no"]),
+        (f"./h4pkg install {packages}/keys.rzdrv {k} && echo H4_KEYS", [f"installed {k}", "H4_KEYS"]),
+        ("! " + pair + m + " && echo H4_REJECTED", denied),
+        (f"./h4pkg install {packages}/motion.rzdrv {m} && echo H4_MOTION", [f"installed {m}", "H4_MOTION"]),
+        (f"! ./h4pkg install {packages}/motion.rzdrv {m} && echo H4_DUPLICATE",
+         ["registry full or conflicting package", "H4_DUPLICATE"]),
+        ("echo invalid >/tmp/invalid.rzdrv && ! ./h4pkg inspect /tmp/invalid.rzdrv && echo H4_MALFORMED",
+         ["invalid driver package", "H4_MALFORMED"]),
+        (scan, [fallback, "H4_SCANNED"]),
+        (f"./h4pkg install {packages}/qmouse.rzdrv {q} && echo H4_EXACT", [f"installed {q}", "H4_EXACT"]),
+        ("! " + pair + m + " && echo H4_REJECTED", [exact, *denied]),
+        (pair + q + " && echo H4_PAIRED", [exact, "H4_APPROVED key-counts pointer-events",
+         "H3_PAIR_READY workers=2", "H3_MOUSE buttons=0 dx=-9 dy=3", "H3_KEYBOARD keys=0 modifiers=1",
+         "H3_KEYBOARD_RELEASED", "H3 NATIVE PASS workers=0 auto-bind=no", "H4_PAIRED"], "registry-pair"),
+        (f"./h4pkg remove {q} && echo H4_REMOVED", [f"removed {q}", "H4_REMOVED"]),
+        ("! " + pair + q + " && echo H4_REJECTED", [fallback, *denied]),
+        ("echo partial >h4-registry/.pending && echo H4_INCOMPLETE", ["H4_INCOMPLETE"]),
+        ("! ./h4usb scan && echo H4_CORRUPT", ["H4_DENIED registry missing, busy or invalid", "H4_CORRUPT"]),
+        ("rm h4-registry/.pending && ./h4pkg list", ["installed=2 auto-bind=no"]),
+        ("cat /dev/usb/ep3.1/ctl /dev/usb/ep4.1/ctl; ps | grep h[234]", [])]
+
+
+H5_PAIR = "./h5usb pair keys.1.keyboard.any motion.1.pointer.any ../h5/modules/rotate.rzmod 01020403020405"
+
+
+def h5tests():
+    # H4 leaves the two class profiles installed and the exact match removed.
+    return [
+        ("mk h5usb && echo H5_BUILT; sha1sum -2 256 h5usb h5worker", ["H5_BUILT"]),
+        ("! " + H5_PAIR[:-1] + "6 && echo H5_BAD_MODULE",
+         ["H5_DENIED invalid module or approval", "H5_BAD_MODULE"]),
+        ("! " + H5_PAIR.replace("motion.1.pointer.any", "qmouse.1.pointer.0627-0001") + " && echo H5_STALE",
+         ["H4_DENIED no matching approval", "H5_STALE"]),
+        (H5_PAIR + " && echo H5_PAIRED", ["H4_APPROVED key-counts pointer-events", "H3_PAIR_READY workers=2",
+         "H3_MOUSE buttons=0 dx=-6 dy=-7", "H3_KEYBOARD keys=0 modifiers=1", "H3_KEYBOARD_RELEASED",
+         "H3 NATIVE PASS workers=0 auto-bind=no", "H5_PAIRED"], "module-pair"),
+        ("cat /dev/usb/ep3.1/ctl /dev/usb/ep4.1/ctl; ps | grep h[2345]", [])]
+
+
+def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False):
+    h4 = h4 or h5
+    h3 = h3 or h4
+    def fetch(name, digest):
+        return (f"hget {url}/{name}.tgz >/tmp/{name}.tgz && sha1sum -2 256 /tmp/{name}.tgz",
+                [digest + "\t/tmp/" + name + ".tgz"])
+
+    base = work / "base.qcow2"
+    with gzip.open(image) as src, base.open("wb") as dest:
+        shutil.copyfileobj(src, dest)
+    kernel = overlay(work / "kernel.qcow2", base)
+    build = session(kernel, output, "build", [
+        (NETWORK, []), fetch("kernel", hashes[0]),
+        ("cd / && tar xzf /tmp/kernel.tgz && echo H2_UNPACKED", ["H2_UNPACKED"]),
+        ("cd /sys/src/9/pc64 && mk clean >/tmp/clean.log >[2=1] && mk >/tmp/build.log >[2=1] "
+         "&& echo H2_KERNEL_BUILT; tail -n 35 /tmp/build.log", ["H2_KERNEL_BUILT"]),
+        ("9fs 9fat; cd /sys/src/9/pc64; cp 9pc64 /n/9fat/9pc64 && cmp 9pc64 /n/9fat/9pc64 "
+         "&& echo H2_KERNEL_COPIED; sha1sum -2 256 9pc64; sha1sum -2 256 /n/9fat/9pc64",
+         ["H2_KERNEL_COPIED"]),
+        ("echo sync >>/srv/hjfs.cmd && sleep 3 && echo H2_SYNCED", ["H2_SYNCED"])], 800)
+    kernel_sha = file_hash(build[4], "9pc64")
+    if kernel_sha != file_hash(build[4], "/n/9fat/9pc64"):
+        raise ValueError("kernel copy mismatch")
+    raw = work / "usb.raw"
+    usb_disk(kernel, raw, kernel_sha)
+    print("Verified compiled, installed and independently extracted 9pc64", kernel_sha, flush=True)
+    setup = [(NETWORK, []), fetch("h2", hashes[1]),
+             ("mkdir -p /tmp/src; cd /tmp/src && tar xzf /tmp/h2.tgz && "
+              "cd examples/driver-sandbox/h2 && echo H2_UNPACKED", ["H2_UNPACKED"])]
+    extra = [
+        ("mk h3check && echo H3_CHECK_OK; sha1sum -2 256 h3lab",
+         ["PASS H3 class discovery and explicit approval",
+          "PASS H3 four simultaneous grants and reverse collection",
+          "PASS H3 composite detach and stale grant rejection",
+          "PASS H3 healthy peer served while sibling stalled",
+          "PASS H3 exit order, corrupt replies and shutdown",
+          "H3 demo models=2 pointer-workers=2 reverse-collect=ok survivor=ok", "H3_CHECK_OK"]),
+        ("mk h3usb && ! ./h3usb pair && echo H3_NORMAL_DENIED",
+         ["H3 requires a dedicated USB test guest", "H3_NORMAL_DENIED"])] if h3 else []
+    if h4:
+        extra.extend([
+            ("mk h4pkg h4usb && ./h4pkg init && ./h4pkg list", ["registry ready", "installed=0 auto-bind=no"]),
+            ("! ./h4usb scan && echo H4_NORMAL_DENIED",
+             ["H3 requires a dedicated USB test guest", "H4_NORMAL_DENIED"])])
+    if h5:
+        extra.extend([
+            ("mk h5check h5usb && echo H5_CHECK_OK; sha1sum -2 256 h5lab h5worker",
+             ["PASS H5 worker verifier, profile and approval",
+              "PASS H5 independent worker fuel and report limits",
+              "PASS H5 exit, approved restart, stale handle, no replay, retained budget",
+              "PASS H5 stall, single retry, peer survived, workers=0",
+              "H5 approval=01020403020405 capability=pointer-events reports=4 ops=3 fuel=64",
+              "H5 pointer buttons=1 dx=-4 dy=-5", "H5 keyboard keys=1 modifiers=0", "H5_CHECK_OK"]),
+            ("! ./h5lab run ../h5/modules/rotate.rzmod 01020403020406 0105fe && echo H5_WRONG_TOKEN",
+             ["H5_WRONG_TOKEN"]),
+            ("! " + H5_PAIR + " && echo H5_NORMAL_DENIED",
+             ["H3 requires a dedicated USB test guest", "H5_NORMAL_DENIED"])])
+    normal = session(overlay(work / "normal.qcow2", kernel), output, "native", [
+        IDENTITY, *setup,
+        ("mk clean && mk check && echo H2_CHECK_OK; sha1sum -2 256 h2lab",
+         [READY, "H2_CHECK_OK", "fixture buttons=1 dx=5 dy=-2", "fixture keys=2 modifiers=1"]),
+        ("! ./h2lab mouse 080000 && echo H2_BUTTON_DENIED", ["H2_BUTTON_DENIED"]),
+        ("! ./h2lab keyboard 0000040400000000 && echo H2_KEYS_DENIED", ["H2_KEYS_DENIED"]),
+        ("./h2lab mouse 02f906 && echo H2_RESTART_OK", ["fixture buttons=2 dx=-7 dy=6", "H2_RESTART_OK"]),
+        ("mk h2usb && ! ./h2usb qemu-mouse 4 && echo H2_NORMAL_DENIED",
+         ["H2 requires a dedicated USB test guest", "H2_NORMAL_DENIED"]), *extra])
+    idle = ("cat /dev/usb/ep4.1/ctl; ps | grep h2", [])
+    registry_tests = h4tests() if h4 else []
+    module_tests = h5tests() if h5 else []
+    usb = session(overlay(work / "mouse.qcow2", raw, "raw"), output, "usb", [
+        IDENTITY,
+        ("bind -a '#u' /dev && mkdir -p -m 700 '#σc/usb' && nusb/usbd && sleep 3; cat /dev/usb/ctl", []),
+        *setup, ("mk clean && mk h2usb && echo H2_USB_BUILT; sha1sum -2 256 h2usb h2lab", ["H2_USB_BUILT"]),
+        ("! ./h2usb qemu-mouse 3 && echo H2_KEYBOARD_DENIED", ["H2_KEYBOARD_DENIED"]),
+        ("./h2usb qemu-mouse 4", ["H2_USB_READY", "H2_USB_EVENT buttons=0 dx=5 dy=-2", "H2_USB_CLOSED"], (5, -2)),
+        idle,
+        ("! ./h2usb qemu-mouse 4 && echo H2_NO_INPUT", ["H2_USB_READY", "H2_USB_TIMEOUT", "H2_NO_INPUT"]),
+        idle,
+        ("! ./h2usb qemu-mouse 4 && echo H2_UNPLUG_DENIED", ["H2_USB_READY", "H2_UNPLUG_DENIED"], "unplug"),
+        ("sleep 3; cat /dev/usb/ctl; ps | grep h2", []),
+        ("sleep 4; cat /dev/usb/ctl", [], "reconnect"),
+        ("./h2usb qemu-mouse 4", ["H2_USB_READY", "H2_USB_EVENT buttons=0 dx=-7 dy=6", "H2_USB_CLOSED"], (-7, 6)),
+        idle] + (h3tests() if h3 else []) + registry_tests + module_tests)
+    more = {}
+    if h5:
+        modules = usb[-len(module_tests):]
+        if (len(re.findall(rb"^enabled interrupt r .* idle$", modules[-1], re.M)) != 2 or
+                re.search(rb"\bh[2345](?:lab|usb|pkg|worker)\b", modules[-1])):
+            raise ValueError("H5 endpoint or worker still active")
+        more.update(native_h5lab=file_hash(normal[-3], "h5lab"), native_h5worker=file_hash(normal[-3], "h5worker"),
+                    usb_h5usb=file_hash(modules[0], "h5usb"), usb_h5worker=file_hash(modules[0], "h5worker"),
+                    h5_module_stages=len(modules), h5_emulated_usb_workers=2)
+    if h4:
+        start = len(usb) - len(module_tests) - len(registry_tests)
+        registry = usb[start:start+len(registry_tests)]
+        if (len(re.findall(rb"^enabled interrupt r .* idle$", registry[-1], re.M)) != 2 or
+                re.search(rb"\bh[234](?:lab|usb|pkg)\b", registry[-1])):
+            raise ValueError("H4 endpoint or worker still active")
+        more.update(usb_h4pkg=file_hash(registry[0], "h4pkg"), usb_h4usb=file_hash(registry[0], "h4usb"),
+                    h4_registry_stages=len(registry), h4_emulated_usb_workers=2)
+    if h3:
+        pair = usb[16:16+len(h3tests())]
+        if (len(re.findall(rb"^enabled interrupt r .* idle$", pair[-1], re.M)) != 2 or
+                re.search(rb"\bh[23](?:lab|usb)\b", pair[-1])):
+            raise ValueError("H3 endpoint or worker still active")
+        if normal[9].splitlines().count(b"H3 NATIVE PASS workers=0 auto-bind=no") != 2:
+            raise ValueError("H3 native test or SDK example incomplete")
+        more.update(native_h3lab=file_hash(normal[9], "h3lab"), usb_h3usb=file_hash(pair[0], "h3usb"),
+                    h3_fixture_workers=4, h3_emulated_usb_workers=2)
+    if any(not re.search(rb"^enabled interrupt r .* idle$", section, re.M)
+           for section in (usb[8], usb[10], usb[15])) or b"H2_USB_READY" in usb[6]:
+        raise ValueError("unexpected USB ownership")
+    if (b"QEMU USB Keyboard" not in usb[12] or b"QEMU USB Mouse" in usb[12] or
+            b"ep4.1" in usb[12] or b"QEMU USB Mouse" not in usb[13]):
+        raise ValueError("guest USB enumeration mismatch across unplug")
+    if any(re.search(rb"^warning:|^.*: suicide:", stage, re.M) for stage in normal + usb):
+        raise ValueError("native compiler warning or process crash")
+    return {**more, "image_sha256": PIN, "source_kernel_tgz": hashes[0], "source_h2_tgz": hashes[1],
+            "kernel_sha256": kernel_sha, "native_h2lab": file_hash(normal[4], "h2lab"),
+            "usb_h2lab": file_hash(usb[5], "h2lab"), "usb_h2usb": file_hash(usb[5], "h2usb"),
+            "qemu": run("qemu-system-x86_64", "--version").decode().splitlines()[0],
+            "emulated_mouse_reconnected": True,
+            "xhci_recovery_logged": any(b"need recover" in s for s in usb),
+            "physical_hardware_verified": False, "automatic_binding": False}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--h3", action="store_true", help="include multi-worker and dual USB checks")
+    parser.add_argument("--h4", action="store_true", help="include H3 and package registry checks")
+    parser.add_argument("--h5", action="store_true", help="include H3, H4 and restricted module checks")
+    parser.add_argument("image", type=Path, help="pinned 9front-11952.amd64.qcow2.gz")
+    parser.add_argument("output", type=Path, help="fresh directory for evidence")
+    args = parser.parse_args()
+    if sha(args.image) != PIN:
+        parser.error("unexpected bootstrap image digest")
+    args.output.mkdir(parents=True, exist_ok=False)
+    with tempfile.TemporaryDirectory(prefix="h2-") as folder:
+        work = Path(folder)
+        web = work / "web"
+        web.mkdir()
+        inputs = prepare(web, args.h3, args.h4, args.h5)
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(web))
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                result = verify(args.image, args.output, work, f"http://10.0.2.2:{server.server_port}",
+                                inputs, args.h3, args.h4, args.h5)
+            finally:
+                server.shutdown()
+    summary = json.dumps(result, indent=2) + "\n"
+    (args.output / "summary.json").write_text(summary)
+    suites = "H2/H3/H4/H5" if args.h5 else "H2/H3/H4" if args.h4 else "H2/H3" if args.h3 else "H2"
+    print(summary, "PASS", suites, "native and QEMU USB tests")
+
+
+if __name__ == "__main__":
+    main()

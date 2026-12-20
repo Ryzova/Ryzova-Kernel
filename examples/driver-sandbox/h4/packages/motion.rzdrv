@@ -1,0 +1,7 @@
+rzdrv 1
+sdk 1
+name motion
+version 1
+profile pointer
+match any
+capability pointer-events

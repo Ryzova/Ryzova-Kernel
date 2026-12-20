@@ -498,13 +498,29 @@ static uint64_t word64(const unsigned char *b)
     for(i=0;i<8;i++)v|=(uint64_t)b[i]<<(i*8);
     return v;
 }
-static int64_t do_writev(RyzLinuxProcess *p, uint64_t fd, uint64_t address, uint64_t count)
+static int sealed_write(const RyzVnode *node,uint64_t at,uint64_t count)
 {
+    if(!count)return 0;
+    if(node->seals&RYZ_WRITE_SEALS)return 1;
+    return (node->seals&RYZ_SEAL_GROW) && (at>=node->size || count>node->size-at);
+}
+static int64_t vfs_write_at(RyzLinuxProcess *,uint64_t,uint64_t,uint64_t,uint64_t,int);
+static int64_t do_writev(RyzLinuxProcess *p,const RyzLinuxRegs *r)
+{
+    uint64_t fd=r->rdi,address=r->rsi,count=r->rdx;
+    int positioned=r->rax==328;
     unsigned char *table, *bytes;
     uint64_t bases[16], lengths[16], i,total=0,done=0;
     int64_t n;
     if(count>16)return -L_EINVAL;
     if(fd>=RYZ_LINUX_FD_MAX || !p->fds[fd].open)return -L_EBADF;
+    if(positioned){
+        /* musl pwrite uses pwritev2 with RWF_NOAPPEND. Keep the normal
+         * writev path and offsets untouched on other descriptor types. */
+        if(!p->world || p->fds[fd].node!=RYZ_NS_VFS ||
+           (r->r9&~UINT64_C(32)) || r->r10==UINT64_MAX)return -95;
+        if(r->r10>>63)return -22;
+    }
     if(count==0)return 0;
     if(!guest_range(p,address,count*16,&table) ||
        (p->memory_read && !p->memory_read(p->memory_context,address,count*16)))return -L_EFAULT;
@@ -515,9 +531,18 @@ static int64_t do_writev(RyzLinuxProcess *p, uint64_t fd, uint64_t address, uint
         if(lengths[i] && (!guest_range(p,bases[i],lengths[i],&bytes) ||
            (p->memory_read && !p->memory_read(p->memory_context,bases[i],lengths[i]))))return -L_EFAULT;
     }
+    /* A grow seal applies to the complete vector before the first store. */
+    if(p->world && p->fds[fd].node==RYZ_NS_VFS){
+        RyzLinuxFD *f=&p->fds[fd];
+        RyzVnode *node=RYZ_VFS_NODE(p->world,f->vnode);
+        uint64_t at=positioned?r->r10:f->offset;
+        if(f->append && !(positioned && (r->r9&32)))at=node->size;
+        if(sealed_write(node,at,total))return -1;
+    }
     for(i=0;i<count;i++){
         if(lengths[i]==0)continue;
-        n=do_write(p,fd,bases[i],lengths[i]);
+        if(positioned)n=vfs_write_at(p,fd,bases[i],lengths[i],r->r10+done,(r->r9&32)?2:1);
+        else n=do_write(p,fd,bases[i],lengths[i]);
         if(n<0)return done?(int64_t)done:n;
         done+=(uint64_t)n;
         if((uint64_t)n<lengths[i])break;
@@ -612,6 +637,13 @@ static int64_t dispatch(RyzLinuxProcess *p, const RyzLinuxRegs *regs)
         if(handled)return answer;
     }
     switch (nr) {
+    case 17: case 18:
+        if(!p->world)return -L_ENOSYS;
+        if(regs->rdi>=RYZ_LINUX_FD_MAX || !p->fds[regs->rdi].open)return -L_EBADF;
+        return -29; /* No positioned operations on streams. */
+    case 25: case 28:
+        if(!p->world)return -L_ENOSYS;
+        return p->memory_call?p->memory_call(p->memory_context,regs):-L_ENOSYS;
     case 9: case 10: case 11: case 12: case 26:
         return p->memory_call == NULL ? -L_ENOSYS :
                p->memory_call(p->memory_context, regs);
@@ -704,7 +736,9 @@ static int64_t dispatch(RyzLinuxProcess *p, const RyzLinuxRegs *regs)
     case 107:return (int64_t)p->ns.uid;
     case 108:return (int64_t)p->ns.gid;
     case 19:if(!p->world)return -L_ENOSYS;return do_readv(p,regs);
-    case 20:return do_writev(p,regs->rdi,regs->rsi,regs->rdx);
+    case 328:if(!p->world)return -L_ENOSYS;
+        return do_writev(p,regs);
+    case 20:return do_writev(p,regs);
     case 16:
         if(regs->rdi<RYZ_LINUX_FD_MAX && p->fds[regs->rdi].open &&
            p->fds[regs->rdi].node==RYZ_NS_TTY)return tty_ioctl(p,regs);

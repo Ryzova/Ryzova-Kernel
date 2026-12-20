@@ -1,13 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Exercise the actual Darwin LP64 event ABI through the Compact loader."""
+import ctypes as C
+from pathlib import Path
 import select
 import struct
 import subprocess
+import tempfile
 import time
 import unittest
 
 import test_tos1_m1_bundles as m1
 from test_tos1_m7_fd import DATA, BUF, Program
+from compact_macos_m8_loader_check import ARENA, GUARD, Pull, Push, Stream, Stop
+
+Ready = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_uint)
+Wait = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_uint, C.c_uint)
 
 READ, WRITE, TIMER, USER = -1, -2, -7, -10
 ADD, DELETE, ENABLE, DISABLE, ONCE, CLEAR, RECEIPT, DISPATCH = (1 << i for i in range(8))
@@ -308,6 +315,87 @@ class Events(m1.BundleFixture):
             finally:
                 if proc.poll() is None:
                     proc.kill()
+
+
+class EventCallbacks(unittest.TestCase):
+    """Run through the public streaming API with a controlled readiness source."""
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        path = Path(folder.name)/'loop.so'
+        mac = m1.ROOT/'ryzova/compat/macos'
+        win = m1.ROOT/'ryzova/compat/windows'
+        subprocess.run([
+            'cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-pedantic', '-O2',
+            '-fPIC', '-shared', '-fsanitize=undefined', '-fno-sanitize-recover=all',
+            *(mac/(s+'.c') for s in 'm8_image m8_heap m8_fma m8_start'.split()),
+            *(win/(s+'.c') for s in 'cpu loader api crt sync_objects files'.split()),
+            '-o', path,
+        ], check=True)
+        cls.lib = C.CDLL(str(path))
+        cls.arena = C.create_string_buffer(ARENA)
+        cls.lib.mac9_run_loop.argtypes = [
+            C.c_void_p, C.c_uint, C.c_void_p, C.c_uint, C.c_ulonglong,
+            C.c_uint, C.POINTER(C.c_char_p), C.c_uint, C.POINTER(Stream),
+            Ready, Wait, C.POINTER(Stop)]
+
+    def invoke(self, p, sample, waiter):
+        image = bytes(p.image())
+        argv = (C.c_char_p*1)(b'test')
+        io, stop = Stream(), Stop()
+        history = []
+
+        @Pull
+        def pull(ctx, buf, size):
+            history.append('unexpected read')
+            return -1
+
+        @Push
+        def push(ctx, channel, buf, size):
+            history.append('unexpected write')
+            return -1
+
+        @Ready
+        def ready(ctx, channel):
+            history.append(('sample', channel))
+            return next(sample, 0)
+
+        @Wait
+        def waitfn(ctx, mask, ms):
+            history.append(('wait', mask, ms))
+            return waiter
+
+        io.pull, io.push = pull, push
+        status = self.lib.mac9_run_loop(image, len(image), self.arena, ARENA, GUARD, 1, argv,
+                                        16777216, C.byref(io), ready, waitfn, C.byref(stop))
+        self.assertEqual((status, stop.exit_code, io.error, io.received), (2, 0, None, 0), history)
+        return history
+
+    def test_unavailable_sample_is_shared_by_aliases_and_retried_next_scan(self):
+        p = Loop()
+        p.call('_dup', 0, want=4)
+        p.submit(event(0, READ), event(4, READ))
+        p.submit(count=2, want=-1, error=45)
+        p.submit(count=2, want=2)
+        self.assertEqual(self.invoke(p, iter([-1, 1]), -1), [('sample', 0)]*2)
+
+    def test_wait_mask_and_interruption_preserve_oneshot(self):
+        p = Loop()
+        p.submit(event(0, READ, ADD|ONCE), event(2, WRITE, ADD|ONCE))
+        p.submit(count=2, timeout=WAIT, want=-1, error=4)
+        p.submit(count=2, want=2)
+        p.submit(count=2)
+        pair = [('sample', 0), ('sample', 2)]
+        self.assertEqual(self.invoke(p, iter([0, 0, 1, 4]), -1), pair+[('wait', 5, 1000)]+pair)
+
+    def test_wakeup_resamples_both_aliases_without_pulling(self):
+        p = Loop()
+        p.call('_dup', 0, want=4)
+        p.submit(event(0, READ), event(4, READ))
+        p.submit(count=2, timeout=WAIT, want=2)
+        self.assertEqual(self.invoke(p, iter([0, 1]), 1),
+                         [('sample', 0), ('wait', 1, 1000), ('sample', 0)])
 
 
 if __name__ == '__main__':

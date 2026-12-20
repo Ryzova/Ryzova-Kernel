@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Sourced in the isolated K5 integration directory, after the K5 loader checks.
+echo TOS1-L7 OK >expected
+for(probe in tree advice signal ignore pending zombies reuse limits invalid wait){
+    ryz open --paged 1 fork7 $probe >result >[2]receipt || exit l7run
+    cmp expected result && grep -s 'live_pages=0' receipt || exit l7child
+}
+if(ryz open --paged 1 fork7 pressure >result >[2]receipt) exit l7pressure
+grep -s 'WORK_PAGED status=2 ' receipt && grep -s 'live_pages=0' receipt || exit l7leak
+ryz open --paged 2 fork7 pressure >result && cmp expected result || exit l7recovery
+echo K5_L7_OK
+
+echo TOS1-L8 OK >expected
+for(probe in resize growth identity busy future cow futex inherit reuse bad limit capacity bounds snapshot vector){
+    ryz open memory8 $probe >result && cmp expected result || exit l8run
+}
+echo K5_L8_OK
+
+echo TOS1-L9 OK >expected
+for(probe in tree clone late queue workers signal reuse invalid slots bounds split cancel){
+    ryz open --demand 1 ipc9 $probe >result >[2]receipt || exit l9run
+    cmp expected result && grep -s 'remaining=0' receipt || exit l9leak
+}
+if(ryz open --demand 1 ipc9 dense >result >[2]receipt) exit l9pressure
+grep -s 'WORK_PAGED status=2 ' receipt && grep -s 'remaining=0' receipt || exit l9cap
+ryz open --demand 2 ipc9 dense >result && cmp expected result || exit l9recovery
+id=`{ryz proc start --memory 1 --demand 1 channel9}
+~ $#id 1 && ryz proc wait $id && ryz proc err $id >receipt || exit l9job
+grep -s 'remaining=0' receipt && grep -s 'remaining_objects=0' receipt || exit l9ipc
+echo 'L9 pages=2048 rounds=256 sum=32896 private=ok shared=ok' >expected
+ryz proc out $id >result && cmp expected result && ryz proc forget $id || exit l9channel
+echo K5_L9_OK
+
+echo '{"key":"සිංහල 東京🚀"}' >input
+echo 'සිංහල 東京🚀' >expected
+opts=(-console -stream 4194304 -P trace -b 16777216 -a 0x9fff881b -A 0xfffffffe -g 2:0xffffffff -g 3:0x4d1fffff)
+/amd64/bin/compact-windows --memory 8 $opts -argv /tmp/u1-windows -b -M -r .key <input >result && cmp expected result || exit w10console
+echo K5_W10_OK
+echo '[7,9]' >input && echo '[2,4]' >>input || exit m11input
+echo 16 >expected && echo 6 >>expected || exit m11expected
+/amd64/bin/compact-macos-m8 --parallel 2 --stdin /tmp/u1-macos -- jq -c add <input >result && cmp expected result || exit m11parallel
+echo K5_M11_OK

@@ -10,6 +10,7 @@ enum {
     FdBroken = 32, FdAgain = 35, FdUnsupported = 45
 };
 
+typedef struct MacDispatch MacDispatch;
 typedef struct MacKqueue MacKqueue;
 typedef struct MacFdPipe MacFdPipe;
 struct MacFdPipe {
@@ -22,6 +23,8 @@ struct MacFdTable {
     unsigned char endpoint[FdSlots];
     MacFdPipe pipes[FdPipes];
     MacKqueue *queues[FdQueues];
+    MacDispatch *dispatch;
+    unsigned int generation[FdSlots];
     unsigned int activity[FdQueueBase], waited;
 };
 
@@ -225,8 +228,13 @@ fd_ready(Thread *t, Mac8Stop *out, unsigned int ep, int *sample)
         return FdErr;
     if(!r->ready)
         return -1;
-    if(sample[ep]<0)
+    /* -1 means unsampled. Cache failure separately so every alias sees
+     * the same outcome until the next scan, including after a wakeup. */
+    if(sample[ep]==-1){
         sample[ep] = r->ready(r->io->context, ep);
+        if(sample[ep]<0)
+            sample[ep] = -2;
+    }
     return sample[ep];
 }
 
@@ -329,6 +337,25 @@ fd_select(const Mac8Image *plan, unsigned char *arena, unsigned char *stack, Thr
     return 1;
 }
 
+#include "m8_dispatch.h"
+
+static MacFdTable *
+fd_table(Thread *t)
+{
+    MacFdTable *f = t->fds;
+    if(!f){
+        f = malloc(sizeof(*f));
+        if(!f)
+            return 0;
+        memset(f, 0, sizeof(*f));
+        t->fds = f;
+        fd_attach(f, 0, 0);
+        fd_attach(f, 1, 1);
+        fd_attach(f, 2, 2);
+    }
+    return f;
+}
+
 static int
 fd_service(const Mac8Image *plan, unsigned char *arena, unsigned char *stack, Thread *t,
            Mac8Stop *out, const char *name, Word a0, Word a1, Word a2, Word a3,
@@ -346,7 +373,10 @@ fd_service(const Mac8Image *plan, unsigned char *arena, unsigned char *stack, Th
     case 'r': if(strcmp(name, "_read")) return 0; break;
     case 'w': if(strcmp(name, "_write")) return 0; break;
     case 'c': if(strcmp(name, "_close")) return 0; break;
-    case 'd': if(strcmp(name, "_dup") && strcmp(name, "_dup2")) return 0; break;
+    case 'd':
+        if(strcmp(name, "_dup") && strcmp(name, "_dup2") && strncmp(name, "_dispatch_", 10))
+            return 0;
+        break;
     case 'p': if(strcmp(name, "_pipe") && strcmp(name, "_poll")) return 0; break;
     case 'f': if(strcmp(name, "_fcntl") && strcmp(name, "_fileno")) return 0; break;
     case 'i': if(strcmp(name, "_isatty")) return 0; break;
@@ -357,16 +387,10 @@ fd_service(const Mac8Image *plan, unsigned char *arena, unsigned char *stack, Th
         break;
     default: return 0;
     }
-    if(!f){
-        f = malloc(sizeof(*f));
-        if(!f)
-            return -1;
-        memset(f, 0, sizeof(*f));
-        t->fds = f;
-        fd_attach(f, 0, 0);
-        fd_attach(f, 1, 1);
-        fd_attach(f, 2, 2);
-    }
+    if(!f && !(f=fd_table(t)))
+        return -1;
+    if(!strncmp(name, "_dispatch_", 10))
+        return ds_service(plan, arena, stack, t, name+10, a0, a1, a2, a3, result);
     if(!strcmp(name, "_kqueue"))
         return kq_create(f, arena, result);
     if(!strcmp(name, "_kevent"))

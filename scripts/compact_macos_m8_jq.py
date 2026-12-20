@@ -93,6 +93,9 @@ def verified_plist(arch, data, digest, executable='Engine 42'):
 PROBES = {
     'fd_probe': ('fd-probe', 'm7', 'TOS1_M7', b'Ryzova7\n'),
     'event_probe': ('event-probe', 'kq8', 'TOS1_M8', b'Ryzova8\n'),
+    'dispatch_probe': ('dispatch-probe', 'dq9', 'TOS1_M9', b'Ryzova9\n'),
+    'thread_probe': ('thread-probe', 'pt10', 'TOS1_M10', b'Ryzova10\n'),
+    'scheduler_probe': ('scheduler-probe', 'sc11', 'TOS1_M11', b'Ryzova11\n'),
 }
 
 

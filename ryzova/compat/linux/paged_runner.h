@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef RYZ_PAGED_RUNNER_H
 #define RYZ_PAGED_RUNNER_H
-#include "paged_abi.h"
+#include "paged_tasks.h"
+#include "demand_tasks.h"
 #ifndef RYZ_PLAN9
 #include <errno.h>
 #endif
@@ -98,12 +99,11 @@ pg_stack(PgSpace *s,int argc,char **argv,const unsigned char *header,RyzElf64Pla
 static int
 paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *input)
 {
+    DmGroup group;
     PgPool pool;
-    PgSpace space;
+    PgTask *root;
     RyzPagedInput stream;
     PgSnapshot *snapshot=NULL;
-    RyzLinuxProcess *process;
-    RyzLinuxMemory mem;
     RyzVmResult result;
     RyzElf64Source src;
     RyzElf64Plan plan;
@@ -142,26 +142,25 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
     src.context=&fd;
     src.read=read_segment;
     n=src.length>RYZ_PAGE?RYZ_PAGE:(size_t)src.length;
+    memset(&group,0,sizeof group);
     memset(&pool,0,sizeof pool);
     pool.limit=mib*(1048576/RYZ_PAGE);
     pool.demand=!strcmp(argv[1],"--demand");
-    memset(&mem,0,sizeof mem);
     memset(&result,0,sizeof result);
     result.instruction_limit=16777216;
-    process=malloc(sizeof *process);
-    if(process && read_segment(&fd,0,header,n) &&
+    root=malloc(sizeof *root);
+    if(root)memset(root,0,sizeof *root);
+    if(root && read_segment(&fd,0,header,n) &&
        ryz_elf64_plan_paged(header,n,src.length,&plan)==RYZ_ELF_OK &&
-       pg_init(&space,&pool,&plan,&src)){
-        memset(process,0,sizeof *process);
-        process->write_output=out;
-        process->ns.pid=process->ns.uid=process->ns.gid=PG_ID;
-        process->job_call=pg_process_call;
-        process->job_context=&space;
-        mem.pager=&space;
-        mem.paged_input=input;
-        mem.transfer=pg_transfer;
-        mem.code_window=pg_code;
-        sp=pg_stack(&space,argc-3,argv+3,header,&plan);
+       pg_init(&root->space,&pool,&plan,&src)){
+        root->process.write_output=out;
+        root->process.ns.pid=root->process.ns.uid=root->process.ns.gid=PG_ID;
+        root->process.parent_pid=1;
+        root->memory.pager=&root->space;
+        root->memory.paged_input=input;
+        root->memory.transfer=pg_transfer;
+        root->memory.code_window=pg_code;
+        sp=pg_stack(&root->space,argc-3,argv+3,header,&plan);
         if(sp && !input && !strcmp(argv[1],"--paged-stdin")){
             snapshot=pg_capture();
             if(!snapshot)sp=0;
@@ -169,15 +168,25 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
                 stream.context=snapshot;
                 stream.read_input=pg_snapshot_read;
                 stream.finite=1;
-                mem.paged_input=&stream;
+                root->memory.paged_input=&stream;
             }
         }
-        if(sp)status=ryz_cpu_run(process,&mem,plan.entry,sp,&result);
+        if(sp && pool.demand)
+            status=dm_run(&root->space,&root->memory,&root->process,plan.entry,sp,&result,&group);
+        else if(sp)status=pg_schedule(root,plan.entry,sp,&result);
         free(snapshot);
-        pg_drop(&space);
+        pg_drop(&root->space);
     }
-    free(process);
+    free(root);
     close(fd);
+    if(!pool.demand && result.forks){
+#ifdef RYZ_PLAN9
+        fprint(2,"WORK_PAGED_TASKS forks=%ud peak=%ud copies=%ud waits=%ud live_pages=%ud\n",
+#else
+        fprintf(stderr,"WORK_PAGED_TASKS forks=%u peak=%u copies=%u waits=%u live_pages=%u\n",
+#endif
+                result.forks,result.peak_tasks,pool.copies,result.blocked_syscalls,pool.live);
+    }
 #ifdef RYZ_PLAN9
     fprint(2,"WORK_PAGED status=%d peak_pages=%ud faults=%ud evictions=%ud steps=%ud\n",
 #else
@@ -192,7 +201,16 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
 #endif
                pool.peak_charged,pool.packs,pool.restores,pool.live+pool.packed);
     }
-    if(pool.live || pool.packed || status!=RYZ_VM_OK || !result.exited)return 65;
+    if(pool.demand && (group.peak || result.forks || group.waits)){
+#ifdef RYZ_PLAN9
+        fprint(2,"L9_IPC forks=%ud tasks=%ud cow=%ud copied_records=%ud objects=%ud faults_shared=%ud waits=%ud wakes=%ud remaining_objects=%ud\n",
+#else
+        fprintf(stderr,"L9_IPC forks=%u tasks=%u cow=%u copied_records=%u objects=%u faults_shared=%u waits=%u wakes=%u remaining_objects=%u\n",
+#endif
+            result.forks,result.peak_tasks,pool.copies,group.packed_copies,group.peak,group.shared_faults,
+            group.waits,group.wakes,group.objects);
+    }
+    if(group.live || group.objects || pool.live || pool.packed || status!=RYZ_VM_OK || !result.exited)return 65;
     return result.exit_status;
 }
 

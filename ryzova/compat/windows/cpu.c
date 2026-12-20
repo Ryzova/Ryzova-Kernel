@@ -951,24 +951,66 @@ int cw_cpu_batch(CwMachine *m,CwPageIO *pages,unsigned *count) {
     return batch(m,pages!=NULL,pages,count);
 }
 
-int cw_run(CwMachine *m,uint32_t budget) {
-    if(!m || !m->image || !m->stack)return CW_HEADER;
-    if(m->status)return m->status;
-    if(m->exited)return CW_OK;
-    if(!budget || budget>CW_STEP_LIMIT(m->plan.profile_flags)){cw_files_close_all(m);return m->status=CW_BUDGET;}
-    while(m->instructions<budget){
-        unsigned n=budget-m->instructions;
-        int status;
+/* Stop only between complete instructions or API calls. The caller owns
+   the terminal status and cleanup, including when the deadline is reached. */
+static int run_until(CwMachine *m,uint32_t deadline) {
+    int status;
+    while(m->instructions<deadline){
+        /* Core K5 can group instructions up to this slice boundary. */
+        unsigned n=deadline-m->instructions;
         m->instructions++;
         if(m->ip>=CW_THUNK_BASE)status=cw_api_dispatch(m);
         else{
             status=batch(m,1,NULL,&n);
             m->instructions+=n-1;
         }
-        if(status){cw_files_close_all(m);return m->status=status;}
-        if(m->exited){cw_files_close_all(m);return CW_OK;}
+        if(status || m->exited)return status;
     }
-    cw_files_close_all(m);return m->status=CW_BUDGET;
+    return CW_OK;
+}
+
+/* Count bytes consumed, excluding unread transport data, plus actual
+   translated output. Both counters are bounded by the 4 MiB stream cap. */
+static uint32_t transferred(const CwStdin *in) {
+    return in->received-in->buffered+in->position+in->sent;
+}
+
+static int run_bounded(CwMachine *m,uint32_t budget,uint32_t slices,const CwStdin *in) {
+    uint32_t deadline=budget,previous=0,current;
+    int status=CW_BUDGET;
+    if(!m || !m->image || !m->stack)return CW_HEADER;
+    if(m->status)return m->status;
+    if(m->exited)return CW_OK;
+    if(budget && budget<=CW_STEP_LIMIT(m->plan.profile_flags)){
+        for(;;){
+            status=run_until(m,deadline);
+            if(status || m->exited)break;
+            status=CW_BUDGET;
+            if(!in || !--slices || in->fault)break;
+            current=transferred(in);
+            if(current<previous+CW_SLICE_IO)break;
+            /* Excess bytes cannot fund a later idle slice. The largest
+               possible absolute deadline is 8 * 16777216 steps. */
+            previous=current;
+            deadline+=budget;
+        }
+    }
+    cw_files_close_all(m);
+    return m->status=status;
+}
+
+int cw_run(CwMachine *m,uint32_t budget) {
+    return run_bounded(m,budget,1,NULL);
+}
+
+int cw_run_slices(CwMachine *m,uint32_t budget,uint32_t slices) {
+    CwServices *s;
+    CwStdin *in;
+    if(!m || !slices || slices>CW_MAX_SLICES || cw_present ||
+       !(s=m->services) || s->bound_machine!=m || s->files || m->instructions ||
+       m->status || m->exited || !(in=s->standard_input) || !in->stream_limit ||
+       in->received || in->sent || in->lines_left || in->fault)return CW_API;
+    return run_bounded(m,budget,slices,in);
 }
 
 const char *cw_status_name(int status) {
