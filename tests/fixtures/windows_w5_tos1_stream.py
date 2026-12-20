@@ -56,7 +56,7 @@ def exchange(command, pairs, cwd=None):
                 proc.wait()
 
 
-def check(binary):
+def check(binary, workloads=WORKLOADS, args=LIVE_ARGS, pairs=EXCHANGES):
     binary = binary.resolve()
     verify_image(binary.read_bytes())
     native = sys.platform == 'win32'
@@ -68,9 +68,9 @@ def check(binary):
         def command(argv):
             return [binary, *argv] if native else hosted(probe, binary, argv)
 
-        exchange(command(LIVE_ARGS), EXCHANGES, work)
+        exchange(command(args), pairs, work)
         results = {}
-        for name, (argv, data, code, out, err) in WORKLOADS.items():
+        for name, (argv, data, code, out, err) in workloads.items():
             p = subprocess.run(command(argv), cwd=work, input=data,
                                capture_output=True, timeout=30)
             if (p.returncode, p.stdout, p.stderr) != (code, out, err):
@@ -81,10 +81,10 @@ def check(binary):
                                  exit_code=p.returncode)
         verify_image(binary.read_bytes())
     return dict(platform='Windows' if native else 'Compact Windows', sha256=SHA,
-                replies_before_eof=len(EXCHANGES), results=results)
+                replies_before_eof=len(pairs), results=results)
 
 
-if __name__ == '__main__':
+def main(verify=check):
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('binary', type=Path, nargs='?')
@@ -98,4 +98,8 @@ if __name__ == '__main__':
             verify_image(data)
             binary = Path(tmp) / 'jq.exe'
             binary.write_bytes(data)
-        print(json.dumps(check(binary), indent=2))
+        print(json.dumps(verify(binary), indent=2))
+
+
+if __name__ == '__main__':
+    main()

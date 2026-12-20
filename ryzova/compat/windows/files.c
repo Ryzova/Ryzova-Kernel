@@ -105,50 +105,69 @@ int cw_stdin_fill(CwStdin *in,uint32_t request) {
     return 1;
 }
 
-/* Keep capture counters inside their fixed arrays. In live mode the same
-   arrays stage a single write. Charge translated bytes across both streams
-   and reserve the entire call, including the newline from puts. */
-int cw_console_write(CwServices *s,unsigned int index,const unsigned char *data,
-                     uint32_t n,int text,int newline) {
-    CwStdin *in=s->standard_input;
-    int live=in && in->stream_limit;
-    uint32_t bytes=n,i,pos,left;
-    unsigned char *out;
+uint32_t cw_console_limit(const CwServices *s) {
+    return s->standard_input && s->standard_input->stream_limit?CW_STREAM_LIMIT:CW_OUTPUT_LIMIT;
+}
+
+/* Only the private staging area reaches the descriptor. Short writes may
+   split a CRLF pair, so retry from the exact physical byte offset. */
+static int send_chunk(CwStdin *in,unsigned int index,const unsigned char *out,uint32_t n) {
+    uint32_t i;
     long written;
-    if(index>1 || !(s->launch.console_mask&(1U<<index)) || (s->console_closed&(1U<<index)))return 9;
-    if(live && in->fault)return 5;
-    if(n>CW_OUTPUT_LIMIT)return 28;
-    if(text)for(i=0;i<n;i++)if(data[i]=='\n')bytes++;
-    if(newline)bytes+=text?2:1;
-    left=live?in->stream_limit-in->sent:CW_OUTPUT_LIMIT-s->output_bytes[0]-s->output_bytes[1];
-    if(bytes>left || bytes>CW_OUTPUT_LIMIT){
-        if(live)in->fault="stream output limit";
-        return 28;
-    }
-    out=s->output[index]+(live?0:s->output_bytes[index]);
-    if(!text){
-        if(n)memcpy(out,data,n);
-        pos=n;
-    }else{
-        pos=0;
-        for(i=0;i<n;i++){
-            if(data[i]=='\n')out[pos++]='\r';
-            out[pos++]=data[i];
-        }
-    }
-    if(newline){
-        if(text)out[pos++]='\r';
-        out[pos++]='\n';
-    }
-    if(!live){s->output_bytes[index]+=pos;return 0;}
-    for(i=0;i<pos;){
-        written=write(index+1,out+i,pos-i);
+    for(i=0;i<n;){
+        written=write(index+1,out+i,n-i);
 #ifndef CW_PLAN9
         if(written<0 && errno==EINTR)continue;
 #endif
         if(written<=0){in->fault="stream write failed";return 5;}
         i+=(uint32_t)written;
         in->sent+=(uint32_t)written;
+    }
+    return 0;
+}
+
+/* Validate the complete translated call before publishing its first byte.
+   Live requests can exceed the staging buffer. Capture stays single-buffer. */
+int cw_console_write(CwServices *s,unsigned int index,const unsigned char *data,
+                     uint32_t n,int text,int newline) {
+    CwStdin *in=s->standard_input;
+    int live=in && in->stream_limit;
+    uint32_t bytes=n,i,pos,left;
+    unsigned char *out;
+    if(index>1 || !(s->launch.console_mask&(1U<<index)) || (s->console_closed&(1U<<index)))return 9;
+    if(live && in->fault)return 5;
+    if(n>cw_console_limit(s))return 28;
+    left=live?in->stream_limit-in->sent:CW_OUTPUT_LIMIT-s->output_bytes[0]-s->output_bytes[1];
+    if(newline)bytes+=text?2:1;
+    if(text && bytes<=left)for(i=0;i<n;i++)if(data[i]=='\n')bytes++;
+    if(bytes>left){
+        if(live)in->fault="stream output limit";
+        return 28;
+    }
+    out=s->output[index]+(live?0:s->output_bytes[index]);
+    i=0;
+    while(i<n || newline){
+        if(!text){
+            pos=n-i>CW_OUTPUT_LIMIT?CW_OUTPUT_LIMIT:n-i;
+            if(pos)memcpy(out,data+i,pos);
+            i+=pos;
+        }else{
+            pos=0;
+            while(i<n && pos<CW_OUTPUT_LIMIT){
+                if(data[i]=='\n'){
+                    if(pos+2>CW_OUTPUT_LIMIT)break;
+                    out[pos++]='\r';
+                }
+                out[pos++]=data[i++];
+            }
+        }
+        if(i==n && newline && pos+(text?2U:1U)<=CW_OUTPUT_LIMIT){
+            if(text)out[pos++]='\r';
+            out[pos++]='\n';
+            newline=0;
+        }
+        if(!live){s->output_bytes[index]+=pos;return 0;}
+        if(send_chunk(in,index,out,pos))return 5;
     }
     return 0;
 }
@@ -289,7 +308,7 @@ uint64_t cw_file_call(CwMachine *m,unsigned int id,const uint64_t *a) {
         if(id==CW_CLOSE_HANDLE){s->console_closed|=CW_STDIN_CLOSED;return 1;}
         if(id==CW_WRITE_FILE)return failed(s,5,0);
         if(id!=CW_READ_FILE || a[4])return failed(s,50,0);
-        if(n>CW_STDIN_LIMIT)return failed(s,87,0);
+        if(n>(in->stream_limit?CW_STREAM_LIMIT:CW_STDIN_LIMIT))return failed(s,87,0);
         if(n && !(buffer=cw_memory(m,a[1],n,CW_W)))return failed(s,998,0);
         if(!cw_stdin_fill(in,n))return failed(s,1117,0);
         actual=in->size-in->position;

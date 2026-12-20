@@ -307,10 +307,18 @@ static int standard_closed(const CwServices *s,uint32_t fd) {
     return fd<3 && (s->console_closed&(fd?1U<<(fd-1):CW_STDIN_CLOSED));
 }
 
+/* File-backed CRT streams and inactive console descriptors keep their
+   original call ceiling, even when the launch opts into live input. */
+static uint32_t write_limit(const CwServices *s,uint32_t fd) {
+    if((fd!=1 && fd!=2) || standard_closed(s,fd) || !(s->launch.console_mask&(1U<<(fd-1))))
+        return CRT_LIMIT;
+    return cw_console_limit(s);
+}
+
 static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *result) {
     CwServices *s=m->services;
     CwCrtStream *stream;
-    uint32_t fd,mode,n,error,i,x,y;
+    uint32_t fd,mode,n,error,i,x,y,limit;
     uint64_t args[7]={0},token,count;
     unsigned char byte,*buffer;
     int ch;
@@ -357,7 +365,7 @@ static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *r
             return CW_OK;
         }
         n=(uint32_t)a[2];
-        if(n>CRT_LIMIT)return CW_CRT;
+        if(n>write_limit(s,fd))return CW_CRT;
         buffer=n?cw_memory(m,a[1],n,CW_R):NULL;
         if(n && !buffer)return CW_CRT;
         error=cw_console_write(s,fd-1,buffer,n,stream->mode==CRT_TEXT,0);
@@ -396,13 +404,14 @@ static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *r
     case CW_CRT_GETC:case CW_CRT_FREAD:case CW_CRT_FGETS:
         if(fd<3 && (fd || !cw_stdin_open(s))){error_number(s,9);stream->error=1;*result=id==CW_CRT_GETC?UINT32_MAX:0;return CW_OK;}
         if(id==CW_CRT_GETC){*result=(uint32_t)stream_byte(m,stream);return CW_OK;}
+        limit=fd==0?cw_console_limit(s):CRT_LIMIT;
         if(id==CW_CRT_FREAD) {
             if(!a[1] || !a[2])return CW_OK;
-            if(a[2]>CRT_LIMIT/a[1])return CW_CRT;
+            if(a[2]>limit/a[1])return CW_CRT;
             n=(uint32_t)(a[1]*a[2]);
         }else {
             n=(uint32_t)a[1];
-            if(!n || n>CRT_LIMIT)return CW_CRT;
+            if(!n || n>limit)return CW_CRT;
         }
         buffer=cw_memory(m,a[0],n,CW_W);if(!buffer)return CW_CRT;
         for(i=0;i<n-(id==CW_CRT_FGETS);i++) {
@@ -418,16 +427,17 @@ static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *r
         byte=(unsigned char)a[0];buffer=&byte;n=1;break;
     case CW_CRT_FWRITE:
         if(!a[1] || !a[2])return CW_OK;
-        if(a[2]>CRT_LIMIT/a[1])return CW_CRT;
+        if(a[2]>write_limit(s,fd)/a[1])return CW_CRT;
         n=(uint32_t)(a[1]*a[2]);
         buffer=cw_memory(m,a[0],n,CW_R);if(!buffer)return CW_CRT;
         break;
     case CW_CRT_FPUTS:case CW_CRT_PUTS:
-        for(count=0;count<CRT_LIMIT;count++){
+        limit=write_limit(s,fd);
+        for(count=0;count<limit;count++){
             if(unit(m,a[0],1,count,&x))return CW_CRT;
             if(!x)break;
         }
-        if(count==CRT_LIMIT)return CW_CRT;
+        if(count==limit)return CW_CRT;
         n=(uint32_t)count;
         buffer=n?cw_memory(m,a[0],n,CW_R):NULL;
         if(n && !buffer)return CW_CRT;
@@ -627,7 +637,17 @@ int cw_crt_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *result)
         if(a[0] && !cw_memory(m,a[0],1,CW_X))return CW_CRT;
         *result=s->invalid_parameter_handler;s->invalid_parameter_handler=a[0];return CW_OK;
     case CW_MEMCPY:case CW_MEMMOVE:case CW_MEMSET:case CW_MEMCMP:
-        if(n>CRT_LIMIT)return CW_CRT;
+        /* Large records also move inside the PE. Charge the full span even
+           for an early memcmp mismatch. Never narrow a guest size first. */
+        if(n>CRT_LIMIT){
+            CwStdin *in=s->standard_input;
+            if(!in || !in->stream_limit || n>CW_STREAM_LIMIT)return CW_CRT;
+            if(n>CW_STREAM_BULK_LIMIT-in->bulk_bytes){
+                in->fault="stream memory limit";
+                return CW_CRT;
+            }
+            in->bulk_bytes+=(uint32_t)n;
+        }
         if(!n){*result=id==CW_MEMCMP?0:a[0];return CW_OK;}
         dst=cw_memory(m,a[0],(size_t)n,id==CW_MEMCMP?CW_R:CW_W);if(!dst)return CW_CRT;
         if(id==CW_MEMSET){memset(dst,(int)(a[1]&255),(size_t)n);*result=a[0];return CW_OK;}
