@@ -96,6 +96,8 @@ static void world_pull(RyzLinuxProcess *p)
         p->fds[i].cloexec=cloexec;
     }
 }
+static void event_cleanup(RyzLinuxWorld *);
+static int64_t event_io(RyzLinuxProcess *,uint64_t,uint64_t,uint64_t,int);
 static void net_cleanup(RyzLinuxWorld *);
 static void resource_cleanup(RyzLinuxWorld *);
 static int64_t resource_io(RyzLinuxProcess *,uint64_t,uint64_t,uint64_t,int);
@@ -121,6 +123,7 @@ static void world_finish(RyzLinuxProcess *p,const unsigned int *old)
             if(w->descriptions[j].used && w->descriptions[j].fd.node==RYZ_NS_PIPE && w->descriptions[j].fd.pipe==i)active=1;
         if(!active)memset(&w->pipes[i],0,sizeof(w->pipes[i]));
     }
+    if(w->watch_count)event_cleanup(w);
     resource_cleanup(w);
     net_cleanup(w);
     if(p->fd_owner)memcpy(owner->fds,p->fds,sizeof p->fds);
@@ -210,6 +213,8 @@ static int64_t do_write(RyzLinuxProcess *p, uint64_t fd,
     if (count > RYZ_LINUX_IO_MAX)
         return -L_EINVAL;
     if(p->fds[fd].node==RYZ_NS_SOCKET && p->world)return net_io(p,fd,address,count,0,1);
+    if(p->world && (p->fds[fd].node==RYZ_NS_EVENTFD || p->fds[fd].node==RYZ_NS_TIMERFD ||
+                    p->fds[fd].node==RYZ_NS_EPOLL))return event_io(p,fd,address,count,1);
     if(count==0)return p->fds[fd].mode==0?-L_EBADF:0;
     if (!guest_range(p, address, count, &buf))
         return -L_EFAULT;
@@ -270,6 +275,8 @@ static int64_t do_read(RyzLinuxProcess *p, uint64_t fd,
         return -L_EINVAL;
     if(p->fds[fd].node==RYZ_NS_RESOURCE)return resource_io(p,fd,address,count,0);
     if(p->fds[fd].node==RYZ_NS_SOCKET && p->world)return net_io(p,fd,address,count,0,0);
+    if(p->world && (p->fds[fd].node==RYZ_NS_EVENTFD || p->fds[fd].node==RYZ_NS_TIMERFD ||
+                    p->fds[fd].node==RYZ_NS_EPOLL))return event_io(p,fd,address,count,0);
     if(count==0)return p->fds[fd].mode==1?-L_EBADF:0;
     if (!guest_range(p, address, count, &buf))
         return -L_EFAULT;
@@ -382,6 +389,7 @@ static int64_t do_stat(RyzLinuxProcess *p, uint64_t key, uint64_t destination, i
     if(kind==RYZ_NS_OUTPUT){mode=0100000|0222;bytes=p->files->output_size;}
     if(kind==RYZ_NS_DEV_NULL || kind==RYZ_NS_DEV_ZERO){mode=0020000|0666;device=kind==RYZ_NS_DEV_NULL?259:261;}
     if(kind==RYZ_NS_ROOT || kind==RYZ_NS_TMP || kind==RYZ_NS_PROC_SELF)mode=0040000|0700;
+    if(kind==RYZ_NS_EVENTFD || kind==RYZ_NS_TIMERFD || kind==RYZ_NS_EPOLL)mode=0600;
     if(!mode)return -L_ENOENT;
     if(!guest_range(p,destination,sizeof data,&out) ||
        (p->memory_write && !p->memory_write(p->memory_context,destination,sizeof data)))return -L_EFAULT;
@@ -541,6 +549,7 @@ static int64_t signal_state(RyzLinuxProcess *p, const RyzLinuxRegs *r)
     return 0;
 }
 #include "syscall_net.h"
+#include "syscall_events.h"
 #include "syscall_vfs.h"
 #include "syscall_resources.h"
 
@@ -588,6 +597,9 @@ static int64_t dispatch(RyzLinuxProcess *p, const RyzLinuxRegs *regs)
         return p->memory_call == NULL ? -L_ENOSYS :
                p->memory_call(p->memory_context, regs);
     case 13: case 14:return signal_state(p,regs);
+    case 213:case 232:case 233:case 281:case 283:case 284:
+    case 286:case 287:case 290:case 291:
+        return p->world?event_call(p,regs):-L_ENOSYS;
     case 324:
         if(!p->world)return -L_ENOSYS;
         if(regs->rsi)return -L_EINVAL;
@@ -693,16 +705,11 @@ static int64_t dispatch(RyzLinuxProcess *p, const RyzLinuxRegs *regs)
                 if(fd>=RYZ_LINUX_FD_MAX || !p->fds[fd].open)revents=32;
                 else if(p->fds[fd].node==RYZ_NS_SOCKET && p->world)revents=net_poll(p,fd,(unsigned int)events);
                 else if(p->fds[fd].node==RYZ_NS_RESOURCE && p->world && resource_rights(p,p->world->resource_open[p->fds[fd].description-1].mount,1))revents=8;
-                else if(p->fds[fd].node==RYZ_NS_PIPE && p->world){
-                    RyzLinuxPipe *pipe=&p->world->pipes[p->fds[fd].pipe];
-                    if(p->fds[fd].mode==0){
-                        if(pipe->size)revents=events&1U;
-                        if(!pipe_peers(p,p->fds[fd].pipe,1))revents|=16;
-                    }else{
-                        if(pipe->size<RYZ_LINUX_FILE_MAX)revents=events&4U;
-                        if(!pipe_peers(p,p->fds[fd].pipe,0))revents|=8;
-                    }
-                }else revents=events & (p->fds[fd].mode==0?1U:(p->fds[fd].mode==2?5U:4U));
+                else if(p->world && p->fds[fd].node==RYZ_NS_EPOLL)
+                    revents=epoll_poll(p,p->fds[fd].description,(unsigned int)events);
+                else if(p->world && event_source(p->fds[fd].node))
+                    revents=event_ready(p,p->fds[fd].description,(unsigned int)events);
+                else revents=events & (p->fds[fd].mode==0?1U:(p->fds[fd].mode==2?5U:4U));
             }
             if(revents)ready++;
             encode(data+i*8+6,revents,2);
@@ -766,6 +773,7 @@ int64_t ryz_linux_syscall(RyzLinuxProcess *p,const RyzLinuxRegs *r)
     unsigned int old[RYZ_LINUX_FD_MAX],i;int64_t answer;
     if(!p || !r)return -L_EINVAL;
     if(!p->world)return dispatch(p,r);
+    p->timerfd_wake=0;
     world_pull(p);
     for(i=0;i<RYZ_LINUX_FD_MAX;i++)old[i]=p->fds[i].open?p->fds[i].description:0;
     answer=dispatch(p,r);world_finish(p,old);return answer;

@@ -304,9 +304,13 @@ static int job_call(void *context,void *cpu,const RyzLinuxRegs *r,int64_t *answe
     for(i=0;i<RYZ_JOB_TASKS;i++)if(&jobs->tasks[i].cpu==cpu){task=&jobs->tasks[i];break;}
     if(!task)return RYZ_VM_BAD_INPUT;
     if(r->rax==97 || r->rax==160 || r->rax==302 || r->rax==109 || r->rax==112 || r->rax==121 || r->rax==124)return process_call(jobs,task,r,answer);
-    if(r->rax==7){
-        RyzLinuxRegs probe=*r;int32_t timeout=(int32_t)r->rdx;uint64_t now=jobs->world.clock;
-        probe.rdx=0;*answer=ryz_linux_syscall(&task->process,&probe);
+    if(r->rax==7 || RYZ_EPOLL_WAIT(r->rax)){
+        RyzLinuxRegs probe=*r;
+        int32_t timeout=(int32_t)(r->rax==7?r->rdx:r->r10);
+        uint64_t now=jobs->world.clock;
+        if(r->rax==7)probe.rdx=0;
+        else probe.r10=0;
+        *answer=ryz_linux_syscall(&task->process,&probe);
         if(*answer || !timeout){task->poll_active=0;return RYZ_VM_OK;}
         if(timeout>0){
             if(!task->poll_active){uint64_t duration=(uint64_t)timeout*1000;task->poll_deadline=duration>UINT64_MAX-now?UINT64_MAX:now+duration;task->poll_active=1;}
@@ -432,7 +436,7 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
                     status=RYZ_VM_OK;
                 }
                 if(status!=RYZ_VM_OK)goto done;
-                task->blocked=0;progress=1;
+                task->blocked=0;task->process.timerfd_wake=0;progress=1;
                 if(task->process.exited){exited(jobs,task);break;}
                 if(task->yielded){task->yielded=0;break;}
             }
