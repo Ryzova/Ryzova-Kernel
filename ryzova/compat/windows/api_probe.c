@@ -23,7 +23,7 @@ static int number(const char *text,uint32_t max,uint32_t *out) {
 }
 static void hex(const unsigned char *bytes,uint32_t n) { uint32_t i;for(i=0;i<n;i++)printf("%02x",bytes[i]); }
 int main(int argc,char **argv) {
-    CwInput input;int fd,mode=CW_INPUT_PREFIX,capture=0;unsigned char *arena=NULL,*heap=NULL;
+    CwInput input;int fd,mode=CW_INPUT_PREFIX,capture=0,console=0;unsigned char *arena=NULL,*heap=NULL;
     CwMachine m;CwPlan plan;CwLaunch launch;CwServices *s;uint32_t budget=CW_MAX_STEPS,profile=0,heap_limit;int status;
     unsigned int i;
     uint32_t stream=0,batch=0,slices=0,pool=0;
@@ -35,6 +35,10 @@ int main(int argc,char **argv) {
 #endif
     while(argc>=3) {
         if(!strcmp(argv[1],"-stdin"))capture=1;
+        else if(!strcmp(argv[1],"-console")){
+            if(console)return 64;
+            console=1;
+        }
         else if(!strcmp(argv[1],"-crt-pool")){
             if(pool || !(pool=cw_stream_limit(argv[2])) || pool>CW_CRT_POOL_MAX_MIB)return 64;
             pool*=CW_CRT_POOL_UNIT;
@@ -57,10 +61,11 @@ int main(int argc,char **argv) {
         argc--;argv++;
     }
     if(argc<2 || argc>16 || argc==4 || (stream && capture))return 64;
+    if((console && (!stream || batch)) || (argc==2 && !strcmp(argv[1],"-console")))return 64;
     if((batch && slices) || ((batch || slices) && !stream))return 64;
     if(argc==2 && (!strcmp(argv[1],"-batch") || !strcmp(argv[1],"-slices") || !strcmp(argv[1],"-crt-pool")))return 64;
 #ifdef CW_FILES_PROBE
-    if((batch || slices || pool) && argc>=9)return 64;
+    if((batch || slices || pool || console) && argc>=9)return 64;
 #endif
     if(stream && signal(SIGPIPE,SIG_IGN)==SIG_ERR)return 65;
     memset(&launch,0,sizeof(launch));
@@ -87,7 +92,7 @@ int main(int argc,char **argv) {
     if(status<0)return 65;
     if(status==CW_MEMORY)return 66;
     if(status)fprintf(stderr,"Windows PE input: %s\n",input.error);
-    else status=cw_plan_input(&input,0,&plan,profile);
+    else status=cw_plan_app(&input,0,&plan,profile,console);
     if(!status && !cw_launch_allows_plan(&launch,&plan))status=CW_API;
     if(status && stream){fprintf(stderr,"Windows admission: %s\n",cw_status_name(status));free(input.bytes);return 1;}
     if(status){printf("{\"status\":%d,\"executed\":false,\"allocation_bytes\":0}\n",status);free(input.bytes);return 1;}
@@ -95,7 +100,7 @@ int main(int argc,char **argv) {
     arena=(unsigned char *)malloc((size_t)plan.image_bytes+CW_STACK);
     heap=(unsigned char *)malloc(heap_limit);s=(CwServices *)calloc(1,sizeof(*s));
     if(!arena || !heap || !s){free(arena);free(heap);free(s);free(input.bytes);return 66;}
-    status=cw_load_input(&input,0,arena,(size_t)plan.image_bytes+CW_STACK,&m,profile);
+    status=cw_load_app(&input,0,arena,(size_t)plan.image_bytes+CW_STACK,&m,profile,console);
     if(!status)status=cw_attach_services(&m,s,&launch,heap,heap_limit);
     if(!status && (capture || stream)) {
         const char *error=stream?cw_stream_stdio(&m,stream):cw_capture_stdin(&m,0);
@@ -104,6 +109,7 @@ int main(int argc,char **argv) {
             free(s);free(heap);free(arena);free(input.bytes);return 65;
         }
     }
+    if(!status && console)s->standard_input->console=1;
     if(!status && pool)status=cw_crt_pool_open(&m,pool);
 #ifdef CW_FILES_PROBE
     if(!status && argc>=9) {

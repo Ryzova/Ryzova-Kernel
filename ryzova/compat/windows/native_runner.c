@@ -35,7 +35,7 @@ static void reportadmission(const unsigned char *file,size_t size,int status) {
 void main(int argc,char **argv) {
     CwMachine *m;CwServices *s;CwLaunch *launch;CwFileNamespace *ns=nil;CwFileNative *provider=nil;
     CwDirectoryGrant grant;CwPlan plan;CwInput input;unsigned char *arena,*heap;size_t owned;
-    int mode=CW_INPUT_LEGACY,capture=0,mib=0;
+    int mode=CW_INPUT_LEGACY,capture=0,mib=0,console=0;
     RyzMemBudget memory;
     uint32_t stream=0;
     uint32_t batch=0,slices=0,pool=0;
@@ -66,6 +66,10 @@ void main(int argc,char **argv) {
         else if(!strcmp(argv[i],"-argv")){useargv=1;i++;break;}
         else if(!strcmp(argv[i],"-stdio"))stdio=1;
         else if(!strcmp(argv[i],"-stdin"))capture=1;
+        else if(!strcmp(argv[i],"-console")){
+            if(console)sysfatal("duplicate -console");
+            console=1;
+        }
         else if(!strcmp(argv[i],"-crt-pool")){
             if(i+1>=argc || pool || !(pool=cw_stream_limit(argv[++i])) || pool>CW_CRT_POOL_MAX_MIB)
                 sysfatal("invalid CRT pool, use -crt-pool 1..8 (MiB)");
@@ -94,12 +98,14 @@ void main(int argc,char **argv) {
         else if(!strcmp(argv[i],"-R") && i+1<argc){rights=strtoul(argv[++i],&end,0);if(*end || !rights || rights>31)sysfatal("rights");}
         else if(!strcmp(argv[i],"-a") && i+1<argc){apis=strtoul(argv[++i],&end,0);if(*end || apis>CW_LOW_API_MASK)sysfatal("API mask");}
         else if(!strcmp(argv[i],"-A") && i+1<argc){api_hi=strtoul(argv[++i],&end,0);if(*end || (api_hi&~cw_api_word_mask(1)))sysfatal("high API mask");}
-        else sysfatal("usage: compact-windows [--memory MIB] [-env NAME VALUE] [-stdio] [-stdin | -stream bytes [-batch lines | [-slices count] [-crt-pool MIB]]] [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c UTF-8-command-line] [PE | [-sections] -argv PE [args...]]");
+        else sysfatal("usage: compact-windows [--memory MIB] [-env NAME VALUE] [-stdio] [-stdin | -stream bytes [-console] [-batch lines | [-slices count] [-crt-pool MIB]]] [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c UTF-8-command-line] [PE | [-sections] -argv PE [args...]]");
         i++;
     }
     heap_limit=CW_HEAP_LIMIT_FOR(profile);
     if(budget>CW_STEP_LIMIT(profile))sysfatal("instruction limit");
     if(i>=argc || (!useargv && i!=argc-1) || (syncpath && !root))sysfatal("executable or grant arguments");
+    if(console && (!stream || batch || root))
+        sysfatal("-console requires -stream without -batch or directory grants");
     if(slices && (!stream || batch || root))sysfatal("-slices requires -stream without -batch or directory grants");
     if(pool && (!stream || batch || root || profile!=CW_PROFILE_TRACE))
         sysfatal("-crt-pool requires -P trace -stream without -batch or directory grants");
@@ -109,7 +115,7 @@ void main(int argc,char **argv) {
     if(useargv && mode==CW_INPUT_LEGACY)mode=CW_INPUT_PREFIX;
     imagearg=i;
     if(rfork(RFNAMEG|RFENVG)<0)sysfatal("private namespace: %r");
-    readimage(argv[i],mode,&input);api_words[0]=api_hi;status=cw_plan_input(&input,0,&plan,profile);
+    readimage(argv[i],mode,&input);api_words[0]=api_hi;status=cw_plan_app(&input,0,&plan,profile,console);
     if(!status){
         if(plan.api_mask&~apis)status=CW_API;
         for(i=0;i<CW_API_WORDS-1;i++)if(plan.api_mask_high[i]&~api_words[i])status=CW_API;
@@ -143,12 +149,13 @@ void main(int argc,char **argv) {
            !cw_launch_text(values[j],launch->environment[j].value,256))
             sysfatal("invalid UTF-8 or Windows environment entry too long");
     }
-    status=cw_load_input(&input,0,arena,(size_t)plan.image_bytes+CW_STACK,m,profile);
+    status=cw_load_app(&input,0,arena,(size_t)plan.image_bytes+CW_STACK,m,profile,console);
     if(!status)status=cw_attach_services(m,s,launch,heap,heap_limit);
     if(!status && (capture || stream)) {
         const char *error=stream?cw_stream_stdio(m,stream):cw_capture_stdin(m,0);
         if(error)sysfatal("%s",error);
     }
+    if(!status && console)s->standard_input->console=1;
     if(!status && pool)status=cw_crt_pool_open(m,pool);
     if(root && !status) {
         ns=mallocz(sizeof(*ns),1);if(!ns)sysfatal("namespace state");

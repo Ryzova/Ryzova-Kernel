@@ -7,7 +7,7 @@
 #include <string.h>
 #endif
 #define CRT_LIMIT 65536U
-int cw_crt_export(unsigned int id) { return (id>=CW_MEMCPY && id<=CW_ERRNO) || (id>=CW_CRT_INVALID_HANDLER && id<=CW_CRT_QUICK_EXIT) || id==CW_CRT_RAND_S || id==CW_CRT_SETLOCALE || (id>=CW_CRT_IOB && id<=CW_CRT_WRITE) || (id>=CW_CRT_ISALPHA && id<=CW_CRT_STRNCPY) || id==CW_CRT_GETENV || id==CW_CRT_LOCALE_CODEPAGE || id==CW_CRT_FULLPATH || (id>=CW_CRT_STRERROR && id<=CW_CRT_ENV); }
+int cw_crt_export(unsigned int id) { return id==CW_CRT_ABORT || (id>=CW_MEMCPY && id<=CW_ERRNO) || (id>=CW_CRT_INVALID_HANDLER && id<=CW_CRT_QUICK_EXIT) || id==CW_CRT_RAND_S || id==CW_CRT_SETLOCALE || (id>=CW_CRT_IOB && id<=CW_CRT_WRITE) || (id>=CW_CRT_ISALPHA && id<=CW_CRT_STRNCPY) || id==CW_CRT_GETENV || id==CW_CRT_LOCALE_CODEPAGE || id==CW_CRT_FULLPATH || (id>=CW_CRT_STRERROR && id<=CW_CRT_ENV); }
 const char *cw_crt_alias(unsigned int id) {
     if(id==CW_CRT_FULLPATH || id==CW_CRT_LOCK_FILE || id==CW_CRT_UNLOCK_FILE)return "api-ms-win-crt-filesystem-l1-1-0.dll";
     if(id>=CW_CRT_STRCHR && id<=CW_CRT_MEMCHR)return "api-ms-win-crt-private-l1-1-0.dll";
@@ -21,7 +21,7 @@ const char *cw_crt_alias(unsigned int id) {
     if(id==CW_MEMSET || (id>=CW_STRLEN && id<=CW_WCSLEN))return "api-ms-win-crt-string-l1-1-0.dll";
     if(id==CW_CRT_ENV || id==CW_CRT_WENV || id==CW_CRT_GETENV)return "api-ms-win-crt-environment-l1-1-0.dll";
     if(id==CW_CRT_FMODE || id==CW_CRT_COMMODE)return "api-ms-win-crt-stdio-l1-1-0.dll";
-    if((id>=CW_CRT_ENV_INIT && id<=CW_CRT_ARGV) || id==CW_ERRNO || id==CW_CRT_STRERROR || (id>=CW_CRT_INVALID_HANDLER && id<=CW_CRT_APP_TYPE) || id==CW_CRT_INITTERM || (id>=CW_CRT_INITTERM_E && id<=CW_CRT_WARGV) || (id>=CW_CRT_ATEXIT && id<=CW_CRT_QUICK_EXIT))return "api-ms-win-crt-runtime-l1-1-0.dll";
+    if(id==CW_CRT_ABORT || (id>=CW_CRT_ENV_INIT && id<=CW_CRT_ARGV) || id==CW_ERRNO || id==CW_CRT_STRERROR || (id>=CW_CRT_INVALID_HANDLER && id<=CW_CRT_APP_TYPE) || id==CW_CRT_INITTERM || (id>=CW_CRT_INITTERM_E && id<=CW_CRT_WARGV) || (id>=CW_CRT_ATEXIT && id<=CW_CRT_QUICK_EXIT))return "api-ms-win-crt-runtime-l1-1-0.dll";
     return NULL;
 }
 static void error_number(CwServices *s,uint32_t value) { unsigned int i;for(i=0;i<4;i++)s->errno_bytes[i]=(unsigned char)(value>>(8*i)); }
@@ -473,7 +473,11 @@ static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *r
             *result=stream->mode;stream->mode=mode;
             return CW_OK;
         }
-        if(id==CW_CRT_ISATTY)return CW_OK; /* Captured streams and granted files are not terminals. */
+        if(id==CW_CRT_ISATTY){
+            if(s->standard_input && s->standard_input->console && fd<3 &&
+               (!fd || (s->launch.console_mask&(1U<<(fd-1)))))*result=1;
+            return CW_OK;
+        }
         if(id==CW_CRT_OSFHANDLE){
             if(!fd && !cw_stdin_open(s)){*result=UINT64_MAX;error_number(s,9);}
             else *result=fd<3?CW_STDIN_HANDLE+fd:stream->handle;
@@ -699,6 +703,8 @@ int cw_crt_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *result)
         if(!a[0] || !cw_memory(m,a[0],1,CW_X))return CW_CRT;
         if(s->crt_exit_count==32){*result=UINT32_MAX;return CW_OK;}
         s->crt_exit_callbacks[s->crt_exit_count++]=a[0];return CW_OK;
+    /* No signal handler or error reporting service in this profile. */
+    case CW_CRT_ABORT:return terminate(m,3,0,0);
     case CW_CRT_CEXIT:return terminate(m,0,1,1);
     case CW_CRT_EXIT:return terminate(m,(uint32_t)a[0],1,0);
     case CW_CRT_QUICK_EXIT:return terminate(m,(uint32_t)a[0],0,0);

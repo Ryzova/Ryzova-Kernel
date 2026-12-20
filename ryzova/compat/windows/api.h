@@ -2,7 +2,7 @@
 #ifndef RYZ_WINDOWS_API_H
 #define RYZ_WINDOWS_API_H
 #include "runtime.h"
-#define CW_API_COUNT 121U
+#define CW_API_COUNT 127U
 #define CW_CRT_TRACE_BLOCKS 8192U
 #define CW_CRT_STREAMS 16U
 #define CW_SYNC_OBJECTS 32U
@@ -49,7 +49,9 @@ enum CwApi { CW_GET_STD_HANDLE, CW_WRITE_FILE, CW_EXIT_PROCESS, CW_GET_LAST_ERRO
     CW_CURRENT_PROCESS, CW_CURRENT_PROCESS_ID, CW_CURRENT_THREAD, CW_CURRENT_THREAD_ID,
     CW_DUPLICATE_HANDLE, CW_SET_UNHANDLED_FILTER, CW_CRT_INVALID_HANDLER, CW_CRT_APP_TYPE, CW_CRT_FMODE, CW_CRT_COMMODE, CW_CRT_INITTERM, CW_CRT_INITTERM_E, CW_CRT_WENV_INIT, CW_CRT_WARGV_CONFIG, CW_CRT_ARGC, CW_CRT_WARGV, CW_CRT_WENV, CW_CRT_NEW_MODE, CW_CRT_ATEXIT, CW_CRT_CEXIT, CW_CRT_EXIT, CW_CRT_QUICK_EXIT, CW_MODULE_HANDLE_A, CW_PROC_ADDRESS, CW_CRT_RAND_S, CW_WIDE_TO_MULTI, CW_CRT_SETLOCALE,
     CW_CRT_IOB, CW_CRT_FILENO, CW_CRT_SETMODE, CW_CRT_ISATTY, CW_CRT_OSFHANDLE, CW_CRT_WFOPEN, CW_CRT_GETC, CW_CRT_FREAD, CW_CRT_FGETS, CW_CRT_FEOF, CW_CRT_FERROR, CW_CRT_CLEARERR, CW_CRT_FCLOSE, CW_CRT_FFLUSH, CW_CRT_FPUTC, CW_CRT_FPUTS, CW_CRT_FWRITE, CW_CRT_PUTCHAR, CW_CRT_PUTS, CW_CRT_WRITE, CW_GET_CONSOLE_MODE,
-    CW_CRT_ISALPHA, CW_CRT_ISALNUM, CW_CRT_ISSPACE, CW_CRT_STRCHR, CW_CRT_STRRCHR, CW_CRT_MEMCHR, CW_CRT_STRNLEN, CW_CRT_WCSNLEN, CW_CRT_STRDUP, CW_CRT_STRCPY, CW_CRT_STRNCPY, CW_CRT_GETENV, CW_CRT_LOCALE_CODEPAGE, CW_MULTI_TO_WIDE, CW_DBCS_LEAD_BYTE, CW_CRT_FULLPATH, CW_PATH_IS_RELATIVE, CW_GET_THREAD_PRIORITY, CW_SET_THREAD_PRIORITY, CW_CRT_STRERROR, CW_CRT_LOCK_FILE, CW_CRT_UNLOCK_FILE, CW_CRT_ENV_INIT, CW_CRT_ARGV_CONFIG, CW_CRT_ARGV, CW_CRT_ENV };
+    CW_CRT_ISALPHA, CW_CRT_ISALNUM, CW_CRT_ISSPACE, CW_CRT_STRCHR, CW_CRT_STRRCHR, CW_CRT_MEMCHR, CW_CRT_STRNLEN, CW_CRT_WCSNLEN, CW_CRT_STRDUP, CW_CRT_STRCPY, CW_CRT_STRNCPY, CW_CRT_GETENV, CW_CRT_LOCALE_CODEPAGE, CW_MULTI_TO_WIDE, CW_DBCS_LEAD_BYTE, CW_CRT_FULLPATH, CW_PATH_IS_RELATIVE, CW_GET_THREAD_PRIORITY, CW_SET_THREAD_PRIORITY, CW_CRT_STRERROR, CW_CRT_LOCK_FILE, CW_CRT_UNLOCK_FILE, CW_CRT_ENV_INIT, CW_CRT_ARGV_CONFIG, CW_CRT_ARGV, CW_CRT_ENV,
+    CW_READ_CONSOLE_W, CW_WRITE_CONSOLE_W, CW_SET_CONSOLE_MODE,
+    CW_GET_CONSOLE_CP, CW_GET_CONSOLE_OUTPUT_CP, CW_CRT_ABORT };
 typedef struct CwEnvironment { uint16_t name[64], value[256]; } CwEnvironment;
 typedef struct CwLaunch {
     uint32_t api_mask, console_mask, environment_count;
@@ -91,6 +93,7 @@ typedef struct CwStdin {
     const char *fault;
     unsigned char data[CW_STDIN_LIMIT];
     CwCrtPool pool;
+    uint32_t console, line_mode;
 } CwStdin;
 struct CwServices {
     CwLaunch launch;
@@ -148,6 +151,10 @@ int cw_crt_pool_open(CwMachine *,uint32_t);
 void cw_crt_pool_close(CwServices *);
 unsigned char *cw_crt_pool_memory(CwServices *,uint64_t,size_t,unsigned int);
 int cw_stdin_fill(CwStdin *,uint32_t);
+int cw_console_refill(CwStdin *);
+/* Bind terminal extensions explicitly for deferred trace imports. */
+int cw_plan_app(const CwInput *,uint64_t,CwPlan *,uint32_t,int);
+int cw_load_app(const CwInput *,uint64_t,unsigned char *,size_t,CwMachine *,uint32_t,int);
 /* Run independent line groups from one admitted PE and immutable launch. */
 int cw_run_batches(CwMachine *,const CwInput *,const CwLaunch *,uint32_t,uint32_t);
 /* Continue one live guest only while it makes fresh pipe progress. */

@@ -93,20 +93,18 @@ static void frame_lines(CwStdin *in) {
     }
 }
 
-/* A single transport read is enough for synchronous ReadFile. Never wait
-   for a full request or EOF while the producer is waiting for a response. */
-int cw_stdin_fill(CwStdin *in,uint32_t request) {
+/* Preserve a partial UTF-8 scalar at the same shared byte cursor. Only
+   newly received bytes consume quota or count towards slice progress. */
+static int receive(CwStdin *in,uint32_t request,uint32_t keep) {
     uint32_t left;
     long n;
-    if(in->fault)return 0;
-    if(!in->stream_limit || !request || in->position<in->size || in->eof)return 1;
-    if(in->position<in->buffered){frame_lines(in);return 1;}
+    if(keep)memmove(in->data,in->data+in->position,keep);
     left=in->stream_limit-in->received;
-    if(request>CW_STDIN_LIMIT)request=CW_STDIN_LIMIT;
+    if(request>CW_STDIN_LIMIT-keep)request=CW_STDIN_LIMIT-keep;
     /* Probe one byte only if a new read is requested at the quota. */
     if(request>left)request=left?left:1;
     for(;;){
-        n=read(0,in->data,request);
+        n=read(0,in->data+keep,request);
 #ifndef CW_PLAN9
         if(n<0 && errno==EINTR)continue;
 #endif
@@ -114,12 +112,28 @@ int cw_stdin_fill(CwStdin *in,uint32_t request) {
     }
     if(n<0){in->fault="stream read failed";return 0;}
     if(n && !left){in->fault="stream input limit";return 0;}
-    in->buffered=(uint32_t)n;
+    in->buffered=keep+(uint32_t)n;
     in->position=0;
-    in->received+=in->buffered;
+    in->received+=(uint32_t)n;
     if(!n)in->eof=1;
     frame_lines(in);
     return 1;
+}
+
+int cw_console_refill(CwStdin *in) {
+    uint32_t keep=in->size-in->position;
+    if(!in->console || !in->stream_limit || in->fault || in->eof ||
+       !keep || keep>3 || in->size!=in->buffered)return 0;
+    return receive(in,4096,keep);
+}
+
+/* A single transport read is enough for synchronous ReadFile. Never wait
+   for a full request or EOF while the producer is waiting for a response. */
+int cw_stdin_fill(CwStdin *in,uint32_t request) {
+    if(in->fault)return 0;
+    if(!in->stream_limit || !request || in->position<in->size || in->eof)return 1;
+    if(in->position<in->buffered){frame_lines(in);return 1;}
+    return receive(in,request,0);
 }
 
 /* A successful guest must consume its group. Never retry a fault, a
@@ -136,7 +150,7 @@ int cw_run_batches(CwMachine *m,const CwInput *image,const CwLaunch *launch,
     if(!m || !image || !launch || !lines || lines>CW_STREAM_LIMIT || cw_present ||
        !(s=m->services) || s->bound_machine!=m || s->files || m->instructions ||
        m->status || m->exited || !(in=s->standard_input) || !in->stream_limit ||
-       in->received || in->sent || in->fault || in->pool.limit)return CW_API;
+       in->received || in->sent || in->fault || in->pool.limit || in->console)return CW_API;
     profile=m->plan.profile_flags;
     if(!budget || budget>CW_STEP_LIMIT(profile))return CW_BUDGET;
     random_read=s->random_read;
@@ -254,7 +268,7 @@ static int reference(const char *s) {
 int cw_attach_files(CwMachine *m,CwFileNamespace *ns,const CwDirectoryGrant *grants,uint32_t count,const CwFileOps *ops,void *context) {
     CwDirectoryGrant copy[CW_DIRECTORY_GRANTS];uint32_t i,j;CwServices *s;
     if(!m || !(s=m->services) || s->bound_machine!=m || !ns || ns->bound_machine || s->files || m->instructions || m->exited || !count || count>CW_DIRECTORY_GRANTS || !grants || !ops || !context)return CW_API;
-    if(s->standard_input && s->standard_input->pool.limit)return CW_API;
+    if(s->standard_input && (s->standard_input->pool.limit || s->standard_input->console))return CW_API;
     if(!ops->open || !ops->read || !ops->write || !ops->size || !ops->flush || !ops->close)return CW_API;
     if(overlap(ns,sizeof(*ns),m->image,(size_t)m->plan.image_bytes+CW_STACK) || overlap(ns,sizeof(*ns),s,sizeof(*s)) || overlap(ns,sizeof(*ns),s->heap,s->heap_bytes) || overlap(ns,sizeof(*ns),m,sizeof(*m)) || overlap(grants,count*sizeof(*grants),m->image,(size_t)m->plan.image_bytes+CW_STACK) || overlap(grants,count*sizeof(*grants),s->heap,s->heap_bytes) || overlap(ops,sizeof(*ops),m->image,(size_t)m->plan.image_bytes+CW_STACK) || overlap(ops,sizeof(*ops),s->heap,s->heap_bytes) || overlap(context,1,m->image,(size_t)m->plan.image_bytes+CW_STACK) || overlap(context,1,s->heap,s->heap_bytes))return CW_API;
     memcpy(copy,grants,count*sizeof(*grants));
@@ -375,11 +389,21 @@ uint64_t cw_file_call(CwMachine *m,unsigned int id,const uint64_t *a) {
         if(id!=CW_READ_FILE || a[4])return failed(s,50,0);
         if(n>(in->stream_limit?CW_STREAM_LIMIT:CW_STDIN_LIMIT))return failed(s,87,0);
         if(n && !(buffer=cw_memory(m,a[1],n,CW_W)))return failed(s,998,0);
-        if(!cw_stdin_fill(in,n))return failed(s,1117,0);
-        actual=in->size-in->position;
-        if(actual>n)actual=n;
-        if(actual)memcpy(buffer,in->data+in->position,actual);
-        in->position+=actual;
+        while(actual<n){
+            uint32_t take;
+            if(!cw_stdin_fill(in,n-actual))return failed(s,1117,0);
+            take=in->size-in->position;
+            if(!take)break;
+            if(take>n-actual)take=n-actual;
+            if(in->line_mode){
+                unsigned char *lf=memchr(in->data+in->position,'\n',take);
+                if(lf)take=(uint32_t)(lf-(in->data+in->position))+1;
+            }
+            memcpy(buffer+actual,in->data+in->position,take);
+            actual+=take;
+            in->position+=take;
+            if(!in->line_mode || buffer[actual-1]=='\n')break;
+        }
         put(count,actual,4);
         return 1;
     }

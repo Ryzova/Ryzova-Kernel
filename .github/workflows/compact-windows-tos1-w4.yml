@@ -16,6 +16,8 @@ on:
       - 'tests/test_compact_windows_w8_tos1_slices.py'
       - 'tests/fixtures/windows_w9_tos1_*'
       - 'tests/test_compact_windows_w9_tos1_pool.py'
+      - 'tests/fixtures/windows_w10_tos1_*'
+      - 'tests/test_compact_windows_w10_tos1_console.py'
       - 'tests/fixtures/windows_w3_tos1_echo.py'
       - 'tests/test_compact_windows_w4_tos1_stdin.py'
       - 'scripts/compact_windows_w7_jq.py'
@@ -71,3 +73,8 @@ jobs:
       - name: Exercise TOS1-W9 backing failure, allocation boundaries and CRT lifetimes
         if: runner.os == 'Linux'
         run: python -m unittest discover -s tests -p test_compact_windows_w9_tos1_pool.py -v
+      - name: Exercise TOS1-W10 console handles, UTF conversions, limits and CRT abort
+        if: runner.os == 'Linux'
+        run: python -m unittest discover -s tests -p test_compact_windows_w10_tos1_console.py -v
+      - name: Compare TOS1-W10 console output with Windows jq on redirected pipes
+        run: python tests/fixtures/windows_w10_tos1_terminal.py --pinned
