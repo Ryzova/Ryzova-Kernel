@@ -170,6 +170,9 @@ class LaunchTest(unittest.TestCase):
                           self.invoke(self.work, 'plan', 'auto', name).stdout)
             self.assertEqual(self.vector('--stdin', name, 'add'),
                              [BIN+'compact-macos-m8', '--stdin', './'+name, '--', './'+name, 'add'])
+            self.assertEqual(self.vector('--stream', name, 'add'),
+                             [BIN+'compact-macos-m8', '--stream', './'+name, '--', './'+name, 'add'])
+            self.assertIn(b' stream=1048576 ', self.invoke(self.work, 'plan', 'auto', '--stream', name).stdout)
             self.invoke(self.probe, 'linux', name, ok=False)
         for wrong in (self.pe, self.elf, 'short'):
             app.write_bytes((self.d/wrong).read_bytes())
@@ -189,6 +192,9 @@ class LaunchTest(unittest.TestCase):
 
     def test_denials_match_preview_and_recover(self):
         bad = [
+            ['--stream', self.elf], ['--stream', self.pe], ['--stream', '--stream', self.mac],
+            ['--stdin', '--stream', self.mac], ['--stream', '--stdin', self.mac],
+            ['--stream', '--read-file', 'in', 'data dir/input', self.mac], ['--stream', '--tty', self.mac],
             ['--stdin', '--stdin', self.pe], ['--stdin', '--env', 'K', 'v', self.pe],
             ['--gui', '--stdin', self.mac], ['--stdin', 'dynamic'],
             ['--stdin', '--read-dir', 'data dir', self.elf],

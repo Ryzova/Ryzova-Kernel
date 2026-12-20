@@ -10,7 +10,7 @@ for the Xlib, Win32/GDI and Intel Cocoa calls exercised by the examples.
 The [Core launch contract](TOS1-CORE.md) now includes the Linux
 [L1](TOS1-L1.md) through [L4](TOS1-L4.md), Windows
 [W1](COMPACT-WINDOWS-TOS1-W1.md) through [W4](COMPACT-WINDOWS-TOS1-W4.md),
-macOS [M1](TOS1-M1.md) through [M5](TOS1-M5.md) and terminal
+macOS [M1](TOS1-M1.md) through [M6](TOS1-M6.md) and terminal
 [T1](TOS1-T1.md) through [T6](TOS1-T6.md) changes. Earlier team reports
 describe the entry points available on their original branches.
 
@@ -44,6 +44,11 @@ the input before guest execution. An empty stream is valid. The launcher
 keeps diagnostics on standard error. The flag cannot be combined with
 display, directory, file, library or environment grants. A plan consumes
 no input. Options after the image belong to the application.
+
+For live macOS I/O, use `ryz open --stream Filter.app --unbuffered -c .items`.
+This separate M6 mode can return a line before EOF. It allows up to 1 MiB
+per stream, can block on I/O, and may send partial output before a failure.
+It excludes snapshot input, display and resource grants.
 
 | Image | Launch behavior and limits |
 | --- | --- |

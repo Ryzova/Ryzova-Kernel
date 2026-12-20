@@ -6,7 +6,7 @@ struct CorePlan {
 	char path[WorkPath+2];
 	char *display, *dir, *alias, *file, *libs, *pages, *key, *value;
 	Dependencies *objects;
-	int input;
+	int input, stream;
 	int argc;
 	char **argv;
 };
@@ -87,10 +87,11 @@ coreparse(CorePlan *p, int argc, char **argv)
 			if(p->display)
 				return "choose one display mode";
 			p->display = !strcmp(s, "--gui") ? "auto" : s+2;
-		}else if(!strcmp(s, "--stdin")){
-			if(p->input)
-				return "duplicate --stdin";
-			p->input = 1;
+		}else if(!strcmp(s, "--stdin") || !strcmp(s, "--stream")){
+			if(p->input || p->stream)
+				return "choose one input mode";
+			p->stream = !strcmp(s, "--stream");
+			p->input = !p->stream;
 		}else if(!strcmp(s, "--read-dir")){
 			if(p->dir || ++i >= argc)
 				return "expected one --read-dir DIR";
@@ -157,9 +158,11 @@ corecheck(CorePlan *p, char *requested)
 	}
 	if(p->display && strcmp(w->cpu, "amd64"))
 		return "display requires AMD64";
-	if(p->input){
+	if(p->stream && strcmp(target, "macos"))
+		return "--stream requires macOS";
+	if(p->input || p->stream){
 		if(p->display || p->libs || p->dir || p->file || p->key)
-			return "--stdin requires a standalone terminal application";
+			return "redirected input requires a standalone terminal application";
 		if(!strcmp(target, "linux") && !p->pages)
 			p->pages = "16";
 	}
@@ -284,7 +287,7 @@ corevector(CorePlan *p, char ***result)
 	}else if(!strcmp(target, "macos")){
 		v[n++] = "/amd64/bin/compact-macos-m8";
 		if(p->display)v[n++] = "-G";
-		v[n++] = p->input ? "--stdin" : "--run";
+		v[n++] = p->stream ? "--stream" : p->input ? "--stdin" : "--run";
 		if(p->file){
 			v[n++] = "--read-only";
 			v[n++] = p->alias;
@@ -342,7 +345,7 @@ corelaunch(int argc, char **argv, int preview)
 			p.image.target, p.image.format, p.image.cpu, p.image.mode,
 			p.display ? p.display : "off", p.dir ? "dir" : p.file ? "file" : "none",
 			p.objects ? (int)p.objects->n : 0, p.key != 0, p.pages ? p.pages : "0",
-			p.input ? " stdin=65536" : "", p.argc);
+			p.stream ? " stream=1048576" : p.input ? " stdin=65536" : "", p.argc);
 		free(v);
 		return 0;
 	}
