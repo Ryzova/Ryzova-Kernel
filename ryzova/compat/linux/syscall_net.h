@@ -154,9 +154,9 @@ static int net_autobind(RyzLinuxWorld *w,RyzLinuxSocket *s)
     }
     return -98;
 }
-static unsigned int net_poll(RyzLinuxProcess *p,uint64_t fd,unsigned int events)
+static unsigned int net_ready(RyzLinuxProcess *p,unsigned int socket_index,unsigned int events)
 {
-    RyzLinuxSocket *s=&p->world->sockets[p->fds[fd].socket];unsigned int out=0;
+    RyzLinuxSocket *s=&p->world->sockets[socket_index];unsigned int out=0;
     if(s->listening)return s->pending_count?(events&1U):0;
     if(!s->connected)return (events&4U)|16U;
     if(s->external){
@@ -173,6 +173,10 @@ static unsigned int net_poll(RyzLinuxProcess *p,uint64_t fd,unsigned int events)
     if(s->peer<0 || (s->read_closed && s->write_closed))out|=16U;
     if((events&8192U) && (s->peer<0 || p->world->sockets[s->peer].write_closed))out|=8192U;
     return out;
+}
+static unsigned int net_poll(RyzLinuxProcess *p,uint64_t fd,unsigned int events)
+{
+    return net_ready(p,p->fds[fd].socket,events);
 }
 static int64_t net_io(RyzLinuxProcess *p,uint64_t fd,uint64_t address,uint64_t count,uint64_t flags,int write)
 {

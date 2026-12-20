@@ -122,7 +122,7 @@ static int signal_frame(Task *task,SignalEvent *event)
     save_mask=task->suspended?task->suspend_mask:task->process.signal_mask;
     if(task->blocked){
         c->r[1]=c->cur;c->r[11]=c->flags;
-        if(task->suspended || task->sleep_kind || !(flags&SIG_RESTART) || c->r[0]==7){int error=timer_interrupt(task);c->ip=c->cur;c->r[0]=(uint64_t)-(int64_t)error;}
+        if(task->suspended || task->sleep_kind || !(flags&SIG_RESTART) || c->r[0]==7 || RYZ_EPOLL_WAIT(c->r[0])){int error=timer_interrupt(task);c->ip=c->cur;c->r[0]=(uint64_t)-(int64_t)error;}
         task->blocked=0;
     }
     task->suspended=0;

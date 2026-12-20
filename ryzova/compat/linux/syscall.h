@@ -7,6 +7,7 @@
 #include "terminal.h"
 
 #define RYZ_LINUX_FD_MAX 16U
+#define RYZ_EPOLL_WAIT(n) ((n)==232 || (n)==281)
 #define RYZ_LINUX_IO_MAX 65536U
 typedef struct RyzLinuxRegs {
     uint64_t rax, rdi, rsi, rdx, r10, r8, r9;
@@ -40,7 +41,15 @@ typedef struct RyzLinuxPipe {
 } RyzLinuxPipe;
 typedef struct RyzLinuxDescription {
     RyzLinuxFD fd;unsigned int refs;int used;
+    /* State belongs to the open description, shared by dup and fork. */
+    uint64_t counter,deadline,interval;
+    unsigned int semaphore,cursor;
 } RyzLinuxDescription;
+#define RYZ_WORLD_WATCHES 64U
+typedef struct RyzLinuxWatch {
+    unsigned int owner,target,fd,events,disabled;
+    uint64_t data;
+} RyzLinuxWatch;
 typedef struct RyzLinuxExec {
     const char *path;
     const unsigned char *image;
@@ -113,6 +122,8 @@ typedef struct RyzLinuxWorld {
     unsigned int memory_barriers[8];
     RyzLinuxDescription descriptions[RYZ_WORLD_DESCRIPTIONS];
     RyzLinuxPipe pipes[RYZ_WORLD_PIPES];
+    RyzLinuxWatch watches[RYZ_WORLD_WATCHES];
+    unsigned int watch_count;
     RyzLinuxSocket sockets[RYZ_NET_SOCKETS];
     uint64_t network_bytes;
     const RyzNetworkResources *network;
@@ -148,6 +159,7 @@ typedef struct RyzLinuxProcess {
     RyzLinuxJobCall job_call;
     void *job_context;
     uint64_t signal_mask,generated_signals;
+    uint64_t timerfd_wake; /* Earliest timer requested by this blocked operation. */
     unsigned char signal_actions[64][32];
     RyzLinuxFiles *files;
     RyzLinuxMemoryWrite memory_write, memory_read;
