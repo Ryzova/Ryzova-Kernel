@@ -54,7 +54,11 @@ class Program:
         self.call('_write', fd, addr, size, want=size)
 
     def image(self):
-        bind = b''.join(b'\x11\x40'+name.encode()+b'\0\x51\x72'+bytes([8*i])+b'\x90\0'
+        def offset(n):
+            # BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB for up to 256 imports.
+            return bytes([n]) if n<128 else bytes([128 | (n & 127), n >> 7])
+
+        bind = b''.join(b'\x11\x40'+name.encode()+b'\0\x51\x72'+offset(8*i)+b'\x90\0'
                         for i, name in enumerate(self.names))
         assert len(self.code)<3060 and len(self.data)==4096
         image = bytearray(m1.amd64_image(self.code+b'\x31\xc0\x5d\xc3', bind))

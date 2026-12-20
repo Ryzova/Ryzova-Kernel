@@ -28,6 +28,7 @@ fd_destroy(MacFdTable *f)
     if(f){
         for(i=0; i<FdQueues; i++)
             free(f->queues[i]);
+        free(f->dispatch);
         free(f);
     }
 }
@@ -46,6 +47,7 @@ fd_close(Thread *t, unsigned int fd)
         return;
     ep = f->endpoint[fd];
     f->active &= ~(1U<<fd);
+    f->generation[fd]++;
     if(ep>=FdQueueBase && !fd_referenced(f, ep)){
         free(f->queues[ep-FdQueueBase]);
         f->queues[ep-FdQueueBase] = 0;
@@ -111,6 +113,29 @@ kq_sleep(MacStreamReader *live, unsigned int channels, unsigned int ms)
         return nanosleep(&ts, 0)<0 ? 4 : 0;
     }
 #endif
+}
+
+/* A single sleep allowance covers kevent and the dispatch scheduler.
+ * Charge at least one millisecond even on spurious wakeups. */
+static int
+kq_pause(Thread *t, unsigned int channels, Word now, Word wake, Word *after)
+{
+    MacFdTable *f = t->fds;
+    unsigned int ms;
+    Word elapsed;
+    int error;
+    if(wake<=now || wake-now>(Word)KqWaitMs*KqMs)
+        return FdUnsupported;
+    ms = (wake-now+KqMs-1)/KqMs;
+    if(ms>KqBudgetMs-f->waited)
+        return FdAgain;
+    error = kq_sleep(t->live, channels, ms);
+    *after = kq_now();
+    if(*after<now)
+        return 5;
+    elapsed = (*after-now)/KqMs;
+    f->waited += elapsed>=ms ? ms : (elapsed ? elapsed : 1);
+    return error;
 }
 
 static void
@@ -317,8 +342,8 @@ kq_call(const Mac8Image *plan, unsigned char *arena, unsigned char *stack, Threa
     MacKqueue *q;
     const unsigned char *src, *ts, *row;
     unsigned char *dst, *reply, receipts[KqBytes*KqNotes];
-    Word now, after, wake, end = 0, sec, ns, elapsed;
-    unsigned int i, flags, replies = 0, channels, ms;
+    Word now, after, wake, end = 0, sec, ns;
+    unsigned int i, flags, replies = 0, channels;
 
     if(ep<0)
         return fd_fail(arena, result, FdBad);
@@ -377,18 +402,7 @@ kq_call(const Mac8Image *plan, unsigned char *arena, unsigned char *stack, Threa
         }
         if(end && (!wake || end<wake))
             wake = end;
-        if(!wake || wake-now>(Word)KqWaitMs*KqMs)
-            return fd_fail(arena, result, FdUnsupported);
-        ms = (wake-now+KqMs-1)/KqMs;
-        if(ms>KqBudgetMs-f->waited)
-            return fd_fail(arena, result, FdAgain);
-        error = kq_sleep(t->live, channels, ms);
-        after = kq_now();
-        /* Charge at least one millisecond even on spurious wakeups. */
-        if(after<now)
-            return fd_fail(arena, result, 5);
-        elapsed = (after-now)/KqMs;
-        f->waited += elapsed>=ms ? ms : (elapsed ? elapsed : 1);
+        error = kq_pause(t, channels, now, wake, &after);
         if(error)
             return fd_fail(arena, result, error);
         /* A delayed wake must not fire a timer due after this timeout. */

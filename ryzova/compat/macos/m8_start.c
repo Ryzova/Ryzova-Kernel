@@ -30,6 +30,10 @@ enum { ServiceExtent = Mac8ArenaBytes-Mac8StackBytes };
 #define NULL_HANDLE (STREAM_HANDLE+64)
 #define MALLOC_ZONE (SERVICE_BASE+ZoneOffset)
 #define MALLOC_ZONE_SIZE 0x19100ULL
+#define DS_RETURN 0x19030ULL
+#define DS_READ 0x1c000ULL
+#define DS_WRITE 0x1c010ULL
+#define DS_TIMER 0x1c020ULL
 #define ERRNO_ADDRESS (WRITABLE_BASE+ErrnoOffset)
 
 static Word
@@ -104,6 +108,12 @@ resolve_data(const char *name)
     unsigned int i;
     if(!strcmp(name, "___stack_chk_guard"))
         return SERVICE_BASE+GuardOffset;
+    if(!strcmp(name, "__dispatch_source_type_read"))
+        return DS_READ;
+    if(!strcmp(name, "__dispatch_source_type_write"))
+        return DS_WRITE;
+    if(!strcmp(name, "__dispatch_source_type_timer"))
+        return DS_TIMER;
     if(!strcmp(name, "__DefaultRuneLocale"))
         return SERVICE_BASE+RuneOffset;
     for(i=0; i<3; i++)
@@ -381,7 +391,8 @@ write_stream(Thread *thread, Mac8Stop *out, Word stream, const unsigned char *by
 #include "m8_fd.h"
 
 /* Return 1 for a supported call, 0 for an unknown contract, and -1 for
- * a guest memory or allocation-ownership fault. Return 2 for guest exit. */
+ * a guest memory or allocation-ownership fault. Return 2 for guest exit,
+ * 3 to run a bounded dispatch wait in the current interpreter. */
 static int
 service_call(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
              Mac8Heap *heap, const char *name, Word a0, Word a1, Word a2, Word a3, Word a4, Word a5, Word varargs,
@@ -1378,7 +1389,7 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
     machine.r[1] = StackBase+Envp+24;
     for(out->steps=0; out->steps<budget; out->steps++){
         if(machine.ip==MAIN_RETURN){
-            if(machine.r[4]!=StackBase+StackBytes || thread->exit_sp)
+            if(machine.r[4]!=StackBase+StackBytes || thread->exit_sp || ds_busy(thread))
                 return 0;
             out->exit_code = machine.r[0]&255;
             if(!thread->cleanup_count)
@@ -1395,6 +1406,26 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
             machine.r[4] -= 8;
             write_le(stack+(machine.r[4]-StackBase), 8, EXIT_RETURN);
             machine.ip = thread->cleanup[--thread->cleanup_count];
+            continue;
+        }
+        if(machine.ip==DS_RETURN){
+            MacDispatch *d;
+            if(!ds_return_ok(thread, machine.r[4]))
+                return 0;
+            d = thread->fds->dispatch;
+            handled = ds_step(thread, out, arena, &result);
+            if(handled<0)
+                return 0;
+            if(handled){
+                /* Reuse the validated import return slot. */
+                machine.r[4] -= 8;
+                write_le(stack+(machine.r[4]-StackBase), 8, DS_RETURN);
+                machine.r[7] = d->context;
+                machine.ip = d->callback;
+            }else{
+                machine.r[0] = result;
+                machine.ip = d->link;
+            }
             continue;
         }
         if(machine.ip==ONCE_RETURN){
@@ -1417,6 +1448,7 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
             out->arg2 = machine.r[2];
             out->arg3 = machine.r[1];
             if(!mac8_access(plan, link, 1, Mac8Execute) &&
+               !(link==DS_RETURN && ds_return_ok(thread, sp+8)) &&
                !(link==ONCE_RETURN && once.object && once.sp==sp+8) &&
                !(link==EXIT_RETURN && thread->exit_sp==sp+8))
                 return 0;
@@ -1440,6 +1472,14 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
             }else
                 handled = service_call(plan, arena, stack, heap, name,
                                        out->arg0, out->arg1, machine.r[2], machine.r[1], machine.r[8], machine.r[9], 0, &result, thread, out);
+            if(handled==3){
+                thread->fds->dispatch->link = link;
+                thread->fds->dispatch->sp = sp+8;
+                machine.r[4] += 8;
+                machine.ip = DS_RETURN;
+                out->pc = out->name = 0;
+                continue;
+            }
             if(handled==2 && thread->cleanup_count){
                 thread->exit_sp = sp+8;
                 write_le(stack+(sp-StackBase), 8, EXIT_RETURN);
@@ -1585,7 +1625,7 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
     r[3] = StackBase+Envp+24;
     for(out->steps=0; out->steps<budget; out->steps++){
         if(pc==MAIN_RETURN){
-            if(sp!=StackBase+StackBytes || thread->exit_sp)
+            if(sp!=StackBase+StackBytes || thread->exit_sp || ds_busy(thread))
                 return 0;
             out->exit_code = r[0]&255;
             if(!thread->cleanup_count)
@@ -1601,6 +1641,24 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
                 return 2;
             r[30] = EXIT_RETURN;
             pc = thread->cleanup[--thread->cleanup_count];
+            continue;
+        }
+        if(pc==DS_RETURN){
+            MacDispatch *d;
+            if(!ds_return_ok(thread, sp))
+                return 0;
+            d = thread->fds->dispatch;
+            handled = ds_step(thread, out, arena, &result);
+            if(handled<0)
+                return 0;
+            if(handled){
+                r[30] = DS_RETURN;
+                r[0] = d->context;
+                pc = d->callback;
+            }else{
+                r[0] = result;
+                r[30] = pc = d->link;
+            }
             continue;
         }
         if(pc==ONCE_RETURN){
@@ -1621,6 +1679,7 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
             out->arg3 = r[3];
             if(sp%16 || r[30]%4 ||
                (!mac8_access(plan, r[30], 4, Mac8Execute) &&
+                !(r[30]==DS_RETURN && ds_return_ok(thread, sp)) &&
                 !(r[30]==ONCE_RETURN && once.object && once.sp==sp) &&
                 !(r[30]==EXIT_RETURN && thread->exit_sp==sp)))
                 return 0;
@@ -1646,6 +1705,13 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
             }else
                 handled = service_call(plan, arena, stack, heap, name,
                                        out->arg0, out->arg1, r[2], r[3], r[4], r[5], sp, &result, thread, out);
+            if(handled==3){
+                thread->fds->dispatch->link = r[30];
+                thread->fds->dispatch->sp = sp;
+                pc = DS_RETURN;
+                out->pc = out->name = 0;
+                continue;
+            }
             if(handled==2 && thread->cleanup_count){
                 thread->exit_sp = sp;
                 r[30] = EXIT_RETURN;

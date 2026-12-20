@@ -487,7 +487,8 @@ def main():
         report[arch]['stream'] = check_stream(lib, arch, image)
         # Historical references only have the earlier probes. The current
         # admission audit and native verifier independently require both.
-        for key, field in [('fd_probe', 'descriptors'), ('event_probe', 'events')]:
+        for key, field in [('fd_probe', 'descriptors'), ('event_probe', 'events'),
+                           ('dispatch_probe', 'dispatch')]:
             if key in receipt:
                 report[arch][field] = check_probe(lib, arch, reference, key)
                 print(f'{arch}: {key} matched two launches in one arena.')
