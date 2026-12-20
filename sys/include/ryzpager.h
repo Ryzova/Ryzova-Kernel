@@ -261,6 +261,35 @@ pg_range(PgSpace *s,uint64_t pos,size_t n,unsigned rights)
     return NULL;
 }
 
+/* K5 can only inspect an already resident executable prefix. In
+ * particular, looking ahead cannot cause I/O, eviction or a new fault.
+ * Copy the bytes before returning so no frame reference can outlive it. */
+#ifdef __STDC_VERSION__
+static inline unsigned
+#else
+static unsigned
+#endif
+pg_code(void *opaque,uint64_t at,unsigned char *data,unsigned capacity)
+{
+    PgSpace *s=opaque;
+    PgSlot *slot;
+    PgSegment *r=pg_range(s,at,1,PgX);
+    unsigned offset=(unsigned)(at%PgSize);
+    uint64_t page=at-offset,available;
+
+    if(!r || !capacity)return 0;
+    available=r->memory_bytes-(at-r->address);
+    if(capacity>PgSize-offset)capacity=PgSize-offset;
+    if(capacity>available)capacity=(unsigned)available;
+    for(slot=s->table[pg_bucket(s,page,s->buckets)];slot;slot=slot->next){
+        if(slot->address==page){
+            memcpy(data,slot->frame->data+offset,capacity);
+            return capacity;
+        }
+    }
+    return 0;
+}
+
 /* One instruction operand or at most a page of I/O. Preflight both pages
  * before committing any data. Byte ranges exclude segment alignment slack. */
 static int

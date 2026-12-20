@@ -25,6 +25,7 @@ class WindowsW7StartupTests(unittest.TestCase):
         w2.WindowsW2Tests.setUpClass.__func__(cls)
         cls.lib.cw_attach_services.argtypes = [C.POINTER(w2.Machine), C.POINTER(Services), C.POINTER(Launch), C.c_void_p, C.c_size_t]
         cls.lib.cw_api_dispatch.argtypes = [C.POINTER(w2.Machine)]
+        cls.lib.cw_api_id.argtypes = [C.c_char_p]
         cls.lib.cw_api_word_mask.argtypes = [C.c_uint]
         cls.lib.cw_api_word_mask.restype = C.c_uint32
 
@@ -72,7 +73,12 @@ class WindowsW7StartupTests(unittest.TestCase):
             policy.api_mask_high[word] |= 0x80000000
             self.assertEqual(self.lib.cw_attach_services(C.byref(m), C.byref(services), C.byref(policy), heap, len(heap)), 10)
             self.assertFalse(m.services)
-        self.assertEqual([self.lib.cw_api_word_mask(i) for i in (0, 1, 2, 3, 7, 8, 0xffffffff)], [0xffffffff, 0xffffffff, 0xffffffff, (1 << 25) - 1, 0, 0, 0])
+        # Only the six W10 imports occupy the previously reserved bits 25–30.
+        extensions = (b'ReadConsoleW', b'WriteConsoleW', b'SetConsoleMode',
+                      b'GetConsoleCP', b'GetConsoleOutputCP', b'abort')
+        self.assertEqual([self.lib.cw_api_id(name) for name in extensions], list(range(121, 127)))
+        self.assertEqual([self.lib.cw_api_word_mask(i) for i in (*range(9), 0xffffffff)],
+                         [0xffffffff, 0xffffffff, 0xffffffff, 0x7fffffff, 0, 0, 0, 0, 0, 0])
 
     def test_forged_high_thunk_does_not_bypass_declared_imports(self):
         ctx = self.context();_, m, services, arena, heap = ctx

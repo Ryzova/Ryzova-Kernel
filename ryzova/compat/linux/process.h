@@ -47,6 +47,8 @@ typedef struct RyzLinuxMemory {
     void *pager;
     /* A NULL buffer asks only for a permission check, including R|W. */
     int (*transfer)(void *,uint64_t,unsigned char *,size_t,unsigned int);
+    /* Optional resident, executable bytes only. Never fault ahead. */
+    unsigned (*code_window)(void *,uint64_t,unsigned char *,unsigned);
 } RyzLinuxMemory;
 typedef struct RyzProcessArgs {
     const char *const *argv, *const *envp;
