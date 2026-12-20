@@ -134,10 +134,10 @@ void main(int argc,char **argv) {
     if(!status && profile){randomfd=open("/dev/random",OREAD);if(randomfd>=0){s->random_read=random_bytes;s->random_context=&randomfd;}}
     if(!status)status=cw_run(m,budget);
     if(randomfd>=0)close(randomfd);
+    if(stream && s->standard_input && s->standard_input->fault)
+        sysfatal("%s",s->standard_input->fault);
     for(i=0;i<heap_limit/4096;i++)if(s->protection[i]&128)committed+=4096;
     if(stdio){
-        if(stream && s->standard_input && s->standard_input->fault)
-            sysfatal("%s",s->standard_input->fault);
         if(useargv && status==CW_UNIMPLEMENTED){
             char module[64],symbol[128];
             if(cw_import_label(input.bytes,&plan,m->stop_import,module,symbol))
