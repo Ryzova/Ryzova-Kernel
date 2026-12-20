@@ -190,7 +190,7 @@ static uint64_t write_file(CwMachine *m,const uint64_t *a) {
     else return fail(s,ERR_INVALID_HANDLE);
     if(!(s->launch.console_mask&(1U<<stream)) || (s->console_closed&(1U<<stream)))return fail(s,ERR_INVALID_HANDLE);
     if(a[4])return fail(s,ERR_UNSUPPORTED);
-    if(n>CW_OUTPUT_LIMIT)return fail(s,ERR_PARAMETER);
+    if(n>cw_console_limit(s))return fail(s,ERR_PARAMETER);
     if(n && !(input=cw_memory(m,a[1],n,CW_R)))return fail(s,ERR_NOACCESS);
     if(cw_console_write(s,stream,input,n,0,0))return fail(s,ERR_MEMORY);
     put32(written,n);return 1;

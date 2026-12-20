@@ -16,6 +16,8 @@
 #define CW_OUTPUT_LIMIT 65536U
 #define CW_STDIN_LIMIT 65536U
 #define CW_STREAM_LIMIT (4U*1024U*1024U)
+/* Aggregate cost of bulk CRT memory operations above the normal call limit. */
+#define CW_STREAM_BULK_LIMIT (4U*CW_STREAM_LIMIT)
 #define CW_STDIN_HANDLE UINT64_C(0x10000)
 #define CW_STDIN_CLOSED 4U
 #define CW_HEAP_LIMIT (1024U*1024U)
@@ -67,7 +69,7 @@ typedef struct CwCrtStream {
    A zero stream_limit selects the original pre-execution snapshot. */
 typedef struct CwStdin {
     uint32_t size, position;
-    uint32_t stream_limit, received, sent, eof;
+    uint32_t stream_limit, received, sent, eof, bulk_bytes;
     const char *fault;
     unsigned char data[CW_STDIN_LIMIT];
 } CwStdin;
@@ -123,6 +125,7 @@ int cw_stdin_open(const CwServices *);
 uint32_t cw_stream_limit(const char *);
 const char *cw_stream_stdio(CwMachine *,uint32_t);
 int cw_stdin_fill(CwStdin *,uint32_t);
+uint32_t cw_console_limit(const CwServices *);
 int cw_console_write(CwServices *,unsigned int,const unsigned char *,uint32_t,int,int);
 /* Zero-initialize services before first attach; a service belongs to one machine.
    Trusted launcher attaches explicit policy/backing, never host env/DLLs. */
