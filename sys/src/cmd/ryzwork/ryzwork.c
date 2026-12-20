@@ -245,6 +245,9 @@ openimage(WorkImage *w, char *path)
 }
 
 #include "launch.h"
+#ifdef RYZ_PLAN9
+#include "process9.h"
+#endif
 
 static char*
 command(int argc, char **argv)
@@ -255,6 +258,14 @@ command(int argc, char **argv)
 	if(argc < 2)
 		return "expected ryzwork command";
 	op = argv[1];
+	if(!strcmp(op, "proc")){
+#ifdef RYZ_PLAN9
+		k4command(argc-2, argv+2);
+		return 0;
+#else
+		return "process control requires the Ryzova guest";
+#endif
+	}
 	if(!strcmp(op, "plan") || !strcmp(op, "launch"))
 		return corelaunch(argc-2, argv+2, !strcmp(op, "plan"));
 	if(!(!strcmp(op, "libs") && argc == 4) &&

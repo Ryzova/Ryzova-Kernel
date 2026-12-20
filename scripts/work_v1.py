@@ -3,6 +3,7 @@
 import hashlib
 import plistlib
 import struct
+import subprocess
 from pathlib import Path
 from work_pages import build as build_paged
 from core_demand import guest_images
@@ -32,6 +33,9 @@ def integration_checks(files, url, out):
         fixture = f'tos1_t{level}_guest.rc'
         (files / fixture).write_bytes((Path('tests') / fixture).read_bytes())
     guest_images(files)
+    subprocess.run(['cc', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
+                    'tests/fixtures/core_process.S', '-o', files / 'k4-io'], check=True)
+    (files / 'k4.rc').write_bytes(Path('tests/tos1_k4_guest.rc').read_bytes())
     return integration_script(url)
 
 
@@ -90,6 +94,7 @@ def integration_script(url):
         '    if(~ $app k3-elf) grep -s WORK_TAGS_OK result || exit k3tags',
         '}',
         'ryz open /tmp/built-linux recovered >result && cmp expected result && echo K3_DEMAND_OK || exit k3recovery',
+        f'hget {url}/k4-io >k4-io && hget {url}/k4.rc >k4.rc && . ./k4.rc || exit k4',
         '} || exit integration',
     ]
 

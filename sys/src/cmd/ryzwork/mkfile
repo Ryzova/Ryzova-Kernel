@@ -3,7 +3,7 @@
 
 TARG=ryzwork
 OFILES=ryzwork.$O bundle.$O bundle_native.$O
-HFILES=deps.h workspace.h launch.h universal.h bundle.h bundle_text.h bundle_utf8.h bundle_binary.h bundle_xml.h
+HFILES=deps.h workspace.h launch.h process.h process9.h universal.h bundle.h bundle_text.h bundle_utf8.h bundle_binary.h bundle_xml.h
 HFILES=$HFILES /sys/include/ryzmem.h /sys/include/ryzdemand.h
 BIN=/$objtype/bin
 CFLAGS=$CFLAGS -DRYZ_PLAN9 -DMAC_PLAN9
