@@ -35,6 +35,7 @@ void main(int argc,char **argv) {
     CwMachine *m;CwServices *s;CwLaunch *launch;CwFileNamespace *ns=nil;CwFileNative *provider=nil;
     CwDirectoryGrant grant;CwPlan plan;CwInput input;unsigned char *arena,*heap;size_t owned;
     int mode=CW_INPUT_LEGACY,capture=0;
+    uint32_t stream=0;
     uint32_t budget=CW_MAX_STEPS,rights=31,apis=CW_LEGACY_APIS,api_hi=0,api_words[CW_API_WORDS-1]={0},profile=0,heap_limit,word,committed=0;int imagearg,useargv=0,stdio=0,status,syncfd=-1,randomfd=-1,i=1;char *root=nil,*syncpath=nil,*end,*command="flex.exe --w3-test two words",capability[512];
     char *names[CW_ENV_COUNT],*values[CW_ENV_COUNT],*p;
     unsigned int envc=0,j;
@@ -54,6 +55,10 @@ void main(int argc,char **argv) {
         else if(!strcmp(argv[i],"-argv")){useargv=1;i++;break;}
         else if(!strcmp(argv[i],"-stdio"))stdio=1;
         else if(!strcmp(argv[i],"-stdin"))capture=1;
+        else if(!strcmp(argv[i],"-stream") && i+1<argc){
+            if(stream || !(stream=cw_stream_limit(argv[++i])))sysfatal("invalid stream limit");
+            stdio=1;
+        }
         else if(!strcmp(argv[i],"-c") && i+1<argc)command=argv[++i];
         else if(!strcmp(argv[i],"-P") && i+1<argc){if(strcmp(argv[++i],"trace"))sysfatal("execution profile");profile=CW_PROFILE_TRACE;}
         else if(!strcmp(argv[i],"-g") && i+1<argc){
@@ -65,12 +70,13 @@ void main(int argc,char **argv) {
         else if(!strcmp(argv[i],"-R") && i+1<argc){rights=strtoul(argv[++i],&end,0);if(*end || !rights || rights>31)sysfatal("rights");}
         else if(!strcmp(argv[i],"-a") && i+1<argc){apis=strtoul(argv[++i],&end,0);if(*end || apis>CW_LOW_API_MASK)sysfatal("API mask");}
         else if(!strcmp(argv[i],"-A") && i+1<argc){api_hi=strtoul(argv[++i],&end,0);if(*end || (api_hi&~cw_api_word_mask(1)))sysfatal("high API mask");}
-        else sysfatal("usage: compact-windows [-env NAME VALUE] [-stdio] [-stdin] [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c UTF-8-command-line] [PE | [-sections] -argv PE [args...]]");
+        else sysfatal("usage: compact-windows [-env NAME VALUE] [-stdio] [-stdin | -stream bytes] [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c UTF-8-command-line] [PE | [-sections] -argv PE [args...]]");
         i++;
     }
     heap_limit=CW_HEAP_LIMIT_FOR(profile);
     if(budget>CW_STEP_LIMIT(profile))sysfatal("instruction limit");
     if(i>=argc || (!useargv && i!=argc-1) || (syncpath && !root))sysfatal("executable or grant arguments");
+    if(stream && (capture || !useargv || cw_present))sysfatal("-stream requires -argv without -stdin or -G");
     if(mode==CW_INPUT_SECTIONS && !useargv)sysfatal("-sections requires -argv");
     if(useargv && mode==CW_INPUT_LEGACY)mode=CW_INPUT_PREFIX;
     imagearg=i;
@@ -107,8 +113,8 @@ void main(int argc,char **argv) {
     }
     status=cw_load_input(&input,0,arena,(size_t)plan.image_bytes+CW_STACK,m,profile);
     if(!status)status=cw_attach_services(m,s,launch,heap,heap_limit);
-    if(!status && capture) {
-        const char *error=cw_capture_stdin(m,0);
+    if(!status && (capture || stream)) {
+        const char *error=stream?cw_stream_stdio(m,stream):cw_capture_stdin(m,0);
         if(error)sysfatal("%s",error);
     }
     if(root && !status) {
@@ -128,6 +134,8 @@ void main(int argc,char **argv) {
     if(!status && profile){randomfd=open("/dev/random",OREAD);if(randomfd>=0){s->random_read=random_bytes;s->random_context=&randomfd;}}
     if(!status)status=cw_run(m,budget);
     if(randomfd>=0)close(randomfd);
+    if(stream && s->standard_input && s->standard_input->fault)
+        sysfatal("%s",s->standard_input->fault);
     for(i=0;i<heap_limit/4096;i++)if(s->protection[i]&128)committed+=4096;
     if(stdio){
         if(cw_present && status)

@@ -253,27 +253,13 @@ static CwCrtStream *standard_stream(CwServices *s,unsigned int fd) {
     return stream;
 }
 
-static int stream_output(CwServices *s,unsigned int fd,const unsigned char *data,uint32_t n,uint32_t mode) {
-    uint32_t i,bytes=n,offset;
-    unsigned int index;
-    if(fd<1 || fd>2)return 9;
-    index=fd-1;
-    if(!(s->launch.console_mask&(1U<<index)) || (s->console_closed&(1U<<index)))return 9;
-    if(mode==CRT_TEXT)for(i=0;i<n;i++)if(data[i]=='\n')bytes++;
-    if(bytes>CW_OUTPUT_LIMIT-s->output_bytes[0]-s->output_bytes[1])return 28;
-    offset=s->output_bytes[index];
-    for(i=0;i<n;i++){
-        if(data[i]=='\n' && mode==CRT_TEXT)s->output[index][offset++]='\r';
-        s->output[index][offset++]=data[i];
-    }
-    s->output_bytes[index]=offset;
-    return 0;
-}
-
 static int read_stream(CwMachine *m,CwCrtStream *stream) {
     if(stream==&m->services->crt_streams[0]) {
-        /* Never prefetch bytes past the cursor shared with Win32 ReadFile. */
+        /* A refill belongs to the shared cursor, including CR lookahead. */
         CwStdin *input=m->services->standard_input;
+        if(input->position==input->size && !cw_stdin_fill(input,4096)){
+            stream->error=1;error_number(m->services,5);return -1;
+        }
         if(input->position==input->size){stream->eof=1;return -1;}
         return input->data[input->position++];
     }
@@ -374,7 +360,7 @@ static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *r
         if(n>CRT_LIMIT)return CW_CRT;
         buffer=n?cw_memory(m,a[1],n,CW_R):NULL;
         if(n && !buffer)return CW_CRT;
-        error=stream_output(s,fd,buffer,n,stream->mode);
+        error=cw_console_write(s,fd-1,buffer,n,stream->mode==CRT_TEXT,0);
         if(error){error_number(s,error);*result=UINT32_MAX;}
         else *result=n;
         return CW_OK;
@@ -448,16 +434,7 @@ static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *r
         break;
     default:return CW_API;
     }
-    /* Reserve both parts of puts before changing the output. */
-    if(id==CW_CRT_PUTS){
-        uint32_t needed=n+(stream->mode==CRT_TEXT?2:1);
-        if(stream->mode==CRT_TEXT)for(i=0;i<n;i++)if(buffer[i]=='\n')needed++;
-        if(needed>CW_OUTPUT_LIMIT-s->output_bytes[0]-s->output_bytes[1])error=28;
-        else {
-            error=stream_output(s,fd,buffer,n,stream->mode);
-            if(!error){byte='\n';error=stream_output(s,fd,&byte,1,stream->mode);}
-        }
-    }else error=stream_output(s,fd,buffer,n,stream->mode);
+    error=cw_console_write(s,fd-1,buffer,n,stream->mode==CRT_TEXT,id==CW_CRT_PUTS);
     if(error){
         stream->error=1;error_number(s,error);
         *result=id==CW_CRT_FWRITE?0:UINT32_MAX;

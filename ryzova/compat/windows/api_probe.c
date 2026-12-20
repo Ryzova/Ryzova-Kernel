@@ -6,6 +6,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <errno.h>
+#include <signal.h>
 #include <inttypes.h>
 #ifdef CW_FILES_PROBE
 #include "files_host.h"
@@ -25,6 +26,7 @@ int main(int argc,char **argv) {
     CwInput input;int fd,mode=CW_INPUT_PREFIX,capture=0;unsigned char *arena=NULL,*heap=NULL;
     CwMachine m;CwPlan plan;CwLaunch launch;CwServices *s;uint32_t budget=CW_MAX_STEPS,profile=0,heap_limit;int status;
     unsigned int i;
+    uint32_t stream=0;
 #ifdef CW_TRACE_PROFILE
     int random_fd=-1;
 #endif
@@ -33,11 +35,16 @@ int main(int argc,char **argv) {
 #endif
     while(argc>=3) {
         if(!strcmp(argv[1],"-stdin"))capture=1;
+        else if(!strcmp(argv[1],"-stream")){
+            if(stream || !(stream=cw_stream_limit(argv[2])))return 64;
+            argc--;argv++;
+        }
         else if(!strcmp(argv[1],"-sections"))mode=CW_INPUT_SECTIONS;
         else break;
         argc--;argv++;
     }
-    if(argc<2 || argc>16 || argc==4)return 64;
+    if(argc<2 || argc>16 || argc==4 || (stream && capture))return 64;
+    if(stream && signal(SIGPIPE,SIG_IGN)==SIG_ERR)return 65;
     memset(&launch,0,sizeof(launch));
 #ifdef CW_TRACE_PROFILE
     profile=CW_PROFILE_TRACE;
@@ -62,16 +69,17 @@ int main(int argc,char **argv) {
     if(status==CW_MEMORY)return 66;
     if(status)fprintf(stderr,"Windows PE input: %s\n",input.error);
     else status=cw_plan_input(&input,0,&plan,profile);
+    if(!status && !cw_launch_allows_plan(&launch,&plan))status=CW_API;
+    if(status && stream){fprintf(stderr,"Windows admission: %s\n",cw_status_name(status));free(input.bytes);return 1;}
     if(status){printf("{\"status\":%d,\"executed\":false,\"allocation_bytes\":0}\n",status);free(input.bytes);return 1;}
-    if(!cw_launch_allows_plan(&launch,&plan)){printf("{\"status\":10,\"executed\":false,\"allocation_bytes\":0}\n");free(input.bytes);return 1;}
     if((size_t)plan.image_bytes+CW_STACK+4096+heap_limit>CW_MAX_MEMORY){free(input.bytes);return 66;}
     arena=(unsigned char *)malloc((size_t)plan.image_bytes+CW_STACK);
     heap=(unsigned char *)malloc(heap_limit);s=(CwServices *)calloc(1,sizeof(*s));
     if(!arena || !heap || !s){free(arena);free(heap);free(s);free(input.bytes);return 66;}
     status=cw_load_input(&input,0,arena,(size_t)plan.image_bytes+CW_STACK,&m,profile);
     if(!status)status=cw_attach_services(&m,s,&launch,heap,heap_limit);
-    if(!status && capture) {
-        const char *error=cw_capture_stdin(&m,0);
+    if(!status && (capture || stream)) {
+        const char *error=stream?cw_stream_stdio(&m,stream):cw_capture_stdin(&m,0);
         if(error){
             fprintf(stderr,"Windows input: %s\n",error);
             free(s);free(heap);free(arena);free(input.bytes);return 65;
@@ -98,6 +106,21 @@ int main(int argc,char **argv) {
 #ifdef CW_TRACE_PROFILE
     if(random_fd>=0)close(random_fd);
 #endif
+    if(stream){
+        int code=0;
+        if(s->standard_input && s->standard_input->fault){
+            fprintf(stderr,"Windows input/output: %s\n",s->standard_input->fault);
+            code=74;
+        }else if(status || !m.exited){
+            fprintf(stderr,"Windows stopped: %s\n",cw_status_name(status));
+            code=1;
+        }else code=m.exit_code>255?1:(int)m.exit_code;
+#ifdef CW_FILES_PROBE
+        cw_files_close_all(&m);cw_file_host_destroy(host);free(ns);
+#endif
+        free(s->standard_input);free(s);free(heap);free(arena);free(input.bytes);
+        return code;
+    }
     printf("{\"profile_flags\":%" PRIu32 ",\"unresolved_imports\":%" PRIu32 ",\"stop_import\":%" PRIu32 ",",profile,plan.unresolved_imports,m.stop_import);
     printf("\"status\":%d,\"executed\":%s,\"exited\":%s,\"exit_code\":%" PRIu32 ",\"exit_kind\":%" PRIu32 ",\"instructions\":%" PRIu32 ",\"imports\":%" PRIu32 ",\"diagnostic_version\":\"1",status,m.instructions?"true":"false",m.exited?"true":"false",m.exit_code,m.exit_kind,m.instructions,plan.import_count);
     printf("\",\"stop\":\"%s\",\"guest_ip\":%" PRIu64 ",\"stdout_hex\":\"",cw_status_name(status),m.last_guest_ip);

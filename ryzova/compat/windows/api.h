@@ -15,6 +15,7 @@
 #define CW_DYNAMIC_TLS_SLOTS 64U
 #define CW_OUTPUT_LIMIT 65536U
 #define CW_STDIN_LIMIT 65536U
+#define CW_STREAM_LIMIT (4U*1024U*1024U)
 #define CW_STDIN_HANDLE UINT64_C(0x10000)
 #define CW_STDIN_CLOSED 4U
 #define CW_HEAP_LIMIT (1024U*1024U)
@@ -62,9 +63,12 @@ typedef struct CwCrtStream {
     uint32_t mode,start,end,eof,error;
     unsigned char buffer[512];
 } CwCrtStream;
-/* Private launcher snapshot, never mapped into the guest address space. */
+/* Private launch state. In live mode data holds only the current read.
+   A zero stream_limit selects the original pre-execution snapshot. */
 typedef struct CwStdin {
     uint32_t size, position;
+    uint32_t stream_limit, received, sent, eof;
+    const char *fault;
     unsigned char data[CW_STDIN_LIMIT];
 } CwStdin;
 struct CwServices {
@@ -115,6 +119,11 @@ struct CwServices {
    after execution. The descriptor stays with the caller. */
 const char *cw_capture_stdin(CwMachine *,int);
 int cw_stdin_open(const CwServices *);
+/* Live stdio is opt-in and uses only the launcher's existing descriptors 0-2. */
+uint32_t cw_stream_limit(const char *);
+const char *cw_stream_stdio(CwMachine *,uint32_t);
+int cw_stdin_fill(CwStdin *,uint32_t);
+int cw_console_write(CwServices *,unsigned int,const unsigned char *,uint32_t,int,int);
 /* Zero-initialize services before first attach; a service belongs to one machine.
    Trusted launcher attaches explicit policy/backing, never host env/DLLs. */
 int cw_attach_services(CwMachine *,CwServices *,const CwLaunch *,unsigned char *,size_t);
