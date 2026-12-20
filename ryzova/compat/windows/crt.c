@@ -3,6 +3,7 @@
 #include "api.h"
 #include "files.h"
 #ifndef CW_PLAN9
+#include <stdlib.h>
 #include <string.h>
 #endif
 #define CRT_LIMIT 65536U
@@ -93,14 +94,95 @@ static uint64_t trace_allocate(CwMachine *m,uint64_t size) {
     return at;
 }
 
+/* Large live records can require the old and new buffers simultaneously.
+   Keep separate, demand-backed blocks outside the virtual allocation arena.
+   Bound cumulative zeroing work as well as simultaneously live pages. */
+#define POOL_TURNS 4U
+#define POOL_GUARD 65536U
+int cw_crt_pool_open(CwMachine *m,uint32_t bytes) {
+    CwServices *s;
+    CwStdin *in;
+    if(!m || cw_present || m->plan.profile_flags!=CW_PROFILE_TRACE ||
+       !(s=m->services) || s->bound_machine!=m || s->files || m->instructions ||
+       m->status || m->exited || !(in=s->standard_input) || !in->stream_limit ||
+       in->received || in->sent || in->fault || in->eof || in->pool.limit ||
+       !bytes || bytes>CW_CRT_POOL_MAX_MIB*CW_CRT_POOL_UNIT || bytes%CW_CRT_POOL_UNIT ||
+       s->heap_bytes!=CW_TRACE_HEAP_LIMIT ||
+       (uint64_t)m->plan.image_bytes+CW_STACK+4096+s->heap_bytes+bytes>CW_MAX_MEMORY ||
+       s->heap_base>UINT64_MAX-s->heap_bytes-POOL_GUARD-2*POOL_TURNS*bytes)return CW_API;
+    in->pool.limit=bytes;
+    return CW_OK;
+}
+
+void cw_crt_pool_close(CwServices *s) {
+    CwCrtPool *pool;
+    unsigned int i;
+    if(!s || !s->standard_input)return;
+    pool=&s->standard_input->pool;
+    if(!pool->limit)return;
+    for(i=0;i<CW_CRT_POOL_MAX_MIB;i++)free(pool->slots[i].data);
+    memset(pool,0,sizeof(*pool));
+}
+
+static CwCrtSlot *pool_slot(CwServices *s,uint64_t at) {
+    unsigned int i;
+    CwCrtSlot *slot;
+    if(!s->standard_input || !s->standard_input->pool.count ||
+       at<s->heap_base || at-s->heap_base<s->heap_bytes)return NULL;
+    for(i=0;i<CW_CRT_POOL_MAX_MIB;i++){
+        slot=&s->standard_input->pool.slots[i];
+        if(slot->data && at>=slot->block.base && at-slot->block.base<slot->block.size)
+            return slot;
+    }
+    return NULL;
+}
+
+unsigned char *cw_crt_pool_memory(CwServices *s,uint64_t at,size_t n,unsigned int rights) {
+    CwCrtSlot *slot=pool_slot(s,at);
+    uint64_t offset;
+    if(!slot || !n || (rights!=CW_R && rights!=CW_W))return NULL;
+    offset=at-slot->block.base;
+    if(n>slot->block.size-offset)return NULL;
+    return slot->data+(size_t)offset;
+}
+
+static uint64_t pool_allocate(CwServices *s,uint64_t size) {
+    CwCrtPool *pool;
+    CwCrtSlot *slot;
+    uint32_t bytes;
+    unsigned int i;
+    if(!s->standard_input || size<CW_CRT_POOL_UNIT || size>CW_TRACE_HEAP_LIMIT)return 0;
+    pool=&s->standard_input->pool;
+    bytes=((uint32_t)size+4095U)&~4095U;
+    if(bytes>pool->limit-pool->live || bytes>POOL_TURNS*pool->limit-pool->charged)return 0;
+    for(i=0;i<CW_CRT_POOL_MAX_MIB;i++)if(!pool->slots[i].data)break;
+    if(i==CW_CRT_POOL_MAX_MIB)return 0;
+    slot=&pool->slots[i];
+    slot->data=malloc(bytes);
+    if(!slot->data)return 0;
+    memset(slot->data,0,bytes);
+    /* Never recycle a guest address during this launch. Leave an unmapped
+       gap even when one store would cross two consecutive allocations. */
+    slot->block.base=s->heap_base+s->heap_bytes+POOL_GUARD+2*pool->charged;
+    slot->block.size=size;
+    slot->block.capacity=bytes;
+    pool->live+=bytes;
+    pool->charged+=bytes;
+    pool->count++;
+    return slot->block.base;
+}
+
 int cw_crt_owned(CwMachine *m,uint64_t at) {
     unsigned int i;CwServices *s=m->services;
+    if(pool_slot(s,at))return 1;
     if(s->trace_crt_base && at>=s->trace_crt_base && at-s->trace_crt_base<s->trace_crt_size)return 1;
     for(i=0;i<16;i++)if(s->crt_blocks[i].base && at>=s->crt_blocks[i].base && at-s->crt_blocks[i].base<s->crt_blocks[i].capacity)return 1;
     return 0;
 }
 static CwCrtBlock *block(CwServices *s,uint64_t at) {
     unsigned int i;
+    CwCrtSlot *slot=pool_slot(s,at);
+    if(slot)return at==slot->block.base?&slot->block:NULL;
     if(s->trace_crt_base){
         i=trace_block_index(s,at);
         return i && s->trace_crt_blocks[i-1].base==at?&s->trace_crt_blocks[i-1]:NULL;
@@ -112,7 +194,12 @@ static uint64_t allocate(CwMachine *m,uint64_t size) {
     CwServices *s=m->services;unsigned int i;uint64_t at,bytes=size?size:1;
     if(bytes>s->heap_bytes){error_number(s,12);return 0;}
     if(m->plan.profile_flags==CW_PROFILE_TRACE){
+        if(s->standard_input && s->trace_crt_count+s->standard_input->pool.count>=CW_CRT_TRACE_BLOCKS){
+            error_number(s,12);
+            return 0;
+        }
         at=trace_allocate(m,size);
+        if(!at)at=pool_allocate(s,size);
         if(!at)error_number(s,12);
         return at;
     }
@@ -121,7 +208,18 @@ static uint64_t allocate(CwMachine *m,uint64_t size) {
     s->crt_blocks[i].base=at;s->crt_blocks[i].size=size;s->crt_blocks[i].capacity=(bytes+4095)&~UINT64_C(4095);return at;
 }
 static int release(CwMachine *m,uint64_t at) {
+    CwCrtSlot *slot;
     CwCrtBlock *b;if(!at)return CW_OK;
+    slot=pool_slot(m->services,at);
+    if(slot){
+        CwCrtPool *pool=&m->services->standard_input->pool;
+        if(at!=slot->block.base)return CW_CRT;
+        pool->live-=(uint32_t)slot->block.capacity;
+        pool->count--;
+        free(slot->data);
+        memset(slot,0,sizeof(*slot));
+        return CW_OK;
+    }
     b=block(m->services,at);if(!b)return CW_CRT;
     if(m->services->trace_crt_base){
         CwServices *s=m->services;

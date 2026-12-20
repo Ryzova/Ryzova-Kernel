@@ -177,7 +177,9 @@ unsigned char *cw_service_memory(CwMachine *m,uint64_t at,size_t n,unsigned int 
         return rights==CW_R?c_locale+(size_t)(at-s->command_base-6144):NULL;
     if(at>=s->command_base+CW_CRT_ERROR_TEXT_OFFSET && span(sizeof(s->crt_error_text),at-s->command_base-CW_CRT_ERROR_TEXT_OFFSET,n))
         return rights==CW_R?s->crt_error_text+(size_t)(at-s->command_base-CW_CRT_ERROR_TEXT_OFFSET):NULL;
-    if(at<s->heap_base || !span(s->heap_bytes,at-s->heap_base,n) || rights==CW_X)return NULL;
+    if(at<s->heap_base)return NULL;
+    if(at-s->heap_base>=s->heap_bytes)return cw_crt_pool_memory(s,at,n,rights);
+    if(!span(s->heap_bytes,at-s->heap_base,n))return NULL;
     if(s->trace_crt_base && (at<=s->trace_crt_base? s->trace_crt_base-at<n :
        at-s->trace_crt_base<s->trace_crt_size) && !cw_crt_trace_span(s,at,n))return NULL;
     off=at-s->heap_base;first=(size_t)(off/4096);last=(size_t)((off+n-1)/4096);

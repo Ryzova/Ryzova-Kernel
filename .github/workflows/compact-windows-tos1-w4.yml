@@ -14,6 +14,8 @@ on:
       - 'tests/test_compact_windows_w7_tos1_batch.py'
       - 'tests/fixtures/windows_w8_tos1_*'
       - 'tests/test_compact_windows_w8_tos1_slices.py'
+      - 'tests/fixtures/windows_w9_tos1_*'
+      - 'tests/test_compact_windows_w9_tos1_pool.py'
       - 'tests/fixtures/windows_w3_tos1_echo.py'
       - 'tests/test_compact_windows_w4_tos1_stdin.py'
       - 'scripts/compact_windows_w7_jq.py'
@@ -64,3 +66,8 @@ jobs:
       - name: Exercise TOS1-W8 slice boundaries and trace heap reuse
         if: runner.os == 'Linux'
         run: python -m unittest discover -s tests -p test_compact_windows_w8_tos1_slices.py -v
+      - name: Compare TOS1-W9 multi-MiB jq records, live replies and nonzero exit
+        run: python tests/fixtures/windows_w9_tos1_records.py --pinned
+      - name: Exercise TOS1-W9 backing failure, allocation boundaries and CRT lifetimes
+        if: runner.os == 'Linux'
+        run: python -m unittest discover -s tests -p test_compact_windows_w9_tos1_pool.py -v

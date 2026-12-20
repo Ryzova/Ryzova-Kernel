@@ -25,6 +25,8 @@
 #define CW_STDIN_CLOSED 4U
 #define CW_HEAP_LIMIT (1024U*1024U)
 #define CW_TRACE_HEAP_LIMIT (4U*CW_HEAP_LIMIT)
+#define CW_CRT_POOL_UNIT (1024U*1024U)
+#define CW_CRT_POOL_MAX_MIB 8U
 #define CW_HEAP_LIMIT_FOR(flags) ((flags)==CW_PROFILE_TRACE?CW_TRACE_HEAP_LIMIT:CW_HEAP_LIMIT)
 #define CW_ENV_COUNT 16U
 #define CW_COMMAND_UNITS 1024U
@@ -68,6 +70,16 @@ typedef struct CwCrtStream {
     uint32_t mode,start,end,eof,error;
     unsigned char buffer[512];
 } CwCrtStream;
+/* One slot per possible live MiB-sized allocation. Only the bytes behind
+   data are guest-accessible. The live stream owns the pool across slices. */
+typedef struct CwCrtSlot {
+    CwCrtBlock block;
+    unsigned char *data;
+} CwCrtSlot;
+typedef struct CwCrtPool {
+    uint32_t limit,live,charged,count;
+    CwCrtSlot slots[CW_CRT_POOL_MAX_MIB];
+} CwCrtPool;
 /* Private launch state. In live mode data holds only the current read.
    A zero stream_limit selects the original pre-execution snapshot. */
 typedef struct CwStdin {
@@ -78,6 +90,7 @@ typedef struct CwStdin {
     uint32_t buffered, lines_left;
     const char *fault;
     unsigned char data[CW_STDIN_LIMIT];
+    CwCrtPool pool;
 } CwStdin;
 struct CwServices {
     CwLaunch launch;
@@ -130,6 +143,10 @@ int cw_stdin_open(const CwServices *);
 /* Live stdio is opt-in and uses only the launcher's existing descriptors 0-2. */
 uint32_t cw_stream_limit(const char *);
 const char *cw_stream_stdio(CwMachine *,uint32_t);
+/* Reserve bytes before running. Close on every stop before freeing stdin. */
+int cw_crt_pool_open(CwMachine *,uint32_t);
+void cw_crt_pool_close(CwServices *);
+unsigned char *cw_crt_pool_memory(CwServices *,uint64_t,size_t,unsigned int);
 int cw_stdin_fill(CwStdin *,uint32_t);
 /* Run independent line groups from one admitted PE and immutable launch. */
 int cw_run_batches(CwMachine *,const CwInput *,const CwLaunch *,uint32_t,uint32_t);

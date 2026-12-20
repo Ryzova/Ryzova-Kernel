@@ -136,7 +136,7 @@ int cw_run_batches(CwMachine *m,const CwInput *image,const CwLaunch *launch,
     if(!m || !image || !launch || !lines || lines>CW_STREAM_LIMIT || cw_present ||
        !(s=m->services) || s->bound_machine!=m || s->files || m->instructions ||
        m->status || m->exited || !(in=s->standard_input) || !in->stream_limit ||
-       in->received || in->sent || in->fault)return CW_API;
+       in->received || in->sent || in->fault || in->pool.limit)return CW_API;
     profile=m->plan.profile_flags;
     if(!budget || budget>CW_STEP_LIMIT(profile))return CW_BUDGET;
     random_read=s->random_read;
@@ -254,6 +254,7 @@ static int reference(const char *s) {
 int cw_attach_files(CwMachine *m,CwFileNamespace *ns,const CwDirectoryGrant *grants,uint32_t count,const CwFileOps *ops,void *context) {
     CwDirectoryGrant copy[CW_DIRECTORY_GRANTS];uint32_t i,j;CwServices *s;
     if(!m || !(s=m->services) || s->bound_machine!=m || !ns || ns->bound_machine || s->files || m->instructions || m->exited || !count || count>CW_DIRECTORY_GRANTS || !grants || !ops || !context)return CW_API;
+    if(s->standard_input && s->standard_input->pool.limit)return CW_API;
     if(!ops->open || !ops->read || !ops->write || !ops->size || !ops->flush || !ops->close)return CW_API;
     if(overlap(ns,sizeof(*ns),m->image,(size_t)m->plan.image_bytes+CW_STACK) || overlap(ns,sizeof(*ns),s,sizeof(*s)) || overlap(ns,sizeof(*ns),s->heap,s->heap_bytes) || overlap(ns,sizeof(*ns),m,sizeof(*m)) || overlap(grants,count*sizeof(*grants),m->image,(size_t)m->plan.image_bytes+CW_STACK) || overlap(grants,count*sizeof(*grants),s->heap,s->heap_bytes) || overlap(ops,sizeof(*ops),m->image,(size_t)m->plan.image_bytes+CW_STACK) || overlap(ops,sizeof(*ops),s->heap,s->heap_bytes) || overlap(context,1,m->image,(size_t)m->plan.image_bytes+CW_STACK) || overlap(context,1,s->heap,s->heap_bytes))return CW_API;
     memcpy(copy,grants,count*sizeof(*grants));

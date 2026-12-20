@@ -26,7 +26,7 @@ int main(int argc,char **argv) {
     CwInput input;int fd,mode=CW_INPUT_PREFIX,capture=0;unsigned char *arena=NULL,*heap=NULL;
     CwMachine m;CwPlan plan;CwLaunch launch;CwServices *s;uint32_t budget=CW_MAX_STEPS,profile=0,heap_limit;int status;
     unsigned int i;
-    uint32_t stream=0,batch=0,slices=0;
+    uint32_t stream=0,batch=0,slices=0,pool=0;
 #ifdef CW_TRACE_PROFILE
     int random_fd=-1;
 #endif
@@ -35,6 +35,11 @@ int main(int argc,char **argv) {
 #endif
     while(argc>=3) {
         if(!strcmp(argv[1],"-stdin"))capture=1;
+        else if(!strcmp(argv[1],"-crt-pool")){
+            if(pool || !(pool=cw_stream_limit(argv[2])) || pool>CW_CRT_POOL_MAX_MIB)return 64;
+            pool*=CW_CRT_POOL_UNIT;
+            argc--;argv++;
+        }
         else if(!strcmp(argv[1],"-slices")){
             if(slices || !(slices=cw_stream_limit(argv[2])) || slices>CW_MAX_SLICES)return 64;
             argc--;argv++;
@@ -53,9 +58,9 @@ int main(int argc,char **argv) {
     }
     if(argc<2 || argc>16 || argc==4 || (stream && capture))return 64;
     if((batch && slices) || ((batch || slices) && !stream))return 64;
-    if(argc==2 && (!strcmp(argv[1],"-batch") || !strcmp(argv[1],"-slices")))return 64;
+    if(argc==2 && (!strcmp(argv[1],"-batch") || !strcmp(argv[1],"-slices") || !strcmp(argv[1],"-crt-pool")))return 64;
 #ifdef CW_FILES_PROBE
-    if((batch || slices) && argc>=9)return 64;
+    if((batch || slices || pool) && argc>=9)return 64;
 #endif
     if(stream && signal(SIGPIPE,SIG_IGN)==SIG_ERR)return 65;
     memset(&launch,0,sizeof(launch));
@@ -63,6 +68,7 @@ int main(int argc,char **argv) {
     profile=CW_PROFILE_TRACE;
 #endif
     launch.profile_flags=profile;
+    if(pool && (!stream || batch || profile!=CW_PROFILE_TRACE))return 64;
     heap_limit=CW_HEAP_LIMIT_FOR(profile);
     if(!cw_launch_text(argc>2?argv[2]:"flex.exe",launch.command_line,CW_COMMAND_UNITS))return 64;
     if(argc>4){if(!cw_launch_text(argv[3],launch.environment[0].name,64) || !cw_launch_text(argv[4],launch.environment[0].value,256))return 64;launch.environment_count=1;}
@@ -85,7 +91,7 @@ int main(int argc,char **argv) {
     if(!status && !cw_launch_allows_plan(&launch,&plan))status=CW_API;
     if(status && stream){fprintf(stderr,"Windows admission: %s\n",cw_status_name(status));free(input.bytes);return 1;}
     if(status){printf("{\"status\":%d,\"executed\":false,\"allocation_bytes\":0}\n",status);free(input.bytes);return 1;}
-    if((size_t)plan.image_bytes+CW_STACK+4096+heap_limit>CW_MAX_MEMORY){free(input.bytes);return 66;}
+    if((size_t)plan.image_bytes+CW_STACK+4096+heap_limit+pool>CW_MAX_MEMORY){free(input.bytes);return 66;}
     arena=(unsigned char *)malloc((size_t)plan.image_bytes+CW_STACK);
     heap=(unsigned char *)malloc(heap_limit);s=(CwServices *)calloc(1,sizeof(*s));
     if(!arena || !heap || !s){free(arena);free(heap);free(s);free(input.bytes);return 66;}
@@ -98,6 +104,7 @@ int main(int argc,char **argv) {
             free(s);free(heap);free(arena);free(input.bytes);return 65;
         }
     }
+    if(!status && pool)status=cw_crt_pool_open(&m,pool);
 #ifdef CW_FILES_PROBE
     if(!status && argc>=9) {
         CwDirectoryGrant grant;int root;
@@ -123,6 +130,7 @@ int main(int argc,char **argv) {
 #ifdef CW_TRACE_PROFILE
     if(random_fd>=0)close(random_fd);
 #endif
+    if(pool)cw_crt_pool_close(s);
     if(stream){
         int code=0;
         if(s->standard_input && s->standard_input->fault){
