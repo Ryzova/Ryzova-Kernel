@@ -1,6 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* No host syscalls or Linux kernel code. Parsing must not execute images. */
 #include "elf64.h"
+#ifdef RYZ_PLAN9
+#include <ryzmem.h>
+#else
+#include "../../../sys/include/ryzmem.h"
+#endif
 
 #define PT_LOAD 1U
 #define PT_DYNAMIC 2U
@@ -34,18 +39,14 @@ static int power2(uint64_t value)
 {
     return value != 0 && (value & (value - 1)) == 0;
 }
-static int overlapping(uint64_t lo1, uint64_t hi1,
-                       uint64_t lo2, uint64_t hi2)
-{
-    return lo1 < hi2 && lo2 < hi1;
-}
 
 static int plan_image(const unsigned char *image,size_t length,uint64_t file_length,
                       uint64_t bias,int dynamic,uint64_t ceiling,RyzElf64Plan *out)
 {
     RyzElf64Plan plan;
-    uint64_t phoff, entry, sum = 0;
-    unsigned int phnum, i, j;
+    RyzMemSpace space;
+    uint64_t phoff, entry;
+    unsigned int phnum, i;
     int has_entry = 0;
 
     if (out != NULL)
@@ -81,6 +82,7 @@ static int plan_image(const unsigned char *image,size_t length,uint64_t file_len
         return RYZ_ELF_POLICY;
 
     memset(&plan, 0, sizeof(plan));
+    ryzmem_space(&space, ceiling);
     plan.entry = entry;
     for (i = 0; i < phnum; ++i) {
         const unsigned char *p = image + (size_t)(phoff + (uint64_t)i * 56U);
@@ -127,15 +129,13 @@ static int plan_image(const unsigned char *image,size_t length,uint64_t file_len
         start = vaddr & ~(RYZ_ELF64_PAGE_SIZE - 1);
         map_end = (end + RYZ_ELF64_PAGE_SIZE - 1) &
                   ~(RYZ_ELF64_PAGE_SIZE - 1);
+        /* ELF encodes X/W/R as 1/2/4. The common map uses R/W/X. */
         if (start < USER_MIN || map_end > USER_LIMIT || start >= map_end ||
-            map_end - start > ceiling ||
-            sum > ceiling - (map_end - start))
+            !ryzmem_map(&space, start, map_end-start,
+                        ((flags & 4U) ? RyzMemRead : 0) |
+                        ((flags & PF_W) ? RyzMemWrite : 0) |
+                        ((flags & PF_X) ? RyzMemExec : 0)))
             return RYZ_ELF_POLICY;
-        for (j = 0; j < plan.load_count; ++j) {
-            if (overlapping(start, map_end, plan.loads[j].map_start,
-                            plan.loads[j].map_end))
-                return RYZ_ELF_POLICY;
-        }
 
         seg = &plan.loads[plan.load_count++];
         seg->file_offset = offset;
@@ -145,7 +145,6 @@ static int plan_image(const unsigned char *image,size_t length,uint64_t file_len
         seg->map_start = start;
         seg->map_end = map_end;
         seg->flags = flags;
-        sum += map_end - start;
 
         /* Entrypoint must be executable bytes in the input, not zero-fill. */
         if ((flags & PF_X) && entry >= vaddr &&
@@ -153,9 +152,9 @@ static int plan_image(const unsigned char *image,size_t length,uint64_t file_len
             has_entry = 1;
     }
 
-    if (plan.load_count == 0 || !has_entry)
+    if (!has_entry || !ryzmem_access(&space, entry, 1, RyzMemExec))
         return RYZ_ELF_NO_ENTRY;
-    plan.mapped_bytes = sum;
+    plan.mapped_bytes = space.mapped.used;
     *out = plan;
     return RYZ_ELF_OK;
 }

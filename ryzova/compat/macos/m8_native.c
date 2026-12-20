@@ -5,6 +5,7 @@
 #include "m8_stdin.h"
 #include "grant.h"
 #include <ryzdisplay.h>
+#include <ryzmem.h>
 extern int (*cw_present)(const unsigned char *,unsigned int);
 #include "universal.h"
 #include "bundle.h"
@@ -60,7 +61,7 @@ main(int argc, char **argv)
         mac_grant_journal_open, mac_grant_journal_close,
         mac_grant_journal_remove, mac_grant_journal_sync
     };
-    int barrier = -1;
+    int barrier = -1, mib;
     char *barrier_path = nil;
     int fd, status, version = 0, redirected = 0, live = 0, at, guest_argc = 0;
     unsigned int image_bytes, input_bytes = 0;
@@ -75,6 +76,13 @@ main(int argc, char **argv)
     char *database_dir = nil;
 
     if(argc>2 && !strcmp(argv[1],"-G")){cw_present=ryzdisplay;argc--;argv++;}
+    if(argc>2 && !strcmp(argv[1],"--memory")){
+        mib = ryzmem_mib(argv[2]);
+        if(!mib || ryzmem_bytes(mib)<Mac8ArenaBytes)
+            sysfatal("guest memory admission");
+        argc -= 2;
+        argv += 2;
+    }
     if(argc==3 && !strcmp(argv[1], "--version")){
         version = 1;
         image_path = argv[2];
@@ -116,7 +124,7 @@ main(int argc, char **argv)
         guest_argc = argc-at-2;
         guest_argv = (const char *const *)(argv+at+2);
     }else
-        sysfatal("usage: compact-macos-m8 (--stream | --stdin | --run [--read-only NAME FILE | --database NAME DIR | --database-journal NAME DIR BARRIER]) MACH-O|BUNDLE.app -- ARGV0 [ARG ...]");
+        sysfatal("usage: compact-macos-m8 [--memory MIB] (--stream | --stdin | --run [--read-only NAME FILE | --database NAME DIR | --database-journal NAME DIR BARRIER]) MACH-O|BUNDLE.app -- ARGV0 [ARG ...]");
     image = read_file(image_path, &image_bytes, Mac8Limit, 0);
     if(image_bytes<4 || memcmp(image,"\xcf\xfa\xed\xfe",4))
         sysfatal("expected 64-bit little-endian Mach-O");

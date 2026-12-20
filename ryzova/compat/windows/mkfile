@@ -3,6 +3,7 @@
 TARG=compact-windows
 OFILES=loader.$O cpu.$O api.$O crt.$O sync_objects.$O files.$O files_native.$O sync_protocol.$O native_runner.$O
 HFILES=win_gui.h /sys/include/ryzw11.h portable.h runtime.h api.h files.h files_native.h sync_protocol.h
+HFILES=$HFILES /sys/include/ryzmem.h
 BIN=/$objtype/bin
 CFLAGS=$CFLAGS -DCW_PLAN9
 </sys/src/cmd/mkone

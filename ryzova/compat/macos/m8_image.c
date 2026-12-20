@@ -6,6 +6,11 @@
 #include <string.h>
 #endif
 #include "m8_image.h"
+#ifdef MAC_PLAN9
+#include <ryzmem.h>
+#else
+#include "../../../sys/include/ryzmem.h"
+#endif
 
 typedef unsigned char Byte;
 typedef unsigned int U32;
@@ -408,6 +413,7 @@ mac8_load_profile(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8
 {
     MacGuiLibs gui;
     Mac8Image plan;
+    RyzMemSpace space;
     const Byte *cmd, *classic=0;
     U32 offset, end, count, kind, size, i, nsegments=0, text_start=0, text_bytes=0;
     U32 flags, seen=0, bit, fixoff=0, fixbytes=0, libraries=0, system=0, zlib=0;
@@ -531,6 +537,16 @@ mac8_load_profile(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8
        !within(text_start,text_bytes,entry,1) || text_start<end ||
        (!classic && !plan.bss_bytes) || capacity<plan.mapped_bytes ||
        !(classic ? classic_fixups(image,classic,&plan,0,0,system,preferred,&gui) : walk_chains(image,fixoff,fixbytes,&plan,0,0,system,zlib)))
+        return 0;
+    /* Check final guest addresses and post-fixup protections before writing.
+     * __PAGEZERO and any sparse gaps stay outside the accessible map. */
+    ryzmem_space(&space,capacity);
+    for(i=1; i<Mac8Segments; i++){
+        Mac8Segment *s=&plan.segments[i];
+        if(!ryzmem_map(&space,MAC8_BASE+s->offset,s->bytes,s->protection))
+            return 0;
+    }
+    if(!ryzmem_access(&space,MAC8_BASE+entry,1,RyzMemExec))
         return 0;
     plan.entry=entry;
     memset(arena,0,plan.mapped_bytes);
