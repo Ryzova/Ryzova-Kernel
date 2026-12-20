@@ -8,10 +8,10 @@ for the Xlib, Win32/GDI and Intel Cocoa calls exercised by the examples.
 ## K1.1 · Shared workspace
 
 The [Core launch contract](TOS1-CORE.md) now includes the Linux
-[L1](TOS1-L1.md) through [L4](TOS1-L4.md), Windows
+[L1](TOS1-L1.md) through [L5](TOS1-L5.md), Windows
 [W1](COMPACT-WINDOWS-TOS1-W1.md) through [W5](COMPACT-WINDOWS-TOS1-W5.md),
 macOS [M1](TOS1-M1.md) through [M7](TOS1-M7.md) and terminal
-[T1](TOS1-T1.md) through [T6](TOS1-T6.md) changes. Earlier team reports
+[T1](TOS1-T1.md) through [T7](TOS1-T7.md) changes. Earlier team reports
 describe the entry points available on their original branches.
 
 In an AMD64 guest with a writable home directory, try the following in a
@@ -24,8 +24,16 @@ ryz env trans windows linux
 ryz work save studio
 ryz cmd 'explain count files'
 ryz cmd 'show 1 largest files'
+ryz cmd 'explain create folder Draft and go there'
 ryz work use studio
 ```
+
+A chain can join up to eight English commands. A syntax error prevents the
+whole chain from running. A failed step stops later steps and preserves
+earlier changes. Remove `explain` to run the previewed line.
+
+Linux job control uses the [L5 private terminal](TOS1-L5.md) when a caller
+supplies the event source. The default launcher leaves host input disconnected.
 
 ## K1.2 · Pipe data across three application formats
 
@@ -78,9 +86,9 @@ python3 -m unittest discover -s tests -p 'test_tos1_t*.py' -v
 python3 -m unittest discover -s tests -p 'test_compact_windows_w*_tos1_*.py' -v
 ```
 
-Use byacc for rc. Follow [L4](TOS1-L4.md) and [M5](TOS1-M5.md) for
+Use byacc for rc. Follow [L4](TOS1-L4.md), [L5](TOS1-L5.md) and [M5](TOS1-M5.md) for
 the pinned Linux and macOS host fixtures. The Phase 3 workflow builds
 the kernel and tools in QEMU. Its `u1_jq.py` check requires the terminal
-T3/T5/T6 markers, both PE modes, rejection of 65,537 bytes on each
-platform, a byte-exact pipeline result and a clean subsequent launch.
+T3/T5/T6/T7 markers, both PE modes, rejection of 65,537 bytes on each
+platform, byte-exact snapshot and live pipeline results and a clean subsequent launch.
 It retains the existing W10/W11 graphics, K1 grants and Q9 checks.

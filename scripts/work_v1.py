@@ -9,6 +9,8 @@ from work_gui import INITIAL
 from compact_windows_w2 import pe
 from phase9_shell import DIGEST as BUSYBOX_SHA
 
+TERMINAL_FIXTURES = (3, 5, 6, 7)
+
 
 def integration_checks(files, url, out):
     """Exercise the shared launcher with the same binaries as the native gates."""
@@ -25,7 +27,7 @@ def integration_checks(files, url, out):
     (files / 'k13-header').write_bytes(header)
     (files / 'k13-code').write_bytes(plain[512:])
     (files / 'k13-plain').write_bytes(plain)
-    for level in (3, 5, 6):
+    for level in TERMINAL_FIXTURES:
         fixture = f'tos1_t{level}_guest.rc'
         (files / fixture).write_bytes((Path('tests') / fixture).read_bytes())
     return integration_script(url)
@@ -33,7 +35,7 @@ def integration_checks(files, url, out):
 
 def integration_script(url):
     commands = [f'hget {url}/tos1_t{n}_guest.rc >/tmp/t{n}.rc && . /tmp/t{n}.rc || exit t{n}'
-                for n in (3, 5, 6)]
+                for n in TERMINAL_FIXTURES]
     return ['cp /env/home /tmp/k13-home-before || exit home'] + commands + [
         'cmp /env/home /tmp/k13-home-before && echo K13_HOME_OK || exit homechanged',
         '@{',
