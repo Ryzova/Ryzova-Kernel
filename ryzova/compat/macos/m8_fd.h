@@ -4,11 +4,13 @@
  * No slot ever stores a host handle. Included privately by m8_start.c. */
 enum {
     FdSlots = 16, FdPipes = 2, FdCapacity = 4096,
+    FdQueueBase = 3+2*FdPipes, FdQueues = 2,
     FdIn = 1, FdOut = 4, FdErr = 8, FdHup = 16, FdInvalid = 32, FdNorm = 64,
     FdNonblock = 4, FdBad = 9, FdFault = 14, FdArg = 22, FdFull = 24,
     FdBroken = 32, FdAgain = 35, FdUnsupported = 45
 };
 
+typedef struct MacKqueue MacKqueue;
 typedef struct MacFdPipe MacFdPipe;
 struct MacFdPipe {
     unsigned int head, used;
@@ -19,6 +21,8 @@ struct MacFdTable {
     unsigned int active, cloexec, nonblock, transferred;
     unsigned char endpoint[FdSlots];
     MacFdPipe pipes[FdPipes];
+    MacKqueue *queues[FdQueues];
+    unsigned int activity[FdQueueBase], waited;
 };
 
 static int
@@ -134,6 +138,8 @@ fd_pipe_io(MacFdTable *f, unsigned int ep, unsigned char *dest,
         p->head = (p->head+n)%FdCapacity;
         p->used -= n;
     }
+    /* Writes notify readers, reads release space for writers. */
+    f->activity[src ? ep-1 : ep+1]++;
     *result = n;
     return 1;
 }
@@ -148,7 +154,7 @@ fd_transfer(const Mac8Image *plan, unsigned char *arena, unsigned char *stack, T
     MacStreamReader *live = t->live;
     int status;
 
-    if(writing!=fd_writable(ep))
+    if(ep>=FdQueueBase || writing!=fd_writable(ep))
         return fd_fail(arena, result, FdBad);
     if(bytes>Mac8InputLimit)
         return fd_fail(arena, result, FdArg);
@@ -195,6 +201,8 @@ fd_ready(Thread *t, Mac8Stop *out, unsigned int ep, int *sample)
     MacFdTable *f = t->fds;
     MacFdPipe *p;
     MacStreamReader *r = t->live;
+    if(ep>=FdQueueBase)
+        return -1; /* Queue nesting and poll on queues are outside this profile. */
     if(ep>=3){
         p = &f->pipes[(ep-3)/2];
         if(fd_writable(ep)){
@@ -221,6 +229,8 @@ fd_ready(Thread *t, Mac8Stop *out, unsigned int ep, int *sample)
         sample[ep] = r->ready(r->io->context, ep);
     return sample[ep];
 }
+
+#include "m8_kqueue.h"
 
 static int
 fd_poll(const Mac8Image *plan, unsigned char *arena, unsigned char *stack, Thread *t,
@@ -322,7 +332,7 @@ fd_select(const Mac8Image *plan, unsigned char *arena, unsigned char *stack, Thr
 static int
 fd_service(const Mac8Image *plan, unsigned char *arena, unsigned char *stack, Thread *t,
            Mac8Stop *out, const char *name, Word a0, Word a1, Word a2, Word a3,
-           Word a4, Word varargs, Word *result)
+           Word a4, Word a5, Word varargs, Word *result)
 {
     MacFdTable *f = t->fds;
     unsigned int fd = a0, arg = a1, value = a2;
@@ -332,6 +342,7 @@ fd_service(const Mac8Image *plan, unsigned char *arena, unsigned char *stack, Th
 
     /* Leave unrelated imports, especially stdio, to the normal service path. */
     switch(name[1]){
+    case 'k': if(strcmp(name, "_kqueue") && strcmp(name, "_kevent")) return 0; break;
     case 'r': if(strcmp(name, "_read")) return 0; break;
     case 'w': if(strcmp(name, "_write")) return 0; break;
     case 'c': if(strcmp(name, "_close")) return 0; break;
@@ -356,6 +367,10 @@ fd_service(const Mac8Image *plan, unsigned char *arena, unsigned char *stack, Th
         fd_attach(f, 1, 1);
         fd_attach(f, 2, 2);
     }
+    if(!strcmp(name, "_kqueue"))
+        return kq_create(f, arena, result);
+    if(!strcmp(name, "_kevent"))
+        return kq_call(plan, arena, stack, t, out, fd, a1, a2, a3, a4, a5, result);
     if(!strcmp(name, "_poll"))
         return fd_poll(plan, arena, stack, t, out, a0, arg, a2, result);
     if(!strncmp(name, "_select", 7))
@@ -387,9 +402,7 @@ fd_service(const Mac8Image *plan, unsigned char *arena, unsigned char *stack, Th
     if(!strcmp(name, "_read") || !strcmp(name, "_write"))
         return fd_transfer(plan, arena, stack, t, out, ep, name[1]=='w', a1, a2, result);
     if(!strcmp(name, "_close")){
-        f->active &= ~(1U<<fd);
-        if(fd<3)
-            t->closed |= 1U<<fd;
+        fd_close(t, fd);
         return 1;
     }
     if(!strcmp(name, "_dup2")){
@@ -398,6 +411,8 @@ fd_service(const Mac8Image *plan, unsigned char *arena, unsigned char *stack, Th
         if(arg!=fd){
             if(arg<3)
                 return fd_fail(arena, result, FdUnsupported);
+            if(fd_endpoint(t, arg)>=0)
+                fd_close(t, arg);
             fd_attach(f, arg, ep);
         }
         *result = arg;
@@ -408,6 +423,8 @@ fd_service(const Mac8Image *plan, unsigned char *arena, unsigned char *stack, Th
             *result = (f->cloexec>>fd)&1;
             return 1;
         }
+        if(ep>=FdQueueBase && (arg==3 || arg==4))
+            return fd_fail(arena, result, FdUnsupported);
         if(arg==3){ /* F_GETFL */
             *result = fd_writable(ep) | ((f->nonblock & (1U<<ep)) ? FdNonblock : 0);
             return 1;

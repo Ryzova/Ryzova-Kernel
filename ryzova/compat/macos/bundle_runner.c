@@ -38,6 +38,21 @@ terminal_ready(void *ctx, unsigned int channel)
     return mask;
 }
 
+static int
+terminal_wait(void *ctx, unsigned int channels, unsigned int ms)
+{
+    struct pollfd list[3];
+    unsigned int i, count = 0;
+    (void)ctx;
+    for(i=0; i<3; i++){
+        if(channels & (1U<<i)){
+            list[count].fd = i;
+            list[count++].events = i ? POLLOUT : POLLIN;
+        }
+    }
+    return poll(list, count, ms);
+}
+
 static const char *
 read_image(int fd, unsigned *bytes)
 {
@@ -98,8 +113,8 @@ main(int argc, char **argv)
             return 125;
         io.pull = terminal_pull;
         io.push = terminal_push;
-        status = mac9_run_events(image, bytes, arena, sizeof arena, 0x1234567800000000ULL,
-                 argc-at, (const char *const *)(argv+at), Mac8MaxBudget, &io, terminal_ready, &result);
+        status = mac9_run_loop(image, bytes, arena, sizeof arena, 0x1234567800000000ULL,
+                 argc-at, (const char *const *)(argv+at), Mac8MaxBudget, &io, terminal_ready, terminal_wait, &result);
         if(io.error){
             fprintf(stderr, "%s\n", io.error);
             return 125;

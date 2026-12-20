@@ -1,4 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
+#ifndef CW_PLAN9
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#include <time.h>
+#endif
 #include "../windows/runtime.h"
 #include "m8_start.h"
 #include "m8_fma.h"
@@ -378,7 +384,7 @@ write_stream(Thread *thread, Mac8Stop *out, Word stream, const unsigned char *by
  * a guest memory or allocation-ownership fault. Return 2 for guest exit. */
 static int
 service_call(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
-             Mac8Heap *heap, const char *name, Word a0, Word a1, Word a2, Word a3, Word a4, Word varargs,
+             Mac8Heap *heap, const char *name, Word a0, Word a1, Word a2, Word a3, Word a4, Word a5, Word varargs,
              Word *result, Thread *thread, Mac8Stop *out)
 {
     unsigned int offset, i;
@@ -387,7 +393,7 @@ service_call(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
     int count, zero = !strcmp(name, "_calloc");
     *result = 0;
     if(thread->redirected){
-        int handled = fd_service(plan, arena, stack, thread, out, name, a0, a1, a2, a3, a4, varargs, result);
+        int handled = fd_service(plan, arena, stack, thread, out, name, a0, a1, a2, a3, a4, a5, varargs, result);
         if(handled)
             return handled;
     }
@@ -1236,7 +1242,7 @@ service_call(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
         if(readable_stream(thread, a0)){
             if(!strcmp(name, "_fclose")){
                 if(a0==STREAM_HANDLE)
-                    thread->closed |= 1;
+                    fd_close(thread, 0);
                 else
                     thread->input_open = 0;
             }else if(!strcmp(name, "_ferror"))
@@ -1251,7 +1257,7 @@ service_call(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
         if(thread->closed&i)
             return -1;
         if(!strcmp(name, "_fclose"))
-            thread->closed |= i;
+            fd_close(thread, (a0-STREAM_HANDLE)/16);
     }else if(!strcmp(name, "_exit")){
         out->exit_code = a0&255;
         return 2;
@@ -1433,7 +1439,7 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
                 result = 0;
             }else
                 handled = service_call(plan, arena, stack, heap, name,
-                                       out->arg0, out->arg1, machine.r[2], machine.r[1], machine.r[8], 0, &result, thread, out);
+                                       out->arg0, out->arg1, machine.r[2], machine.r[1], machine.r[8], machine.r[9], 0, &result, thread, out);
             if(handled==2 && thread->cleanup_count){
                 thread->exit_sp = sp+8;
                 write_le(stack+(sp-StackBase), 8, EXIT_RETURN);
@@ -1639,7 +1645,7 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
                 result = 0;
             }else
                 handled = service_call(plan, arena, stack, heap, name,
-                                       out->arg0, out->arg1, r[2], r[3], r[4], sp, &result, thread, out);
+                                       out->arg0, out->arg1, r[2], r[3], r[4], r[5], sp, &result, thread, out);
             if(handled==2 && thread->cleanup_count){
                 thread->exit_sp = sp;
                 r[30] = EXIT_RETURN;
@@ -2530,16 +2536,16 @@ run_image(const unsigned char *image, unsigned int length, unsigned char *arena,
         status = arm_start(&plan, image, arena, stack, guard!=0, argc, budget, heap, &thread, out);
     if(thread.journal_fd>=0)
         database->journal->close(thread.journal_fd);
-    free(thread.fds);
+    fd_destroy(thread.fds);
     free(heap);
     return status;
 }
 
 
 int
-mac9_run_events(const unsigned char *image, unsigned int length, unsigned char *arena,
+mac9_run_loop(const unsigned char *image, unsigned int length, unsigned char *arena,
          unsigned int capacity, Word guard, unsigned int argc, const char *const *argv,
-         unsigned int budget, Mac9Stream *io, Mac9Ready ready, Mac8Stop *out)
+         unsigned int budget, Mac9Stream *io, Mac9Ready ready, Mac9Wait waitfn, Mac8Stop *out)
 {
     int status;
     MacStreamReader *reader;
@@ -2554,11 +2560,20 @@ mac9_run_events(const unsigned char *image, unsigned int length, unsigned char *
         return 0;
     reader->io = io;
     reader->ready = ready;
+    reader->waitfn = waitfn;
     reader->pos = reader->end = reader->exhausted = 0;
     status = run_image(image, length, arena, capacity, guard, argc, argv, budget,
                        0, 0, 0, 0, 0, reader, out);
     free(reader);
     return status;
+}
+
+int
+mac9_run_events(const unsigned char *image, unsigned int length, unsigned char *arena,
+         unsigned int capacity, Word guard, unsigned int argc, const char *const *argv,
+         unsigned int budget, Mac9Stream *io, Mac9Ready ready, Mac8Stop *out)
+{
+    return mac9_run_loop(image, length, arena, capacity, guard, argc, argv, budget, io, ready, 0, out);
 }
 
 int
