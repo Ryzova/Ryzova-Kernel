@@ -88,7 +88,8 @@ fn ryz-help {
 		echo 'ryz script FILE'
 	case cmd
 		echo 'ryz cmd LINE'
-		echo 'In ryz shell, type one command per line. Quote paths with spaces.'
+		echo 'In ryz shell, quote paths with spaces. Type help chains to join steps.'
+		echo '  create folder Project and go to Project'
 		echo '  create folder PATH | go to PATH | show all files'
 		echo '  read file PATH | find file NAME | help search'
 		echo '  find files ending with .txt | count folders | show 5 largest files'
@@ -122,6 +123,7 @@ fn ryz-select-env {
 }
 fn ryz-questions {
 	echo 'Ask how do I or how can I followed by a topic below.'
+	echo '  chain commands'
 	echo '  read a file | copy a file | find a file | list files'
 	echo '  create a folder | change folders | see available tools'
 	echo '  count files | count folders | find folders | find files by name'
@@ -130,6 +132,16 @@ fn ryz-questions {
 	echo '  change the workflow | change the build target | explain a command'
 	echo 'Try how do I read a file? or explain copy notes.txt to backup.txt'
 	echo 'Examples and previews do not run the command or check file access.'
+}
+fn ryz-chains {
+	echo 'Join up to 8 English commands with and. Quote names with spaces.'
+	echo '  create folder Project and go to Project'
+	echo '  create folder "My Notes" and go there and save workspace Notes'
+	echo '  count files ending with .txt and larger than 1 KB and where am I'
+	echo 'Use go there only just after create folder. The starting workflow parses the line.'
+	echo 'Check the steps first with explain create folder Project and go there'
+	echo 'Invalid syntax stops the whole line. A failed step stops later steps.'
+	echo 'Earlier changes stay in place.'
 }
 # Describe the live shell even when it has no saved workspace.
 fn ryz-work-here {

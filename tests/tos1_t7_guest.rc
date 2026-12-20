@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Source from guest rc after loading /rc/lib/ryz-env.
+@{
+	rfork e || exit environment
+	scratch=/tmp/tos1-t7-^$pid
+	mkdir $scratch && cd $scratch || exit setup
+	ryz env native || exit profile
+	ryz cmd 'explain create folder Draft and go there' >preview || exit preview
+	! test -e Draft && grep 'If successful' preview >/dev/null || exit sideeffect
+	if(ryz cmd 'create folder Bad and use unknown commands' >[2]err) exit syntax
+	! test -e Bad || exit partial
+	ryz cmd 'create folder "A and B" and go there and create folder Child' || exit chain
+	test -d Child && test -d '../A and B/Child' || exit directory
+	if(ryz cmd 'read file missing and create folder Skipped' >[2]../err) exit unexpected
+	test -s ../err && ! test -e Skipped && test -d Child || exit stop
+	ryz cmd 'create folder Project and go to Project and create folder Done' && test -d Done || exit recover
+	cd /tmp && rm -r $scratch || exit cleanup
+	echo TOS1_T7_CHAINS_OK
+}

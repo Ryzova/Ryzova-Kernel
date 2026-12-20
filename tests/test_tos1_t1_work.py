@@ -48,6 +48,32 @@ class WorkspaceShellCase(unittest.TestCase):
             fn state { pwd; echo $ryzworkflow $ryzenv; echo $prompt(1) }
             . $dispatcher || exit source
         """
+        # K1 routes work run through a guest-only exec. On trees that have
+        # K1, use its actual argv oracle and the same host jobs executable.
+        oracle = ROOT / 'tests/fixtures/core_launch.c'
+        if 'runner' in self.env and oracle.is_file():
+            probe = self.bin / 'launch-argv'
+            subprocess.run(['cc', '-std=c11', '-O1', oracle, '-o', probe], check=True)
+            relay = self.bin / 'launch-jobs.py'
+            relay.write_text(r"""import os, subprocess, sys
+probe, runner, *request = sys.argv[1:]
+args = subprocess.check_output([probe, *request], timeout=5).split(b'\0')
+if (args[:5] != [b'/amd64/bin/compact-linux', b'--drive', b'-r', b'-b', b'16777216']
+        or args[6:] != [b'two words', b'', b'']):
+    raise SystemExit('unexpected work run arguments')
+os.execv(runner, [runner, *args[2:-1]])
+""")
+            self.env.update(hostpython=sys.executable, argvprobe=str(probe), jobsrelay=str(relay))
+            setup += """
+                fn /amd64/bin/ryzwork {
+                    if(~ $1 launch){
+                        ~ $ryzworkflow windows && ~ $ryzenv linux || exit context
+                        shift
+                        $hostpython $jobsrelay $argvprobe $runner $*
+                    }
+                    if not $helper $*
+                }
+            """
         p = subprocess.run(self.rc, input=setup + commands + '\n', cwd=self.home,
                            env=self.env, text=True, capture_output=True, timeout=10)
         self.assertEqual(p.returncode == 0, ok, (commands, p.stdout, p.stderr))
