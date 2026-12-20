@@ -202,6 +202,10 @@ ds_service(const Mac8Image *plan, unsigned char *arena, unsigned char *stack, Th
         return ds_submit(d, ds_find(d, b, DsQueue), 0, c, e, a, 0);
     }
     o = ds_find(d, a, 0);
+    /* Every admitted queue is serial, so FIFO already supplies exclusive
+     * execution for a barrier at its position in the queue. */
+    if(!strcmp(name, "barrier_async_f") || !strcmp(name, "barrier_sync_f"))
+        name += 8;
     if(!strcmp(name, "async_f") || !strcmp(name, "sync_f")){
         if(!o || o->kind!=DsQueue || !ds_code(plan, c))
             return -1;

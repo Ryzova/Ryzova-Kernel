@@ -488,7 +488,8 @@ def main():
         # Historical references only have the earlier probes. The current
         # admission audit and native verifier independently require all current probes.
         for key, field in [('fd_probe', 'descriptors'), ('event_probe', 'events'),
-                           ('dispatch_probe', 'dispatch'), ('thread_probe', 'threads')]:
+                           ('dispatch_probe', 'dispatch'), ('thread_probe', 'threads'),
+                           ('scheduler_probe', 'scheduler')]:
             if key in receipt:
                 report[arch][field] = check_probe(lib, arch, reference, key)
                 print(f'{arch}: {key} matched two launches in one arena.')

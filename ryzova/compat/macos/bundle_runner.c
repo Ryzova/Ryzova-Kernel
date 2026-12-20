@@ -11,6 +11,7 @@
 #include "bundle.h"
 #include "m8_start.h"
 #include "m8_stdin.h"
+#include "m8_parallel.h"
 #include "universal.h"
 
 static unsigned char image[Mac8Limit], arena[Mac8ArenaBytes];
@@ -84,7 +85,17 @@ main(int argc, char **argv)
     int fd, status, at = 1;
     Mac8Stop result = {0};
     Mac9Stream io = {0};
-    int live = 0;
+    int live = 0, workers = 0;
+
+    if(argc>2 && !strcmp(argv[1], "--parallel") && strcmp(argv[2], "--")){
+        if(argc<7 || argv[2][0]<'2' || argv[2][0]>'4' || argv[2][1] || strcmp(argv[3], "--stdin")){
+            fputs("expected --parallel 2|3|4 --stdin IMAGE -- ARGV0 [ARG ...]\n", stderr);
+            return 64;
+        }
+        workers = argv[2][0]-'0';
+        argc -= 2;
+        argv += 2;
+    }
 
     if(argc>2 && strcmp(argv[2], "--")){
         live = !strcmp(argv[1], "--stream");
@@ -108,6 +119,18 @@ main(int argc, char **argv)
     }
     /* Same deterministic guest guard as the hosted M8 loader checks. */
     at += 2;
+    if(workers){
+        if(signal(SIGPIPE, SIG_IGN)==SIG_ERR){
+            free(input);
+            return 125;
+        }
+        status = batch_run(workers, image, bytes, arena, 0x1234567800000000ULL,
+                           argc-at, (const char *const *)(argv+at), input, input_bytes);
+        free(input);
+        if(status)
+            fprintf(stderr, "parallel batch stopped (%d)\n", status);
+        return status;
+    }
     if(live){
         if(signal(SIGPIPE, SIG_IGN)==SIG_ERR)
             return 125;

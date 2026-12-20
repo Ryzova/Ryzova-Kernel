@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Private cooperative Darwin pthread profile. Threads share the guest image,
+/* Private bounded Darwin pthread profile. Threads share the guest image,
  * descriptor table and heap. Host pointers and register saves stay outside
  * the guest mapping. Only the current thread enters the CPU interpreter. */
 enum {
-    PtSlots = 4, PtStack = 8192, PtMainLow = 32768, PtConditions = 16,
+    PtFixed = 4, PtSlots = 8, PtStack = 8192, PtMainLow = 32768, PtConditions = 16,
+    PtRwLimit = 16, PtRwBytes = 200, PtAttrBytes = 64,
     PtCondBytes = 48, PtPasses = 4,
-    PtFree = 0, PtRun, PtJoin, PtLock, PtCond, PtDone,
+    PtFree = 0, PtRun, PtJoin, PtLock, PtCond, PtDone, PtRwWait,
     PtSwitch = 4, PtExit = 5
 };
 #define PT_RETURN 0x19040ULL
@@ -29,10 +30,21 @@ struct PtSlot {
     Word target, deadline;
     GuestMutex *mutex;
     unsigned char *delivery;
-    unsigned int ticket, result;
+    unsigned int ticket, result, writing, policy, priority, interrupted;
+    unsigned int disabled, cancelled, cancel_exit, bytes;
+    Word stack;
+};
+
+typedef struct PtRw PtRw;
+struct PtRw {
+    Word address, writer, reader[PtSlots];
+    unsigned int depth[PtSlots], count;
 };
 
 struct PtPool {
+    PtRw rw[PtRwLimit];
+    Mac8Heap *heap;
+    unsigned int until;
     PtSlot slots[PtSlots];
     Word conditions[PtConditions];
     unsigned int current, serial, ticket;
@@ -45,24 +57,75 @@ pt_self(Thread *t)
     return p ? p->slots[p->current].id : PT_MAIN;
 }
 
+/* A default worker keeps its M10 stack slice. An explicit stack size
+ * requests a private allocation in the bounded, guest-visible heap. */
 static Word
-pt_top(unsigned int slot)
+pt_top(PtPool *p, unsigned int slot)
 {
-    /* Preserve argv, environment and argument strings below offset 8192. */
+    PtSlot *s = &p->slots[slot];
+    if(s->stack)
+        return s->stack+s->bytes;
     return StackBase+(slot ? (slot+1)*PtStack : StackBytes);
 }
 
-static int
-pt_span(PtPool *p, Word sp)
+static Word
+pt_bottom(Thread *t)
 {
-    Word top = pt_top(p->current);
-    return sp<=top && sp>=(p->current ? top-PtStack : StackBase+PtMainLow);
+    PtPool *p = t->pool;
+    if(!p || !p->serial)
+        return StackBase;
+    if(!p->current)
+        return StackBase+PtMainLow;
+    if(p->slots[p->current].stack)
+        return p->slots[p->current].stack;
+    return StackBase+p->current*PtStack;
+}
+
+static int
+pt_span(Thread *t, Word sp, unsigned int bytes)
+{
+    Word top = t->pool ? pt_top(t->pool, t->pool->current) : StackBase+StackBytes;
+    return sp>=pt_bottom(t) && sp<=top && bytes<=top-sp;
+}
+
+/* Frame addresses have been checked against the active thread's stack. */
+static unsigned char *
+pt_cell(unsigned char *arena, unsigned char *stack, Word addr)
+{
+    return addr>=StackBase ? stack+(addr-StackBase) : arena+(addr-MAC8_BASE);
+}
+
+static int
+pt_reserved(PtPool *p, Word address)
+{
+    unsigned int i;
+    if(p)
+        for(i=PtFixed; i<PtSlots; i++)
+            if(p->slots[i].stack==address)
+                return 1;
+    return 0;
 }
 
 static int
 pt_return(Thread *t, Word sp)
 {
-    return t->pool && t->pool->current && sp==pt_top(t->pool->current);
+    PtPool *p = t->pool;
+    return p && p->current && sp==pt_top(p, p->current);
+}
+
+/* A higher priority extends the slice, never skips another runnable slot.
+ * Observe the interpreter's shared step counter, including import work. */
+static int
+pt_tick(Thread *t, Word once, unsigned int steps)
+{
+    PtPool *p = t->pool;
+    PtSlot *s = &p->slots[p->current];
+    if(!p->until)
+        p->until = steps+128+4*s->priority;
+    if(steps<p->until || once || t->exit_sp || ds_busy(t))
+        return 0;
+    s->interrupted = 1;
+    return 1;
 }
 
 static int
@@ -82,6 +145,8 @@ pt_pool(Thread *t)
         memset(p, 0, sizeof(*p));
         p->slots[0].state = PtRun;
         p->slots[0].started = 1;
+        p->slots[0].policy = 1;
+        p->slots[0].priority = 31;
         p->slots[0].id = PT_MAIN;
         t->pool = p;
     }
@@ -331,9 +396,11 @@ pt_condition(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
     return 1;
 }
 
+#include "m8_schedule.h"
+
 static int
 pt_service(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
-           Thread *t, const char *name, Word a, Word b, Word c, Word arg, Word *result)
+           Thread *t, Mac8Heap *heap, const char *name, Word a, Word b, Word c, Word arg, Word *result)
 {
     PtPool *p = t->pool;
     PtSlot *s, *target;
@@ -344,6 +411,15 @@ pt_service(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
     if(strncmp(name, "_pthread_", 9))
         return 0;
     name += 9;
+    if(!strncmp(name, "attr_", 5))
+        return pt_attributes(plan, arena, stack, name+5, a, b, result);
+    if(!strncmp(name, "rwlock_", 7))
+        return pt_rwlock(plan, arena, stack, t, name+7, a, b, result);
+    if(!strcmp(name, "setschedparam") || !strcmp(name, "getschedparam"))
+        return pt_priority(plan, arena, stack, t, name[0]=='s', a, b, c, result);
+    if(!strcmp(name, "cancel") || !strcmp(name, "testcancel") ||
+       !strcmp(name, "setcancelstate") || !strcmp(name, "setcanceltype"))
+        return pt_cancel(plan, arena, stack, t, name, a, b, result);
     if(!strncmp(name, "cond_", 5))
         return pt_condition(plan, arena, stack, t, name+5, a, b, c, result);
     if(!strcmp(name, "self"))
@@ -353,10 +429,14 @@ pt_service(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
     else if(!strcmp(name, "main_np"))
         *result = pt_self(t)==PT_MAIN;
     else if(!strcmp(name, "create")){
+        const unsigned char *attr = b ? guest_read(plan, arena, stack, b, PtAttrBytes, 1) : 0;
+        unsigned int limit = b ? PtSlots : PtFixed;
+        Word size = attr ? read_le(attr+8, 8) : 0;
         dest = guest_write(plan, arena, stack, a, 8, 1);
         if(!dest || a%8 || !ds_code(plan, c))
             return -1;
-        if(b || t->exit_sp){
+        if(t->exit_sp || (b && (!attr || b%8 || read_le(attr, 8)!=PT_ATTR ||
+                               size<16384 || size>65536 || size%4096))){
             *result = FdUnsupported;
             return 1;
         }
@@ -365,15 +445,28 @@ pt_service(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
             *result = 35;
             return 1;
         }
-        for(i=1; i<PtSlots && p->slots[i].state; i++)
+        for(i=b ? PtFixed : 1; i<limit && p->slots[i].state; i++)
             ;
-        if(i==PtSlots){
+        if(i==limit){
             *result = 35;
             return 1;
         }
         s = &p->slots[i];
         memset(s, 0, sizeof(*s));
-        memset(stack+i*PtStack, 0, PtStack);
+        if(b){
+            unsigned int off = mac8_alloc(heap, size);
+            if(off==Mac8HeapBytes){
+                *result = 35;
+                return 1;
+            }
+            p->heap = heap;
+            s->stack = HEAP_BASE+off;
+            s->bytes = size;
+            memset(arena+(s->stack-MAC8_BASE), 0, size);
+        }else
+            memset(stack+i*PtStack, 0, PtStack);
+        s->policy = p->slots[p->current].policy;
+        s->priority = p->slots[p->current].priority;
         s->id = PT_MAIN+16*(Word)++p->serial;
         s->state = PtRun;
         s->start = c;
@@ -386,6 +479,13 @@ pt_service(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
         return PtExit;
     }else if(!strcmp(name, "join") || !strcmp(name, "detach")){
         int join = name[0]=='j';
+        if(join && p){
+            s = &p->slots[p->current];
+            if(s->cancelled && !s->disabled && !s->finishing && pt_can_wait(t)){
+                *result = 1;
+                return PtExit;
+            }
+        }
         target = pt_find(p, a);
         if(join && a==pt_self(t))
             *result = 11;
@@ -446,6 +546,10 @@ pt_finish(Thread *t, Word value)
         s->key = 0;
         s->pass++;
     }
+    if(s->stack){
+        mac8_free(p->heap, s->stack-HEAP_BASE);
+        s->stack = 0;
+    }
     joiner = pt_waiter(p, PtJoin, s->id);
     if(joiner){
         if(joiner->delivery)
@@ -499,7 +603,7 @@ pt_pick(Thread *t)
         }
         for(i=0; i<PtSlots; i++){
             s = &p->slots[i];
-            if(s->state==PtJoin || s->state==PtLock){
+            if(s->state==PtJoin || s->state==PtLock || s->state==PtRwWait){
                 s->state = PtRun;
                 s->delivery = 0;
                 s->mutex = 0;
@@ -524,6 +628,7 @@ pt_next(Thread *t, unsigned char *arena)
     if(slot<0)
         return 0;
     p->current = slot;
+    p->until = 0;
     s = &p->slots[slot];
     memcpy(t->values, s->keys, sizeof(s->keys));
     write_le(error, 4, s->error);
@@ -543,7 +648,14 @@ pt_intel(Thread *t, unsigned char *arena, unsigned char *stack, CwMachine *m, in
             return 0;
         if(s->started){
             memcpy(m, &s->cpu.intel, sizeof(*m));
-            m->r[0] = s->result;
+            if(s->cancel_exit){
+                s->cancel_exit = 0;
+                m->r[4] = pt_top(p, p->current);
+                m->ip = PT_RETURN;
+                m->r[0] = 1;
+            }else if(!s->interrupted)
+                m->r[0] = s->result;
+            s->interrupted = 0;
             s->result = 0;
             return 1;
         }
@@ -560,8 +672,8 @@ pt_intel(Thread *t, unsigned char *arena, unsigned char *stack, CwMachine *m, in
     m->mxcsr = 0x1f80;
     m->ip = s->start;
     m->r[7] = s->arg;
-    m->r[4] = pt_top(p->current)-8;
-    write_le(stack+(m->r[4]-StackBase), 8, PT_RETURN);
+    m->r[4] = pt_top(p, p->current)-8;
+    write_le(pt_cell(arena, stack, m->r[4]), 8, PT_RETURN);
     return 1;
 }
 
@@ -590,7 +702,14 @@ pt_arm(Thread *t, unsigned char *arena, Word *r, unsigned char fp[32][16],
             *sp = a->sp;
             *pc = a->pc;
             *flags = a->flags;
-            r[0] = s->result;
+            if(s->cancel_exit){
+                s->cancel_exit = 0;
+                *sp = pt_top(p, p->current);
+                *pc = PT_RETURN;
+                r[0] = 1;
+            }else if(!s->interrupted)
+                r[0] = s->result;
+            s->interrupted = 0;
             s->result = 0;
             return 1;
         }
@@ -600,7 +719,7 @@ pt_arm(Thread *t, unsigned char *arena, Word *r, unsigned char fp[32][16],
     memset(fp, 0, sizeof(a->fp));
     *flags = 0;
     *pc = s->start;
-    *sp = pt_top(p->current);
+    *sp = pt_top(p, p->current);
     r[0] = s->arg;
     r[30] = PT_RETURN;
     return 1;

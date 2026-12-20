@@ -411,7 +411,7 @@ service_call(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
     if(thread->redirected){
         int handled = fd_service(plan, arena, stack, thread, out, name, a0, a1, a2, a3, a4, a5, varargs, result);
         if(!handled && (name[1]=='p' || name[1]=='s'))
-            handled = pt_service(plan, arena, stack, thread, name, a0, a1, a2, a3, result);
+            handled = pt_service(plan, arena, stack, thread, heap, name, a0, a1, a2, a3, result);
         if(handled)
             return handled;
     }
@@ -481,7 +481,7 @@ service_call(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
         if(!a0)
             offset = mac8_alloc(heap, a1);
         else if(a0<HEAP_BASE || a0-HEAP_BASE>=Mac8HeapBytes ||
-                !mac8_resize(heap, arena+(HEAP_BASE-MAC8_BASE), a0-HEAP_BASE, a1, &offset))
+                pt_reserved(thread->pool, a0) || !mac8_resize(heap, arena+(HEAP_BASE-MAC8_BASE), a0-HEAP_BASE, a1, &offset))
             return -1;
         if(offset!=Mac8HeapBytes)
             *result = HEAP_BASE+offset;
@@ -1266,7 +1266,7 @@ service_call(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
         return 2;
     }else if(!strcmp(name, "_free")){
         if(a0 && (a0<HEAP_BASE || a0-HEAP_BASE>=Mac8HeapBytes ||
-                  !mac8_free(heap, a0-HEAP_BASE)))
+                  pt_reserved(thread->pool, a0) || !mac8_free(heap, a0-HEAP_BASE)))
             return -1;
     }else
         return 0;
@@ -1380,8 +1380,15 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
     machine.r[2] = StackBase+Envp;
     machine.r[1] = StackBase+Envp+24;
     for(out->steps=0; out->steps<budget; out->steps++){
-        if(thread->pool && thread->pool->serial && !pt_span(thread->pool, machine.r[4]))
-            return 0;
+        if(thread->pool && thread->pool->serial){
+            if(!pt_span(thread, machine.r[4], 0))
+                return 0;
+            if(pt_tick(thread, once.object, out->steps)){
+                if(!pt_intel(thread, arena, stack, &machine, 0))
+                    return 0;
+                continue;
+            }
+        }
         if(machine.ip==PT_RETURN){
             if(!pt_return(thread, machine.r[4]) || once.object || ds_busy(thread) ||
                !pt_intel(thread, arena, stack, &machine, 1))
@@ -1404,7 +1411,7 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
             if(!thread->cleanup_count)
                 return 2;
             machine.r[4] -= 8;
-            write_le(stack+(machine.r[4]-StackBase), 8, EXIT_RETURN);
+            write_le(pt_cell(arena, stack, machine.r[4]), 8, EXIT_RETURN);
             machine.ip = thread->cleanup[--thread->cleanup_count];
             continue;
         }
@@ -1419,7 +1426,7 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
             if(handled){
                 /* Reuse the validated import return slot. */
                 machine.r[4] -= 8;
-                write_le(stack+(machine.r[4]-StackBase), 8, DS_RETURN);
+                write_le(pt_cell(arena, stack, machine.r[4]), 8, DS_RETURN);
                 machine.r[7] = d->context;
                 machine.ip = d->callback;
             }else{
@@ -1441,9 +1448,9 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
                                (const char *)image+out->name;
             if(!services || (out->pc!=MALLOC_ZONE_SIZE && !plan->system_import[(out->pc-MAC8_UNRESOLVED)/16]))
                 return 1;
-            if(sp%16!=8 || !stack_span(sp, 8))
+            if(sp%16!=8 || !pt_span(thread, sp, 8))
                 return 0;
-            link = read_le(stack+(sp-StackBase), 8);
+            link = read_le(pt_cell(arena, stack, sp), 8);
             out->link = link;
             out->arg2 = machine.r[2];
             out->arg3 = machine.r[1];
@@ -1456,7 +1463,7 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
                !(link==EXIT_RETURN && thread->exit_sp==sp+8))
                 return 0;
             if(!strcmp(name, "____chkstk_darwin")){
-                if(machine.r[0]>sp+8-StackBase)
+                if(machine.r[0]>sp+8-pt_bottom(thread))
                     return 0;
                 handled = 1;
                 result = machine.r[0];
@@ -1465,7 +1472,7 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
                 if(handled<0)
                     return 0;
                 if(handled){
-                    write_le(stack+(sp-StackBase), 8, ONCE_RETURN);
+                    write_le(pt_cell(arena, stack, sp), 8, ONCE_RETURN);
                     machine.ip = out->arg1;
                     out->pc = out->name = 0;
                     continue;
@@ -1494,7 +1501,7 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
             }
             if(handled==2 && thread->cleanup_count){
                 thread->exit_sp = sp+8;
-                write_le(stack+(sp-StackBase), 8, EXIT_RETURN);
+                write_le(pt_cell(arena, stack, sp), 8, EXIT_RETURN);
                 machine.ip = thread->cleanup[--thread->cleanup_count];
                 out->pc = out->name = 0;
                 continue;
@@ -1636,8 +1643,15 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
     r[2] = StackBase+Envp;
     r[3] = StackBase+Envp+24;
     for(out->steps=0; out->steps<budget; out->steps++){
-        if(thread->pool && thread->pool->serial && !pt_span(thread->pool, sp))
-            return 0;
+        if(thread->pool && thread->pool->serial){
+            if(!pt_span(thread, sp, 0))
+                return 0;
+            if(pt_tick(thread, once.object, out->steps)){
+                if(!pt_arm(thread, arena, r, fp, &sp, &pc, &flags, 0))
+                    return 0;
+                continue;
+            }
+        }
         if(pc==PT_RETURN){
             if(!pt_return(thread, sp) || once.object || ds_busy(thread) ||
                !pt_arm(thread, arena, r, fp, &sp, &pc, &flags, 1))
@@ -1707,7 +1721,7 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
                 !(r[30]==EXIT_RETURN && thread->exit_sp==sp)))
                 return 0;
             if(!strcmp(name, "___chkstk_darwin")){
-                if(r[9]>sp-StackBase)
+                if(r[9]>sp-pt_bottom(thread))
                     return 0;
                 handled = 1;
                 result = r[0];
@@ -1783,7 +1797,7 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
             if(rd!=31)
                 r[rd] = addr;
             else if(!(op&(1U<<29))){
-                if(addr%16 || !stack_span(addr, 0))
+                if(addr%16 || !pt_span(thread, addr, 0))
                     return 0;
                 sp = addr;
             }
@@ -1811,7 +1825,7 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
             if(rd!=31)
                 r[rd] = addr;
             else if(!(op&(1U<<29))){
-                if(addr%16 || !stack_span(addr, 0))
+                if(addr%16 || !pt_span(thread, addr, 0))
                     return 0;
                 sp = addr;
             }
@@ -1837,7 +1851,7 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
             access = mode==1 ? v : addr;
             if(mode!=2 && rn!=31 && (rn==rd || rn==rt2))
                 return 0;
-            if(mode!=2 && rn==31 && (addr%16 || !stack_span(addr, 0)))
+            if(mode!=2 && rn==31 && (addr%16 || !pt_span(thread, addr, 0)))
                 return 0;
             if(op&(1U<<22)){
                 p = guest_read(plan, arena, stack, access, 2*bytes, services);
@@ -1865,7 +1879,7 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
             addr = v+sign_extend((op>>12)&0x1ff, 9);
             access = mode==1 ? v : addr;
             if(mode && ((rn!=31 && rd==rn) ||
-                        (rn==31 && (addr%16 || !stack_span(addr, 0)))))
+                        (rn==31 && (addr%16 || !pt_span(thread, addr, 0)))))
                 return 0;
             cond = (op>>22)&3;
             if(cond){
@@ -2289,7 +2303,7 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
             rt2 = (op>>10)&31;
             addr = v+sign_extend((op>>15)&0x7f, 7)*bytes;
             access = mode==1 ? v : addr;
-            if(mode!=2 && rn==31 && (addr%16 || !stack_span(addr, 0)))
+            if(mode!=2 && rn==31 && (addr%16 || !pt_span(thread, addr, 0)))
                 return 0;
             if(op&(1U<<22)){
                 p = guest_read(plan, arena, stack, access, 2*bytes, services);
@@ -2322,7 +2336,7 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
             }
             addr = v+sign_extend((op>>12)&0x1ff, 9);
             access = mode==1 ? v : addr;
-            if(mode && rn==31 && (addr%16 || !stack_span(addr, 0)))
+            if(mode && rn==31 && (addr%16 || !pt_span(thread, addr, 0)))
                 return 0;
             if(op&(1U<<22)){
                 p = guest_read(plan, arena, stack, access, bytes, services);
