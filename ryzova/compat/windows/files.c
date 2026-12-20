@@ -2,8 +2,176 @@
 #include "api.h"
 #include "files.h"
 #ifndef CW_PLAN9
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #endif
+
+static int can_attach_input(CwMachine *m) {
+    return m && m->services && m->services->bound_machine==m &&
+        !m->services->standard_input && !m->services->files && !m->instructions && !m->exited;
+}
+
+/* Capture only on explicit request, after PE and grants are checked. Publish
+   at EOF so neither short reads nor a truncated prefix reach the guest. */
+const char *cw_capture_stdin(CwMachine *m,int fd) {
+    CwStdin *input;
+    unsigned char extra;
+    long n;
+    if(!can_attach_input(m))return "invalid stdin attachment";
+    input=malloc(sizeof(*input));
+    if(!input)return "stdin allocation failed";
+    memset(input,0,sizeof(*input));
+    for(;;) {
+        if(input->size==CW_STDIN_LIMIT)n=read(fd,&extra,1);
+        else n=read(fd,input->data+input->size,CW_STDIN_LIMIT-input->size);
+#ifndef CW_PLAN9
+        if(n<0 && errno==EINTR)continue;
+#endif
+        if(n<0){free(input);return "stdin read failed";}
+        if(!n)break;
+        if(input->size==CW_STDIN_LIMIT){free(input);return "stdin exceeds 65536 bytes";}
+        input->size+=(uint32_t)n;
+    }
+    m->services->standard_input=input;
+    return NULL;
+}
+
+int cw_stdin_open(const CwServices *s) {
+    return s->standard_input && !(s->console_closed&CW_STDIN_CLOSED);
+}
+
+/* Decimal only. Reject truncation and overflow on both native and host builds. */
+uint32_t cw_stream_limit(const char *p) {
+    uint32_t n=0,digit;
+    for(;*p;p++){
+        if(*p<'0' || *p>'9')return 0;
+        digit=(uint32_t)(*p-'0');
+        if(n>(CW_STREAM_LIMIT-digit)/10)return 0;
+        n=10*n+digit;
+    }
+    return n;
+}
+
+const char *cw_stream_stdio(CwMachine *m,uint32_t limit) {
+    CwStdin *in;
+    int i;
+    if(!limit || limit>CW_STREAM_LIMIT || !can_attach_input(m))return "invalid stream attachment";
+    /* Validate before opening a provider or random source. A closed
+       standard descriptor must never be recycled into a guest stream. */
+    for(i=0;i<3;i++){
+#ifdef CW_PLAN9
+        Dir *d=dirfstat(i);
+        if(!d)return "missing standard descriptor";
+        free(d);
+#else
+        if(fcntl(i,F_GETFD)<0)return "missing standard descriptor";
+#endif
+    }
+    in=malloc(sizeof(*in));
+    if(!in)return "stream allocation failed";
+    memset(in,0,sizeof(*in));
+    in->stream_limit=limit;
+    m->services->standard_input=in;
+    return NULL;
+}
+
+/* A single transport read is enough for synchronous ReadFile. Never wait
+   for a full request or EOF while the producer is waiting for a response. */
+int cw_stdin_fill(CwStdin *in,uint32_t request) {
+    uint32_t left;
+    long n;
+    if(in->fault)return 0;
+    if(!in->stream_limit || !request || in->position<in->size || in->eof)return 1;
+    left=in->stream_limit-in->received;
+    if(request>CW_STDIN_LIMIT)request=CW_STDIN_LIMIT;
+    /* Probe one byte only if a new read is requested at the quota. */
+    if(request>left)request=left?left:1;
+    for(;;){
+        n=read(0,in->data,request);
+#ifndef CW_PLAN9
+        if(n<0 && errno==EINTR)continue;
+#endif
+        break;
+    }
+    if(n<0){in->fault="stream read failed";return 0;}
+    if(n && !left){in->fault="stream input limit";return 0;}
+    in->size=(uint32_t)n;
+    in->position=0;
+    in->received+=in->size;
+    if(!n)in->eof=1;
+    return 1;
+}
+
+uint32_t cw_console_limit(const CwServices *s) {
+    return s->standard_input && s->standard_input->stream_limit?CW_STREAM_LIMIT:CW_OUTPUT_LIMIT;
+}
+
+/* Only the private staging area reaches the descriptor. Short writes may
+   split a CRLF pair, so retry from the exact physical byte offset. */
+static int send_chunk(CwStdin *in,unsigned int index,const unsigned char *out,uint32_t n) {
+    uint32_t i;
+    long written;
+    for(i=0;i<n;){
+        written=write(index+1,out+i,n-i);
+#ifndef CW_PLAN9
+        if(written<0 && errno==EINTR)continue;
+#endif
+        if(written<=0){in->fault="stream write failed";return 5;}
+        i+=(uint32_t)written;
+        in->sent+=(uint32_t)written;
+    }
+    return 0;
+}
+
+/* Validate the complete translated call before publishing its first byte.
+   Live requests can exceed the staging buffer. Capture stays single-buffer. */
+int cw_console_write(CwServices *s,unsigned int index,const unsigned char *data,
+                     uint32_t n,int text,int newline) {
+    CwStdin *in=s->standard_input;
+    int live=in && in->stream_limit;
+    uint32_t bytes=n,i,pos,left;
+    unsigned char *out;
+    if(index>1 || !(s->launch.console_mask&(1U<<index)) || (s->console_closed&(1U<<index)))return 9;
+    if(live && in->fault)return 5;
+    if(n>cw_console_limit(s))return 28;
+    left=live?in->stream_limit-in->sent:CW_OUTPUT_LIMIT-s->output_bytes[0]-s->output_bytes[1];
+    if(newline)bytes+=text?2:1;
+    if(text && bytes<=left)for(i=0;i<n;i++)if(data[i]=='\n')bytes++;
+    if(bytes>left){
+        if(live)in->fault="stream output limit";
+        return 28;
+    }
+    out=s->output[index]+(live?0:s->output_bytes[index]);
+    i=0;
+    while(i<n || newline){
+        if(!text){
+            pos=n-i>CW_OUTPUT_LIMIT?CW_OUTPUT_LIMIT:n-i;
+            if(pos)memcpy(out,data+i,pos);
+            i+=pos;
+        }else{
+            pos=0;
+            while(i<n && pos<CW_OUTPUT_LIMIT){
+                if(data[i]=='\n'){
+                    if(pos+2>CW_OUTPUT_LIMIT)break;
+                    out[pos++]='\r';
+                }
+                out[pos++]=data[i++];
+            }
+        }
+        if(i==n && newline && pos+(text?2U:1U)<=CW_OUTPUT_LIMIT){
+            if(text)out[pos++]='\r';
+            out[pos++]='\n';
+            newline=0;
+        }
+        if(!live){s->output_bytes[index]+=pos;return 0;}
+        if(send_chunk(in,index,out,pos))return 5;
+    }
+    return 0;
+}
+
 static uint64_t failed(CwServices *s,uint32_t error,int create) { s->last_error=error;return create?UINT64_MAX:0; }
 static int overlap(const void *a,size_t an,const void *b,size_t bn) {
     uintptr_t x=(uintptr_t)a,y=(uintptr_t)b;
@@ -75,7 +243,7 @@ static CwFileHandle *handle(CwFileNamespace *ns,uint64_t token) {
 static void put(unsigned char *out,uint64_t value,unsigned int n) { unsigned int i;for(i=0;i<n;i++)out[i]=(unsigned char)(value>>(i*8)); }
 static uint64_t create_file(CwMachine *m,const uint64_t *a) {
     CwServices *s=m->services;CwFileNamespace *ns=namespace_for(m);uint16_t wide[CW_PATH_LIMIT+1];char path[CW_PATH_LIMIT+1];
-    uint32_t i,drive,access=0,share=(uint32_t)a[2],mode=(uint32_t)a[4],rights,error,notice=0,slot;
+    uint32_t i,drive,access=0,share=(uint32_t)a[2],mode=(uint32_t)a[4],rights,error,notice=0,slot,limit;
     uint64_t resource=0;
     if(!ns)return failed(s,5,1);
     if(((uint32_t)a[1]&~0xc0000000U) || share&~3U || a[3] || a[6] || ((uint32_t)a[5]!=0 && (uint32_t)a[5]!=0x80) || mode<1 || mode>5)return failed(s,87,1);
@@ -93,8 +261,10 @@ static uint64_t create_file(CwMachine *m,const uint64_t *a) {
     if(i==ns->mount_count)return failed(s,5,1);
     rights=ns->mounts[i].rights;
     if((access&~rights&3U) || (!access && !(rights&CW_GRANT_METADATA)) || ((mode==2 || mode==5) && !(rights&CW_GRANT_WRITE)))return failed(s,5,1);
-    for(slot=0;slot<CW_FILE_HANDLES;slot++)if(!ns->handles[slot].token)break;
-    if(slot==CW_FILE_HANDLES || ns->serial==UINT32_MAX)return failed(s,4,1);
+    /* Keep the combined standard stream and provider handle limit at 32. */
+    limit=CW_FILE_HANDLES-(s->standard_input?1U:0U);
+    for(slot=0;slot<limit;slot++)if(!ns->handles[slot].token)break;
+    if(slot==limit || ns->serial==UINT32_MAX)return failed(s,4,1);
     error=ns->ops->open(ns->context,i,path,access,share,mode,rights,&resource,&notice);
     if(error)return failed(s,error,1);
     ns->handles[slot].token=UINT64_C(0x0200000000000000)|((uint64_t)++ns->serial<<8)|slot;
@@ -131,6 +301,22 @@ uint64_t cw_file_call(CwMachine *m,unsigned int id,const uint64_t *a) {
     if(id==CW_READ_FILE || id==CW_WRITE_FILE) {
         count=cw_memory(m,a[3],4,CW_W);if(!count)return failed(s,a[3]?998:87,0);
         put(count,0,4);
+    }
+    if(a[0]==CW_STDIN_HANDLE) {
+        CwStdin *in=s->standard_input;
+        if(!cw_stdin_open(s))return failed(s,6,0);
+        if(id==CW_CLOSE_HANDLE){s->console_closed|=CW_STDIN_CLOSED;return 1;}
+        if(id==CW_WRITE_FILE)return failed(s,5,0);
+        if(id!=CW_READ_FILE || a[4])return failed(s,50,0);
+        if(n>(in->stream_limit?CW_STREAM_LIMIT:CW_STDIN_LIMIT))return failed(s,87,0);
+        if(n && !(buffer=cw_memory(m,a[1],n,CW_W)))return failed(s,998,0);
+        if(!cw_stdin_fill(in,n))return failed(s,1117,0);
+        actual=in->size-in->position;
+        if(actual>n)actual=n;
+        if(actual)memcpy(buffer,in->data+in->position,actual);
+        in->position+=actual;
+        put(count,actual,4);
+        return 1;
     }
     h=handle(ns,a[0]);if(!h)return failed(s,6,0);
     if(id==CW_CLOSE_HANDLE) {

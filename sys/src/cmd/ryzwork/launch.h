@@ -6,6 +6,7 @@ struct CorePlan {
 	char path[WorkPath+2];
 	char *display, *dir, *alias, *file, *libs, *pages, *key, *value;
 	Dependencies *objects;
+	int input, stream;
 	int argc;
 	char **argv;
 };
@@ -47,6 +48,27 @@ corename(char *s, int env)
 	return 1;
 }
 
+/* The Windows service reserves one of its 256 UTF-16 units for NUL. */
+static int
+corevalue(char *value)
+{
+	const unsigned char *p, *end;
+	int scalar, units;
+
+	p = (const unsigned char*)value;
+	end = p+strlen(value);
+	units = 0;
+	while(p < end){
+		scalar = compact_utf8_next(&p, end);
+		if(scalar < 0)
+			return 0;
+		units += scalar > 0xffff ? 2 : 1;
+		if(units >= 256)
+			return 0;
+	}
+	return 1;
+}
+
 static char*
 coreparse(CorePlan *p, int argc, char **argv)
 {
@@ -65,6 +87,11 @@ coreparse(CorePlan *p, int argc, char **argv)
 			if(p->display)
 				return "choose one display mode";
 			p->display = !strcmp(s, "--gui") ? "auto" : s+2;
+		}else if(!strcmp(s, "--stdin") || !strcmp(s, "--stream")){
+			if(p->input || p->stream)
+				return "choose one input mode";
+			p->stream = !strcmp(s, "--stream");
+			p->input = !p->stream;
 		}else if(!strcmp(s, "--read-dir")){
 			if(p->dir || ++i >= argc)
 				return "expected one --read-dir DIR";
@@ -85,11 +112,8 @@ coreparse(CorePlan *p, int argc, char **argv)
 				return "expected one --env NAME VALUE";
 			p->key = argv[++i];
 			p->value = argv[++i];
-			if(!corename(p->key, 1) || strlen(p->value) >= 256)
+			if(!corename(p->key, 1) || !corevalue(p->value))
 				return "invalid Windows environment entry";
-			for(v=p->value; *v; v++)
-				if((unsigned char)*v >= 128)
-					return "expected ASCII environment value";
 		}else if(!strcmp(s, "--paged")){
 			if(p->pages || ++i >= argc)
 				return "expected one --paged MIB";
@@ -134,6 +158,14 @@ corecheck(CorePlan *p, char *requested)
 	}
 	if(p->display && strcmp(w->cpu, "amd64"))
 		return "display requires AMD64";
+	if(p->stream && strcmp(target, "macos") && strcmp(target, "windows"))
+		return "--stream requires Windows or macOS";
+	if(p->input || p->stream){
+		if(p->display || p->libs || p->dir || p->file || p->key)
+			return "redirected input requires a standalone terminal application";
+		if(!strcmp(target, "linux") && !p->pages)
+			p->pages = "16";
+	}
 	if(p->pages){
 		if(strcmp(target, "linux") || p->display || p->libs || p->dir || p->file || p->key)
 			return "paging requires a standalone static Linux image";
@@ -175,7 +207,7 @@ corevector(CorePlan *p, char ***result)
 {
 	static char mountarg[WorkPath+16], libarg[MaxGrants][WorkPath+DepLen+8];
 	char **v, *target, *name;
-	int n, i;
+	int n, i, redirected;
 	unsigned j;
 
 	if(p->argc > 4096)
@@ -193,7 +225,7 @@ corevector(CorePlan *p, char ***result)
 		v[n++] = "/amd64/bin/compact-linux";
 		if(p->display)v[n++] = "-G";
 		if(p->pages){
-			v[n++] = "--paged";
+			v[n++] = p->input ? "--paged-stdin" : "--paged";
 			v[n++] = p->pages;
 		}else{
 			v[n++] = "--drive";
@@ -221,9 +253,16 @@ corevector(CorePlan *p, char ***result)
 				}
 		}
 	}else if(!strcmp(target, "windows")){
+		redirected = p->input || p->stream;
 		v[n++] = "/amd64/bin/compact-windows";
 		if(p->display)v[n++] = "-G";
 		v[n++] = "-stdio";
+		if(p->input)v[n++] = "-stdin";
+		if(p->stream){
+			v[n++] = "-stream";
+			v[n++] = "1048576";
+		}
+		if(!strcmp(p->image.mode, "sections"))v[n++] = "-sections";
 		if(p->dir){
 			v[n++] = "-r";
 			v[n++] = p->dir;
@@ -237,23 +276,23 @@ corevector(CorePlan *p, char ***result)
 		}
 		v[n++] = "-P";
 		v[n++] = "trace";
-		if(p->key || p->display){
+		if(p->key || p->display || redirected){
 			v[n++] = "-b";
 			v[n++] = "16777216";
 		}
 		v[n++] = "-a";
-		v[n++] = p->key ? "0x9fff887f" : "0x09880008";
+		v[n++] = redirected ? "0x9fff881b" : p->key ? "0x9fff887f" : "0x09880008";
 		v[n++] = "-A";
-		v[n++] = p->key ? "0xfffffffe" : "0x23f03c00";
+		v[n++] = (p->key || redirected) ? "0xfffffffe" : "0x23f03c00";
 		v[n++] = "-g";
-		v[n++] = p->key ? "2:0xffffffff" : "2:0x1400041f";
+		v[n++] = (p->key || redirected) ? "2:0xffffffff" : "2:0x1400041f";
 		v[n++] = "-g";
-		v[n++] = p->key ? "3:0x01ffffff" : "3:0x01e00000";
+		v[n++] = redirected ? "3:0x011fffff" : p->key ? "3:0x01ffffff" : "3:0x01e00000";
 		v[n++] = "-argv";
 	}else if(!strcmp(target, "macos")){
 		v[n++] = "/amd64/bin/compact-macos-m8";
 		if(p->display)v[n++] = "-G";
-		v[n++] = "--run";
+		v[n++] = p->stream ? "--stream" : p->input ? "--stdin" : "--run";
 		if(p->file){
 			v[n++] = "--read-only";
 			v[n++] = p->alias;
@@ -307,10 +346,11 @@ corelaunch(int argc, char **argv, int preview)
 		return err;
 	if(preview){
 		/* Only fixed tokens, validated numbers and counts. No paths or argv. */
-		workprint("core=1 target=%s format=%s cpu=%s mode=%s display=%s read=%s libs=%d env=%d paged_mib=%s args=%d check=header\n",
+		workprint("core=1 target=%s format=%s cpu=%s mode=%s display=%s read=%s libs=%d env=%d paged_mib=%s%s args=%d check=header\n",
 			p.image.target, p.image.format, p.image.cpu, p.image.mode,
 			p.display ? p.display : "off", p.dir ? "dir" : p.file ? "file" : "none",
-			p.objects ? (int)p.objects->n : 0, p.key != 0, p.pages ? p.pages : "0", p.argc);
+			p.objects ? (int)p.objects->n : 0, p.key != 0, p.pages ? p.pages : "0",
+			p.stream ? " stream=1048576" : p.input ? " stdin=65536" : "", p.argc);
 		free(v);
 		return 0;
 	}

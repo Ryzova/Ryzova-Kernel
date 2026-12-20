@@ -210,7 +210,8 @@ launch(char **argv)
 void
 main(int argc,char **argv)
 {
-    int n,closed=0,failed;
+    int n,closed=0;
+    char reason[100];
     uint len,ev,total=0;
     Waitmsg *msg;
 
@@ -238,10 +239,14 @@ main(int argc,char **argv)
         free(msg);
     }
     child=-1;
-    failed=msg->msg[0]!=0;
+    /* Only printable status text reaches the terminal. */
+    for(n=0;n<sizeof reason-1 && msg->msg[n];n++)
+        reason[n]=msg->msg[n]>=32 && msg->msg[n]<127?msg->msg[n]:'?';
+    reason[n]=0;
     free(msg);
     cleanup();
-    if(failed || !surface.frames)sysfatal("application stopped or missing W10 display call");
+    if(reason[0])sysfatal("GUI application stopped after %ud frames: %s",surface.frames,reason);
+    if(!surface.frames)sysfatal("application sent no display frames");
     if(mode==Capture){
         print("P6\n%d %d\n255\n",surface.width,surface.height);
         if(!writeall(1,surface.rgb,surface.width*surface.height*3))sysfatal("capture: %r");

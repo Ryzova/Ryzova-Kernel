@@ -46,7 +46,16 @@ static int timer_advance(Jobs *jobs)
     for(i=0;i<RYZ_JOB_TASKS;i++){
         Task *t=&jobs->tasks[i],*owner=t->leader?t->leader:t;if(t->state==FREE || t->state==ZOMBIE)continue;
         if(t->state==RUN && owner->alarm_deadline && (!found || owner->alarm_deadline<next)){next=owner->alarm_deadline;found=1;}
-        if(t->state==RUN && t->poll_active && (!found || t->poll_deadline<next)){next=t->poll_deadline;found=1;}
+        /* An unwatched periodic timer must never keep a deadlocked job alive.
+         * The scheduler charges one tick even on the last blocked attempt. */
+        if(t->state==RUN && t->blocked && t->process.timerfd_wake){
+            if(t->process.timerfd_wake<=jobs->world.clock)return 1;
+            if(!found || t->process.timerfd_wake<next){next=t->process.timerfd_wake;found=1;}
+        }
+        if(t->state==RUN && t->poll_active){
+            if(t->blocked && t->poll_deadline<=jobs->world.clock)return 1;
+            if(!found || t->poll_deadline<next){next=t->poll_deadline;found=1;}
+        }
         if(t->state==RUN && t->futex_waiting && t->futex_deadline && (!found || t->futex_deadline<next)){next=t->futex_deadline;found=1;}
         if(t->state==RUN && t->sleep_kind && t->sleep_deadline && (!found || t->sleep_deadline<next)){next=t->sleep_deadline;found=1;}
     }

@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Source this file in rc after loading /rc/lib/ryz-env.
+@{
+	rfork e || exit environment
+	scratch=/tmp/tos1-t3-^$pid
+	mkdir $scratch && cd $scratch || exit setup
+	home=$scratch
+	ryz env native || exit profile
+	ryz cmd 'create folder "Project A"' || exit create
+	ryz cmd 'show all files' >list && grep '^Project A$' list >/dev/null || exit list
+	ryz cmd 'go to "Project A"' || exit navigate
+	echo original >notes
+	ryz cmd 'copy notes to "My Copy"' || exit copy
+	echo changed >notes
+	if(ryz cmd 'copy notes to "My Copy"' >[2]copy.err) exit overwrite
+	test -s copy.err && grep '^original$' 'My Copy' >/dev/null || exit content
+	ryz cmd 'use windows commands' || exit workflow
+	ryz cmd 'set build target to linux' || exit target
+	ryz cmd 'save workspace david' || exit save
+	cd $scratch && ryz env macos || exit reset
+	ryz cmd 'find file "My Copy"' >matches || exit find
+	grep '^Project A/My Copy$' matches >/dev/null || exit match
+	if(ryz cmd 'swich to david' >[2]hint) exit autocorrect
+	grep 'Did you mean' hint >/dev/null && ~ $ryzworkflow macos && ~ $ryzenv macos || exit hint
+	ryz cmd 'explain last error' >why && test -s why || exit explain
+	ryz cmd 'switch to david' && ~ $ryzworkflow windows && ~ $ryzenv linux || exit restore
+	ryz cmd 'type "My Copy"' >readback && cmp 'My Copy' readback || exit dialect
+	cd /tmp && rm -r $scratch || exit cleanup
+	echo TOS1_T3_COMMANDS_OK
+}

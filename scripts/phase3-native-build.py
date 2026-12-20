@@ -73,7 +73,11 @@ preflight.write_text(json.dumps({
 if blocker:
     print(f"C3 BLOCKED: {blocker} Continuing only through native build verification.", flush=True)
 
-subprocess.run(["tar", "--format=ustar", "--transform=s,^ryzova/compat/linux,sys/src/cmd/compact-linux,", "--transform=s,^ryzova/compat/macos/universal.h$,sys/src/cmd/ryzwork/universal.h,", "-czf", str(ARCHIVE), "-C", str(ROOT), "sys/src/9", "sys/include", "amd64/include", "arm64/include", "sys/src/cmd/aux/kbdfs", "sys/src/cmd/nusb", "sys/src/cmd/ryzpkg", "sys/src/cmd/ryzsvc", "sys/src/cmd/ryzctl", "sys/src/cmd/ryzline", "sys/src/libdraw", "sys/src/cmd/ryzgui", "sys/src/cmd/ryzwork", "ryzova/compat/macos/universal.h", "rc/lib/ryz-run-package", "rc/bin/ryzrestore", "ryzova/compat/linux", "rc/lib/rcmain", "rc/lib/ryz-env", "rc/lib/ryz-translate.awk"], check=True)
+# Reuse the same bounded plist and directory resolver as compact-macos-m8.
+work_sources = ["ryzova/compat/macos/" + name for name in (
+    "universal.h", "bundle.c", "bundle_native.c", "bundle.h", "bundle_xml.h",
+    "bundle_text.h", "bundle_utf8.h", "bundle_binary.h")]
+subprocess.run(["tar", "--format=ustar", "--transform=s,^ryzova/compat/linux,sys/src/cmd/compact-linux,", "--transform=s,^ryzova/compat/macos/,sys/src/cmd/ryzwork/,", "-czf", str(ARCHIVE), "-C", str(ROOT), "sys/src/9", "sys/include", "amd64/include", "arm64/include", "sys/src/cmd/aux/kbdfs", "sys/src/cmd/nusb", "sys/src/cmd/ryzpkg", "sys/src/cmd/ryzsvc", "sys/src/cmd/ryzctl", "sys/src/cmd/ryzline", "sys/src/libdraw", "sys/src/cmd/ryzgui", "sys/src/cmd/ryzwork", *work_sources, "rc/lib/ryz-run-package", "rc/bin/ryzrestore", "ryzova/compat/linux", "rc/lib/rcmain", "rc/lib/ryz-env", "rc/lib/ryz-translate.awk"], check=True)
 archive_hash = subprocess.check_output(["sha256sum", str(ARCHIVE)], text=True).split()[0]
 (OUT / "source-provenance.txt").write_text(
     f"Ryzova source commit: {SOURCE_SHA}\nKernel and nusb source archive sha256: {archive_hash}\n"

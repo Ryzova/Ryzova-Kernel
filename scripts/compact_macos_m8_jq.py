@@ -5,6 +5,7 @@ import hashlib
 import json
 import platform
 from pathlib import Path
+import plistlib
 import struct
 import subprocess
 import tempfile
@@ -18,6 +19,24 @@ TARGETS = {
 CASES = {
     'version': (['--version'], VERSION_STDOUT),
     'query': (QUERY_ARGS, QUERY_STDOUT),
+}
+STDIN_CASES = {
+    # argv, exact input, exit status, stdout, stderr
+    'query': (QUERY_ARGS[:-1], INPUT, 0, QUERY_STDOUT, b''),
+    'items': (['-c', '.items'], INPUT, 0, b'[2,3,5]\n', b''),
+    'sum': (['-c', 'add'], b'[2,3,5]\n', 0, b'10\n', b''),
+    'empty': (['-c', '.'], b'', 0, b'', b''),
+    'many': (['-c', '.', '-'], b'12\n13\n14', 0, b'12\n13\n14\n', b''),
+    'invalid': (['-c', '.'], b'{"a":', 5, b'',
+                b'jq: parse error: Unfinished JSON term at EOF at line 1, column 5\n'),
+}
+STREAM_ARGS = ['--unbuffered', '-c', '.']
+STREAM_LINE = b'"'+b'xy'*256+b'"\n'
+STREAM_CASES = {
+    'dialog': (STREAM_ARGS, b'6\n7\n', 0, b'6\n7\n', b''),
+    'large': (STREAM_ARGS, b' '*69632+STREAM_LINE, 0, STREAM_LINE, b''),
+    'partial': (STREAM_ARGS, b'1\n{"a":', 5, b'1\n',
+                b'jq: parse error: Unfinished JSON term at EOF at line 2, column 5\n'),
 }
 TOOLS = {'load-commands': ['otool', '-l'], 'libraries': ['otool', '-L'], 'imports': ['nm', '-m', '-u']}
 
@@ -48,6 +67,63 @@ def expected_cases():
                        input_unchanged=True) for name, (argv, stdout) in CASES.items()}
 
 
+def expected_stdin(cases=STDIN_CASES):
+    return {name: dict(argv=argv, stdin_sha256=sha256(data), exit_code=status,
+                       stdout_hex=out.hex(), stderr_hex=err.hex())
+            for name, (argv, data, status, out, err) in cases.items()}
+
+
+M4_EXECUTABLE = 'සිංහල 42'
+
+
+def bundle_metadata(arch, executable='Engine 42'):
+    return {'CFBundleName': 'Signal & පරීක්ෂණය 🧭', 'ReferenceHost': arch,
+            'Options': [True, 42, {'CFBundleExecutable': 'decoy'}, bytes(256)],
+            'CFBundleExecutable': executable}
+
+
+def verified_plist(arch, data, digest, executable='Engine 42'):
+    if (len(data) > 65536 or not data.startswith(b'bplist00') or sha256(data) != digest or
+            plistlib.loads(data) != bundle_metadata(arch, executable)):
+        raise ValueError(f'{arch}: binary Info.plist reference mismatch')
+    return data
+
+
+# Reference key, executable, native file prefix, serial marker, input.
+PROBES = {
+    'fd_probe': ('fd-probe', 'm7', 'TOS1_M7', b'Ryzova7\n'),
+    'event_probe': ('event-probe', 'kq8', 'TOS1_M8', b'Ryzova8\n'),
+}
+
+
+def probe_source(key):
+    return Path(__file__).with_name('compact_macos_m8_'+key.removesuffix('_probe')+'.c')
+
+
+def capture_probe(arch, out, key):
+    """Compile a small Darwin CLI, then keep the original reference executable."""
+    name, _, _, payload = PROBES[key]
+    path = (out/name).resolve()
+    subprocess.run(['clang', '-arch', arch, '-mmacosx-version-min=13.0', '-Os', '-fno-builtin',
+                    '-fno-stack-protector', '-fno-vectorize', '-fno-slp-vectorize',
+                    '-Wall', '-Wextra', '-Werror', probe_source(key), '-o', path], check=True, timeout=60)
+    image = path.read_bytes()
+    run = subprocess.run([path], input=payload, capture_output=True, timeout=10)
+    evidence = dict(sha256=sha256(image), source_sha256=sha256(probe_source(key).read_bytes()),
+                    exit_code=run.returncode, stdout_hex=run.stdout.hex(), stderr_hex=run.stderr.hex())
+    verify_probe(arch, key, image, evidence)
+    return evidence
+
+
+def verify_probe(arch, key, image, evidence):
+    payload = PROBES[key][3]
+    if (not 32<=len(image)<=4*1024*1024 or
+            struct.unpack_from('<II', image)!=(0xfeedfacf, TARGETS[arch][3]) or
+            evidence!=dict(sha256=sha256(image), source_sha256=sha256(probe_source(key).read_bytes()),
+                           exit_code=0, stdout_hex=payload.hex(), stderr_hex='')):
+        raise ValueError(f'{arch}: invalid {key} or result {evidence}')
+
+
 def capture(arch, out):
     if platform.system() != 'Darwin' or platform.machine() != arch:
         raise ValueError(f'{arch}: macOS reference host architecture mismatch')
@@ -68,14 +144,41 @@ def capture(arch, out):
                                stderr_hex=run.stderr.hex(), input_unchanged=path.read_bytes()==INPUT)
     if cases != expected_cases():
         raise ValueError(f'{arch}: macOS reference differs: {cases}')
+    streams = {}
+    live = {}
+    with tempfile.TemporaryDirectory() as work:
+        for case, (argv, data, _, _, _) in {**STDIN_CASES, **STREAM_CASES}.items():
+            run = subprocess.run([binary, *argv], cwd=work, env={'LC_ALL': 'C'},
+                                 input=data, capture_output=True, timeout=15)
+            results = live if case in STREAM_CASES else streams
+            results[case] = dict(argv=argv, stdin_sha256=sha256(data), exit_code=run.returncode,
+                                 stdout_hex=run.stdout.hex(), stderr_hex=run.stderr.hex())
+    if live != expected_stdin(STREAM_CASES):
+        raise ValueError(f'{arch}: macOS stream results differ: {live}')
+    if streams != expected_stdin():
+        raise ValueError(f'{arch}: macOS stdin results differ: {streams}')
     hashes = {}
     for name, tool in TOOLS.items():
         output = subprocess.check_output([*tool, binary], timeout=15)
         (out/f'{name}.txt').write_bytes(output)
         hashes[name] = sha256(output)
+    # Pass the actual Apple writer's bytes through to the rebooted guest.
+    plist_hashes = {}
+    for filename, executable, field in (
+            ('Info.plist', 'Engine 42', 'bundle_plist_sha256'),
+            ('Unicode.plist', M4_EXECUTABLE, 'unicode_plist_sha256')):
+        info = out/filename
+        info.write_bytes(plistlib.dumps(bundle_metadata(arch, executable)))
+        subprocess.run(['/usr/bin/plutil', '-convert', 'binary1', info], check=True, timeout=15)
+        data = info.read_bytes()
+        plist_hashes[field] = sha256(data)
+        verified_plist(arch, data, plist_hashes[field], executable)
     save_json(out/'reference.json', dict(schema='compact-macos-m8-jq-reference/v1',
               source_commit=source_head(), architecture=arch, platform=platform.platform(),
-              sha256=digest, input_sha256=sha256(INPUT), cases=cases, inventory_sha256=hashes))
+              sha256=digest, input_sha256=sha256(INPUT), cases=cases, inventory_sha256=hashes,
+              stdin_cases=streams, stream_cases=live,
+              **{key: capture_probe(arch, out, key) for key in PROBES},
+              **plist_hashes))
 
 
 def audit(references, runner, out, limits):
@@ -86,6 +189,8 @@ def audit(references, runner, out, limits):
         binary = directory/name
         verified_image(arch, binary.read_bytes())
         receipt = json.loads((directory/'reference.json').read_text())
+        for key, (probe_name, _, _, _) in PROBES.items():
+            verify_probe(arch, key, (directory/probe_name).read_bytes(), receipt[key])
         inventory = {key: (directory/f'{key}.txt').read_bytes() for key in TOOLS}
         expected = dict(schema='compact-macos-m8-jq-reference/v1', source_commit=commit,
                         architecture=arch, sha256=digest, input_sha256=sha256(INPUT),

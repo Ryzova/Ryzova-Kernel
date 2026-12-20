@@ -14,6 +14,12 @@
 #define CW_LOW_API_MASK UINT32_MAX
 #define CW_DYNAMIC_TLS_SLOTS 64U
 #define CW_OUTPUT_LIMIT 65536U
+#define CW_STDIN_LIMIT 65536U
+#define CW_STREAM_LIMIT (4U*1024U*1024U)
+/* Aggregate cost of bulk CRT memory operations above the normal call limit. */
+#define CW_STREAM_BULK_LIMIT (4U*CW_STREAM_LIMIT)
+#define CW_STDIN_HANDLE UINT64_C(0x10000)
+#define CW_STDIN_CLOSED 4U
 #define CW_HEAP_LIMIT (1024U*1024U)
 #define CW_TRACE_HEAP_LIMIT (4U*CW_HEAP_LIMIT)
 #define CW_HEAP_LIMIT_FOR(flags) ((flags)==CW_PROFILE_TRACE?CW_TRACE_HEAP_LIMIT:CW_HEAP_LIMIT)
@@ -59,6 +65,14 @@ typedef struct CwCrtStream {
     uint32_t mode,start,end,eof,error;
     unsigned char buffer[512];
 } CwCrtStream;
+/* Private launch state. In live mode data holds only the current read.
+   A zero stream_limit selects the original pre-execution snapshot. */
+typedef struct CwStdin {
+    uint32_t size, position;
+    uint32_t stream_limit, received, sent, eof, bulk_bytes;
+    const char *fault;
+    unsigned char data[CW_STDIN_LIMIT];
+} CwStdin;
 struct CwServices {
     CwLaunch launch;
     uint32_t last_error, output_bytes[2], calls[CW_API_COUNT];
@@ -101,7 +115,18 @@ struct CwServices {
     unsigned char crt_narrow_env[CW_ENV_COUNT][256];
     int32_t thread_priority;
     unsigned char crt_error_text[32];
+    CwStdin *standard_input;
 };
+/* Trusted pre-launch operation. On success the caller frees standard_input
+   after execution. The descriptor stays with the caller. */
+const char *cw_capture_stdin(CwMachine *,int);
+int cw_stdin_open(const CwServices *);
+/* Live stdio is opt-in and uses only the launcher's existing descriptors 0-2. */
+uint32_t cw_stream_limit(const char *);
+const char *cw_stream_stdio(CwMachine *,uint32_t);
+int cw_stdin_fill(CwStdin *,uint32_t);
+uint32_t cw_console_limit(const CwServices *);
+int cw_console_write(CwServices *,unsigned int,const unsigned char *,uint32_t,int,int);
 /* Zero-initialize services before first attach; a service belongs to one machine.
    Trusted launcher attaches explicit policy/backing, never host env/DLLs. */
 int cw_attach_services(CwMachine *,CwServices *,const CwLaunch *,unsigned char *,size_t);
@@ -109,6 +134,10 @@ int cw_api_id(const char *);
 const char *cw_api_name(unsigned int);
 uint64_t cw_api_token(unsigned int);
 const char *cw_api_module(unsigned int);
+/* Return 1 on success. Capacity includes the terminating UTF-16 zero. */
+int cw_launch_text(const char *text,uint16_t *out,size_t capacity);
+/* Command output must hold CW_COMMAND_UNITS. */
+int cw_launch_argv(uint16_t *out,int argc,char **argv);
 /* Exact supported import contracts; never load or forward to a host DLL. */
 int cw_api_module_id(const char *);
 int cw_api_module_matches(unsigned int,const char *);
@@ -128,5 +157,6 @@ int cw_sync_call(CwMachine *,unsigned int,const uint64_t *,uint64_t *);
 int cw_sync_handle_family(uint64_t);
 /* CPU dispatches only exact declared thunk tokens; every call consumes a step. */
 int cw_api_dispatch(CwMachine *);
+void cw_gui_attach(CwMachine *,const unsigned char *);
 unsigned char *cw_service_memory(CwMachine *,uint64_t,size_t,unsigned int);
 #endif

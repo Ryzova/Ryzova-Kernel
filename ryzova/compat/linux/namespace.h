@@ -5,9 +5,11 @@
 #include "portable.h"
 #define RYZ_NS_PATH_MAX 256U
 enum RyzLinuxNode {
+    /* Anonymous descriptors have no names in the guest filesystem. */
+    RYZ_NS_EVENTFD=32, RYZ_NS_TIMERFD, RYZ_NS_EPOLL,
     RYZ_NS_NONE = 0, RYZ_NS_DEV_NULL, RYZ_NS_DEV_ZERO,
     RYZ_NS_PROC_SELF, RYZ_NS_TMP, RYZ_NS_INPUT, RYZ_NS_OUTPUT, RYZ_NS_ROOT,
-    RYZ_NS_STDIN, RYZ_NS_STDOUT, RYZ_NS_STDERR, RYZ_NS_PIPE, RYZ_NS_EXEC, RYZ_NS_VFS, RYZ_NS_SOCKET, RYZ_NS_RESOURCE
+    RYZ_NS_STDIN, RYZ_NS_STDOUT, RYZ_NS_STDERR, RYZ_NS_PIPE, RYZ_NS_EXEC, RYZ_NS_VFS, RYZ_NS_SOCKET, RYZ_NS_RESOURCE, RYZ_NS_TTY
 };
 typedef struct RyzLinuxNamespace {
     uint32_t pid, uid, gid, namespace_id;

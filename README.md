@@ -6,6 +6,13 @@
 
 Ryzova Kernel is an **experimental, terminal-first operating system and developer platform derived from 9front/Plan 9**, developed in Sri Lanka. It explores a single computing workspace across operating system environments, using Plan 9 namespaces, 9P and Ryzova's own bounded Compact application runtimes.
 
+See [TOS V1 Core K1.1–K1.3](docs/TOS1-INTEGRATION.md) for saved workspaces,
+automatic PE and .app routing, and a Linux → Windows → macOS terminal pipeline.
+
+Launch a supported GUI program from the terminal with `ryz gui ./app`.
+See the [W11 native API compatibility matrix](docs/WORK-W11.md) and
+[W10 display SDK](docs/WORK-W10.md).
+
 Why should the operating system you use determine what you can create?
 
 The project began with the difficulty of developing across Windows, Linux and macOS from one PC. The aim is not to replace every operating system, but to reduce the barriers between them and build an extensible foundation for independent systems developers.

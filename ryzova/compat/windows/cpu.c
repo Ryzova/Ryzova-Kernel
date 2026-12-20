@@ -428,7 +428,7 @@ static int packed_integer(Decode *d,unsigned int op,unsigned int reg,Operand o) 
 
 static int tick(CwMachine *m,int windows_bootstrap) {
     Decode d;Operand o,q;unsigned int op,n,reg=0,group=0,prefixes=0;
-    uint64_t a,b,v,target=0;int jump=0;
+    uint64_t a,b,v,target=0;int jump=0,notrack=0;
     d.rex=d.prefix=d.gs=d.addr32=d.locked=0;d.error=0;d.m=m;d.start=d.cur=m->ip;
     /* Validate the maximum x86 instruction span once per tick. The pointer
        expires with this decode, before any subsequent instruction or API. */
@@ -436,6 +436,16 @@ static int tick(CwMachine *m,int windows_bootstrap) {
     /* d.code already covers all 15 bytes when non-null. */
     if(d.code){op=d.code[0];d.cur++;}
     else op=(unsigned int)fetch(&d,1);
+    /* GCC emits NOTRACK for switch tables. The Windows interpreter has
+       no CET state. Only accept 3e [REX] ff /2 or /4 here, then use the
+       regular indirect branch path. Keep the shared single step unchanged. */
+    if(windows_bootstrap && op==0x3e){
+        notrack=1;
+        op=NEXT_BYTE(&d);
+        if(op>=0x40 && op<=0x4f){d.rex=op;op=NEXT_BYTE(&d);}
+        if(d.error)return d.error;
+        if(op!=0xff)return CW_OPCODE;
+    }
     while((op>=0x40 && op<=0x4f) || op==0x66 || op==0xf2 || op==0xf3 || op==0x65 || op==0x67 || op==0x2e || op==0xf0) {
         if(++prefixes>14){d.error=CW_OPCODE;break;}
         if(op>=0x40 && op<=0x4f){if(d.rex){d.error=CW_OPCODE;break;}d.rex=op;}
@@ -608,7 +618,24 @@ static int tick(CwMachine *m,int windows_bootstrap) {
         m->flags=(m->flags&~(uint64_t)CF)|a;
         put(&d,o,1,v);
     }
-    else if(op==0xff){o=operand(&d,&reg,&group,n);if(group==2 || group==4 || group==6){if(d.prefix)return CW_OPCODE;v=get(&d,o,8);if(group==6)push(&d,v);else {if(group==2)push(&d,d.cur);jump=1;target=v;}}else if(group<2){a=m->flags&CF;v=alu(&d,group?5:0,get(&d,o,n),1,n);m->flags=(m->flags&~(uint64_t)CF)|a;put(&d,o,n,v);}else return CW_OPCODE;}
+    else if(op==0xff){
+        o=operand(&d,&reg,&group,n);
+        if(notrack){
+            if(d.error)return d.error;
+            if(group!=2 && group!=4)return CW_OPCODE;
+        }
+        if(group==2 || group==4 || group==6){
+            if(d.prefix)return CW_OPCODE;
+            v=get(&d,o,8);
+            if(group==6)push(&d,v);
+            else {if(group==2)push(&d,d.cur);jump=1;target=v;}
+        }else if(group<2){
+            a=m->flags&CF;
+            v=alu(&d,group?5:0,get(&d,o,n),1,n);
+            m->flags=(m->flags&~(uint64_t)CF)|a;
+            put(&d,o,n,v);
+        }else return CW_OPCODE;
+    }
     else if(op==0xd9){
         if(d.prefix || d.rex&8)return CW_OPCODE;
         o=operand(&d,&reg,&group,2);
@@ -624,6 +651,13 @@ static int tick(CwMachine *m,int windows_bootstrap) {
     else if(op==0x0f){
         unsigned int second=(unsigned int)fetch(&d,1);
         if(d.locked && second!=0xb0 && second!=0xb1 && second!=0xab && second!=0xb3 && second!=0xbb && second!=0xba)return CW_OPCODE;
+        /* Exact ENDBR64 encoding in the Windows interpreter, which does
+           not enable CET. Preserve flags and the shared single-step profile. */
+        if(windows_bootstrap && prefixes==1 && d.prefix==0xf3 && second==0x1e){
+            if(fetch(&d,1)!=0xfa)return d.error?d.error:CW_OPCODE;
+            m->ip=d.cur;
+            return CW_OK;
+        }
         if(d.prefix==0xf3 && second!=0x6f && second!=0x7f && second!=0x7e && second!=0xe6)return CW_OPCODE;
         if(d.prefix==0xf2){
             if(second!=0x10 && second!=0x11 && second!=0x2a && second!=0x2c &&

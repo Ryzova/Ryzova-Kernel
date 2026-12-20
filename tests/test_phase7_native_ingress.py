@@ -146,13 +146,27 @@ class NativeIngressFailureAndQuotaTests(unittest.TestCase):
 
     def test_upstream_outage_fails_closed_and_fresh_session_recovers(self):
         with Ephemeral9PTLSFixture(b"recovery-proof") as f:
+            def wait_for_gateway_idle():
+                # The gateway records a frame after sending the reply. Wait
+                # for its handler to finish before comparing session totals.
+                deadline = time.monotonic() + 3
+                while True:
+                    with f.gateway.metrics_lock:
+                        if f.gateway.active_sessions == 0:
+                            return
+                    if time.monotonic() >= deadline:
+                        self.fail("gateway session did not finish")
+                    time.sleep(0.01)
+
             self.assertEqual(self.remote_read(f), b"recovery-proof")
+            wait_for_gateway_idle()
             forwarded = f.gateway.forwarded_frames
             original_port = f.gateway.upstream_port
             f.gateway.upstream_port = 0  # Simulate an unreachable TLS peer.
             try:
                 with self.assertRaises((BridgeDenied, OSError)):
                     self.remote_read(f)
+                wait_for_gateway_idle()
                 self.assertEqual(f.gateway.forwarded_frames, forwarded)
             finally:
                 f.gateway.upstream_port = original_port

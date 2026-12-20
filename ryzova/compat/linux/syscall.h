@@ -4,8 +4,10 @@
 #define RYZOVA_LINUX_SYSCALL_H
 #include "portable.h"
 #include "namespace.h"
+#include "terminal.h"
 
 #define RYZ_LINUX_FD_MAX 16U
+#define RYZ_EPOLL_WAIT(n) ((n)==232 || (n)==281)
 #define RYZ_LINUX_IO_MAX 65536U
 typedef struct RyzLinuxRegs {
     uint64_t rax, rdi, rsi, rdx, r10, r8, r9;
@@ -39,7 +41,15 @@ typedef struct RyzLinuxPipe {
 } RyzLinuxPipe;
 typedef struct RyzLinuxDescription {
     RyzLinuxFD fd;unsigned int refs;int used;
+    /* State belongs to the open description, shared by dup and fork. */
+    uint64_t counter,deadline,interval;
+    unsigned int semaphore,cursor;
 } RyzLinuxDescription;
+#define RYZ_WORLD_WATCHES 64U
+typedef struct RyzLinuxWatch {
+    unsigned int owner,target,fd,events,disabled;
+    uint64_t data;
+} RyzLinuxWatch;
 typedef struct RyzLinuxExec {
     const char *path;
     const unsigned char *image;
@@ -112,6 +122,8 @@ typedef struct RyzLinuxWorld {
     unsigned int memory_barriers[8];
     RyzLinuxDescription descriptions[RYZ_WORLD_DESCRIPTIONS];
     RyzLinuxPipe pipes[RYZ_WORLD_PIPES];
+    RyzLinuxWatch watches[RYZ_WORLD_WATCHES];
+    unsigned int watch_count;
     RyzLinuxSocket sockets[RYZ_NET_SOCKETS];
     uint64_t network_bytes;
     const RyzNetworkResources *network;
@@ -119,6 +131,7 @@ typedef struct RyzLinuxWorld {
     unsigned int network_waits,network_failed,network_busy[RYZ_NETWORK_GRANTS];
     unsigned int next_port;
     uint64_t output_bytes,pipe_bytes;
+    RyzTerminal *terminal;
     const RyzLinuxExec *execs;
     size_t exec_count;
 } RyzLinuxWorld;
@@ -146,6 +159,7 @@ typedef struct RyzLinuxProcess {
     RyzLinuxJobCall job_call;
     void *job_context;
     uint64_t signal_mask,generated_signals;
+    uint64_t timerfd_wake; /* Earliest timer requested by this blocked operation. */
     unsigned char signal_actions[64][32];
     RyzLinuxFiles *files;
     RyzLinuxMemoryWrite memory_write, memory_read;
@@ -156,6 +170,7 @@ typedef struct RyzLinuxProcess {
 } RyzLinuxProcess;
 
 #define RYZ_TICK(w) ((w)->clock==UINT64_MAX?UINT64_MAX:++(w)->clock)
+void ryz_linux_uname(unsigned char *);
 int64_t ryz_world_random(RyzLinuxWorld *,unsigned char *,size_t);
 #define RYZ_ACTION(p,i) ((p)->action_owner?(p)->action_owner->signal_actions[(i)]:(p)->signal_actions[(i)])
 
@@ -165,6 +180,8 @@ int ryz_linux_process_init(RyzLinuxProcess *p, uint32_t namespace_id,
     unsigned char *guest_bytes, size_t guest_size,
     RyzLinuxWrite write_output, void *write_context);
 
+void ryz_terminal_init(RyzTerminal *,const RyzTerminalPort *);
+int ryz_terminal_pump(RyzLinuxProcess *,int);
 int ryz_network_budget(RyzLinuxWorld *);
 int ryz_network_idle(RyzLinuxWorld *);
 /* Resolve guest namespace paths, following at most 40 symbolic links. */

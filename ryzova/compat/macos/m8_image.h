@@ -22,7 +22,7 @@ struct Mac8Image {
     unsigned int bss, bss_bytes;
     unsigned int names[Mac8Imports]; /* Offsets in the original image. */
     Mac8Segment segments[Mac8Segments];
-    unsigned char system_import[Mac8Imports]; /* Eligible for the guest libSystem ABI. */
+    unsigned char system_import[Mac8Imports]; /* 1 system, 2 Cocoa, 3 ObjC, 0 unresolved. */
 };
 
 /* All spans and fixups are validated before any output is modified. The
@@ -36,6 +36,10 @@ int mac8_load(const unsigned char *, unsigned int, unsigned char *,
 typedef unsigned long long (*Mac8Bind)(const char *);
 int mac8_load_bound(const unsigned char *, unsigned int, unsigned char *,
                     unsigned int, Mac8Image *, Mac8Bind);
+
+/* The graphics profile admits classic Intel dyld streams only. */
+int mac8_load_profile(const unsigned char *, unsigned int, unsigned char *,
+                       unsigned int, Mac8Image *, Mac8Bind, Mac8Bind);
 
 /* A span must fit entirely in one segment with the requested guest rights. */
 int mac8_access(const Mac8Image *, unsigned long long, unsigned int, unsigned int);

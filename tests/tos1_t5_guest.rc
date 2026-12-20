@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Source in rc after loading /rc/lib/ryz-env.
+@{
+	rfork e || exit environment
+	scratch=/tmp/tos1-t5-^$pid
+	mkdir $scratch && cd $scratch || exit setup
+	home=$scratch
+	ryz env native && echo example >notes.txt || exit data
+	ryz cmd 'how do I read a file?' >hint && grep '^Try read file notes.txt$' hint >/dev/null || exit hint
+	ryz cmd 'read file notes.txt' >data && cmp notes.txt data || exit readback
+	ryz cmd 'explain copy notes.txt to backup' >why && ! test -e backup || exit copy
+	grep 'without replacing' why >/dev/null || exit why
+	ryz cmd 'explain save workspace David' >why && ! test -e .ryz-work || exit save
+	ryz cmd 'explain use windows commands' >why && ~ $ryzworkflow native || exit workflow
+	ryz env trans windows linux && ryz cmd 'how can I read a file?' >hint || exit windows
+	grep '^Try type notes.txt$' hint >/dev/null || exit dialect
+	ryz env linux && ryz cmd 'explain cat <missing | cat >notes.txt' >why || exit pipe
+	grep 'Pipe' why >/dev/null && cmp notes.txt data || exit output
+	if(ryz cmd 'explain cat notes.txt |' >bad >[2]err) exit invalid
+	test -s err && ! test -s bad || exit partial
+	cd /tmp && rm -r $scratch || exit cleanup
+	echo TOS1_T5_GUIDE_OK
+}

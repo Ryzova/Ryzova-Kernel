@@ -1,9 +1,74 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Move the entry code of the static saved-IDs fixture without padding RAM."""
+import hashlib
+import plistlib
 import struct
 from pathlib import Path
 from work_pages import build as build_paged
 from work_gui import INITIAL
+from compact_windows_w2 import pe
+from phase9_shell import DIGEST as BUSYBOX_SHA
+
+TERMINAL_FIXTURES = (3, 5, 6, 7, 8)
+
+
+def integration_checks(files, url, out):
+    """Exercise the shared launcher with the same binaries as the native gates."""
+    busybox = (out / 'busybox').read_bytes()
+    if hashlib.sha256(busybox).hexdigest() != BUSYBOX_SHA:
+        raise ValueError('K1.3 BusyBox digest mismatch')
+    (files / 'k13-busybox').write_bytes(busybox)
+    (files / 'k13-info').write_bytes(plistlib.dumps(
+        {'CFBundleExecutable': 'සිංහල 42'}, fmt=plistlib.FMT_BINARY))
+    (files / 'k13-excess').write_bytes(b'x'*65537)
+    plain = pe(bytes.fromhex('31c0 c3'))
+    header = bytearray(plain[:512])
+    struct.pack_into('<I', header, 0x188+20, 8 << 20)
+    (files / 'k13-header').write_bytes(header)
+    (files / 'k13-code').write_bytes(plain[512:])
+    (files / 'k13-plain').write_bytes(plain)
+    for level in TERMINAL_FIXTURES:
+        fixture = f'tos1_t{level}_guest.rc'
+        (files / fixture).write_bytes((Path('tests') / fixture).read_bytes())
+    return integration_script(url)
+
+
+def integration_script(url):
+    commands = [f'hget {url}/tos1_t{n}_guest.rc >/tmp/t{n}.rc && . /tmp/t{n}.rc || exit t{n}'
+                for n in TERMINAL_FIXTURES]
+    return ['cp /env/home /tmp/k13-home-before || exit home'] + commands + [
+        'cmp /env/home /tmp/k13-home-before && echo K13_HOME_OK || exit homechanged',
+        '@{',
+        'rfork e || exit environment',
+        'mkdir /tmp/k13 && cd /tmp/k13 || exit setup',
+        f'hget {url}/k13-plain >prefix && hget {url}/k13-header >sparse && hget {url}/k13-code >code || exit pe',
+        'dd -if code -of prefix -bs 512 -seek 16384 -trunc 0 || exit overlay',
+        'dd -if code -of sparse -bs 512 -seek 16384 -trunc 0 || exit section',
+        "ryz plan prefix >plan && grep 'mode=prefix' plan && ryz open prefix || exit prefix",
+        "ryz plan sparse >plan && grep 'mode=sections' plan && ryz open sparse || exit sections",
+        'echo K11_PE_OK',
+        'mkdir -p Filter.app/Contents/MacOS || exit layout',
+        f'hget {url}/k13-info >Filter.app/Contents/Info.plist || exit metadata',
+        'if(ryz plan Filter.app) exit missing',
+        "cp /tmp/u1-macos 'Filter.app/Contents/MacOS/සිංහල 42' || exit bundle",
+        "ryz plan --stdin Filter.app >plan && grep 'mode=bundle' plan && grep 'stdin=65536' plan || exit plan",
+        'if(ryz app drive windows Filter.app) exit target',
+        f'hget {url}/k13-busybox >busybox && sha1sum -2 256 busybox | grep {BUSYBOX_SHA} || exit busybox',
+        f'hget {url}/k13-excess >excess || exit get',
+        'for(app in busybox /tmp/u1-windows Filter.app){',
+        '    if(ryz open --stdin $app <excess >denied >[2]error) exit overflow',
+        '    grep -s exceeds error && ! test -s denied || exit partial',
+        '}',
+        'echo K13_DENIED_OK',
+        """echo '{"items":[2,3,5]}' >input && echo 10 >expected || exit fixture""",
+        'ryz open --stdin busybox cat <input | ryz open --stdin /tmp/u1-windows -b -c .items | ryz open --stdin Filter.app -c add >sum || exit pipe',
+        'cmp expected sum && echo K12_PIPE_OK || exit result',
+        'ryz open --stream /tmp/u1-windows -b --unbuffered -c .items <input | ryz open --stream Filter.app --unbuffered -c add >live || exit stream',
+        'cmp expected live && echo K13_STREAM_OK || exit streamresult',
+        'echo recovered >expected && ryz open /tmp/built-linux recovered >result && cmp expected result || exit recovery',
+        'echo K13_RETURN_OK',
+        '} || exit integration',
+    ]
 
 
 def split_elf(data, offset):
@@ -61,6 +126,7 @@ def guest_checks(files, url, saved):
     (files / 'work-fat').write_bytes(universal([(files / 'macos').read_bytes()], True))
     return [
         '@{',
+        'rfork e || exit environment',
         'home=/tmp/work-home',
         "mkdir $home && mkdir '/tmp/work project' && cd '/tmp/work project' || exit setup",
         'cp /tmp/built-linux ./app || exit copy',
@@ -69,7 +135,9 @@ def guest_checks(files, url, saved):
         'if(ryz work save ../outside) exit traversal',
         'ryz work list >/tmp/work-list && grep studio /tmp/work-list || exit list',
         'cd /tmp && ryz env linux || exit switch',
+        'cp /env/ryzenv /tmp/k1-target && cp /env/ryzworkflow /tmp/k1-workflow || exit copyenv',
         "ryz work run studio ./app 'project value' >/tmp/work-job || exit scoped",
+        'cmp /env/ryzenv /tmp/k1-target && cmp /env/ryzworkflow /tmp/k1-workflow || exit leaked',
         "echo 'project value' >/tmp/expected-job && cmp /tmp/expected-job /tmp/work-job || exit args",
         '~ $ryzenv linux && ~ $ryzworkflow linux && ! test -f ./app || exit changed',
         'ryz work use studio && ~ $ryzworkflow macos && ~ $ryzenv windows && test -f ./app || exit restore',

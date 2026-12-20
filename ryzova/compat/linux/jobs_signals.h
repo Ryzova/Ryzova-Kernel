@@ -14,6 +14,9 @@ static Task *task_parent(Jobs *jobs,Task *task)
 static int signal_ignored(Task *task,unsigned int sig)
 {
     uint64_t handler=little(RYZ_ACTION(&task->process,sig-1),8);
+    /* Blocked window changes must remain observable through sigpending
+     * even when the default disposition would otherwise discard them. */
+    if(sig==28 && (task->process.signal_mask&(UINT64_C(1)<<27)))return 0;
     return handler==1 || (handler==0 && (sig==17 || sig==18 || sig==23 || sig==28));
 }
 static void child_notification(Jobs *,Task *,int,int);
@@ -81,6 +84,15 @@ static int signal_frame(Task *task,SignalEvent *event)
     flags=little(RYZ_ACTION(&task->process,event->sig-1)+8,8);
     restorer=little(RYZ_ACTION(&task->process,event->sig-1)+16,8);
     mask=little(RYZ_ACTION(&task->process,event->sig-1)+24,8);
+    /* A shell may siglongjmp out of a handler. Discard abandoned frames
+     * on the same downward-growing stack before charging another level.
+     * A switch to the alternate stack does not unwind the main stack. */
+    while(task->signal_depth){
+        FutexRestart *old=&task->futex_frames[task->signal_depth-1];
+        if(on_altstack(task,c->r[4])!=on_altstack(task,old->frame) ||
+           c->r[4]<=old->frame+8)break;
+        old->active=0;task->signal_depth--;
+    }
     if(task->signal_depth>=8 || !(flags&SIG_RESTORER) || !ryz_memory_access(c->m,handler,1,RYZ_EXEC) ||
         !ryz_memory_access(c->m,restorer,1,RYZ_EXEC))return 0;
     top=c->r[4];
@@ -90,6 +102,7 @@ static int signal_frame(Task *task,SignalEvent *event)
     fp=(top-512)&~UINT64_C(63);sp=((fp-440)&~UINT64_C(15))-8;
     if(!ryz_memory_access(c->m,sp,top-sp,RYZ_WRITE))return 0;
     if((flags&SIG_ONSTACK) && on_altstack(task,top-1) && sp<task->alt_sp)return 0;
+    task->futex_frames[task->signal_depth].frame=sp;
     task->futex_frames[task->signal_depth].active=0;
     if(task->futex_restart.active){
         if(task->futex_restart.ip==c->ip && c->r[0]==202 && c->r[7]==task->futex_restart.address){
@@ -109,7 +122,7 @@ static int signal_frame(Task *task,SignalEvent *event)
     save_mask=task->suspended?task->suspend_mask:task->process.signal_mask;
     if(task->blocked){
         c->r[1]=c->cur;c->r[11]=c->flags;
-        if(task->suspended || task->sleep_kind || !(flags&SIG_RESTART) || c->r[0]==7){int error=timer_interrupt(task);c->ip=c->cur;c->r[0]=(uint64_t)-(int64_t)error;}
+        if(task->suspended || task->sleep_kind || !(flags&SIG_RESTART) || c->r[0]==7 || RYZ_EPOLL_WAIT(c->r[0])){int error=timer_interrupt(task);c->ip=c->cur;c->r[0]=(uint64_t)-(int64_t)error;}
         task->blocked=0;
     }
     task->suspended=0;
@@ -122,7 +135,13 @@ static int signal_frame(Task *task,SignalEvent *event)
     info=b+312;encode(info,event->sig,4);encode(info+8,(uint32_t)event->code,4);encode(info+16,event->pid,4);encode(info+20,event->uid,4);
     if(event->sig==7 && event->code==2)encode(info+16,event->address,8);
     if(event->sig==17)encode(info+24,(uint32_t)event->status,4);
-    fpbytes=c->m->bytes+(size_t)(fp-c->m->base);encode(fpbytes,0x37f,2);encode(fpbytes+24,0x1f80,4);encode(fpbytes+28,0xffff,4);
+    fpbytes=c->m->bytes+(size_t)(fp-c->m->base);encode(fpbytes,c->x87.control,2);encode(fpbytes+24,0x1f80,4);encode(fpbytes+28,0xffff,4);
+    /* FXSAVE tags are physical. The ten-byte values are in ST(i) order. */
+    encode(fpbytes+2,(c->x87.top<<11)|c->x87.condition,2);fpbytes[4]=(unsigned char)c->x87.tags;
+    for(i=0;i<8;i++)
+        if(c->x87.tags&(1U<<((c->x87.top+i)&7)))
+            memcpy(fpbytes+32+16*i,c->x87.slots[(c->x87.top+i)&7],10);
+    memset(&c->x87,0,sizeof c->x87);c->x87.control=RYZ_X87_DEFAULT;
     memcpy(fpbytes+160,c->xmm,sizeof c->xmm);
     task->process.signal_mask|=mask;
     if(!(flags&UINT64_C(0x40000000)))task->process.signal_mask|=UINT64_C(1)<<(event->sig-1);
@@ -187,7 +206,15 @@ static int signal_return(Task *task)
     for(i=0;i<16;i++)values[i]=little(sc+i*8,8);
     for(i=0;i<16;i++)c->r[registers[i]]=values[i];
     c->ip=c->cur=ip;c->flags=(flags&UINT64_C(0x250dd5))|0x202;c->fault=0;
-    if(fpu)memcpy(c->xmm,fpu+160,sizeof c->xmm);
+    memset(&c->x87,0,sizeof c->x87);c->x87.control=RYZ_X87_DEFAULT;
+    if(fpu){
+        c->x87.control=(unsigned)little(fpu,2);
+        c->x87.top=(unsigned)(little(fpu+2,2)>>11)&7;
+        c->x87.condition=(unsigned)little(fpu+2,2)&0x4700;
+        c->x87.tags=fpu[4];
+        for(i=0;i<8;i++)memcpy(c->x87.slots[(c->x87.top+i)&7],fpu+32+16*i,10);
+        memcpy(c->xmm,fpu+160,sizeof c->xmm);
+    }
     task->alt_sp=alt_flags==2?0:alt;task->alt_size=alt_flags==2?0:alt_size;
     task->process.signal_mask=mask&~SIG_UNBLOCKABLE;
     if(task->signal_depth){

@@ -253,24 +253,16 @@ static CwCrtStream *standard_stream(CwServices *s,unsigned int fd) {
     return stream;
 }
 
-static int stream_output(CwServices *s,unsigned int fd,const unsigned char *data,uint32_t n,uint32_t mode) {
-    uint32_t i,bytes=n,offset;
-    unsigned int index;
-    if(fd<1 || fd>2)return 9;
-    index=fd-1;
-    if(!(s->launch.console_mask&(1U<<index)) || (s->console_closed&(1U<<index)))return 9;
-    if(mode==CRT_TEXT)for(i=0;i<n;i++)if(data[i]=='\n')bytes++;
-    if(bytes>CW_OUTPUT_LIMIT-s->output_bytes[0]-s->output_bytes[1])return 28;
-    offset=s->output_bytes[index];
-    for(i=0;i<n;i++){
-        if(data[i]=='\n' && mode==CRT_TEXT)s->output[index][offset++]='\r';
-        s->output[index][offset++]=data[i];
-    }
-    s->output_bytes[index]=offset;
-    return 0;
-}
-
 static int read_stream(CwMachine *m,CwCrtStream *stream) {
+    if(stream==&m->services->crt_streams[0]) {
+        /* A refill belongs to the shared cursor, including CR lookahead. */
+        CwStdin *input=m->services->standard_input;
+        if(input->position==input->size && !cw_stdin_fill(input,4096)){
+            stream->error=1;error_number(m->services,5);return -1;
+        }
+        if(input->position==input->size){stream->eof=1;return -1;}
+        return input->data[input->position++];
+    }
     if(stream->start==stream->end) {
         uint32_t n,error;
         error=cw_file_read_bytes(m,stream->handle,stream->buffer,sizeof(stream->buffer),&n);
@@ -291,7 +283,10 @@ static int stream_byte(CwMachine *m,CwCrtStream *stream) {
         if(value=='\r'){
             next=read_stream(m,stream);
             if(next=='\n')return '\n';
-            if(next>=0)stream->start--;
+            if(next>=0){
+                if(stream==&m->services->crt_streams[0])m->services->standard_input->position--;
+                else stream->start--;
+            }
         }
     }
     return value;
@@ -308,10 +303,22 @@ static uint32_t file_errno(uint32_t error) {
     }
 }
 
+static int standard_closed(const CwServices *s,uint32_t fd) {
+    return fd<3 && (s->console_closed&(fd?1U<<(fd-1):CW_STDIN_CLOSED));
+}
+
+/* File-backed CRT streams and inactive console descriptors keep their
+   original call ceiling, even when the launch opts into live input. */
+static uint32_t write_limit(const CwServices *s,uint32_t fd) {
+    if((fd!=1 && fd!=2) || standard_closed(s,fd) || !(s->launch.console_mask&(1U<<(fd-1))))
+        return CRT_LIMIT;
+    return cw_console_limit(s);
+}
+
 static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *result) {
     CwServices *s=m->services;
     CwCrtStream *stream;
-    uint32_t fd,mode,n,error,i,x,y;
+    uint32_t fd,mode,n,error,i,x,y,limit;
     uint64_t args[7]={0},token,count;
     unsigned char byte,*buffer;
     int ch;
@@ -343,7 +350,7 @@ static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *r
     case CW_CRT_SETMODE:case CW_CRT_ISATTY:case CW_CRT_OSFHANDLE:case CW_CRT_WRITE:
         fd=(uint32_t)a[0];
         stream=fd<3?standard_stream(s,fd):fd<CW_CRT_STREAMS?&s->crt_streams[fd]:NULL;
-        if(!stream || !stream->token || (fd>=1 && fd<=2 && (s->console_closed&(1U<<(fd-1))))){error_number(s,9);*result=id==CW_CRT_ISATTY?0:UINT64_MAX;return CW_OK;}
+        if(!stream || !stream->token || standard_closed(s,fd)){error_number(s,9);*result=id==CW_CRT_ISATTY?0:UINT64_MAX;return CW_OK;}
         if(id==CW_CRT_SETMODE){
             mode=(uint32_t)a[1];
             if(mode!=CRT_BINARY && mode!=CRT_TEXT){error_number(s,22);*result=UINT32_MAX;return CW_OK;}
@@ -353,15 +360,15 @@ static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *r
         }
         if(id==CW_CRT_ISATTY)return CW_OK; /* Captured streams and granted files are not terminals. */
         if(id==CW_CRT_OSFHANDLE){
-            if(fd==0){*result=UINT64_MAX;error_number(s,9);}
-            else *result=fd<3?0x10000U+fd:stream->handle;
+            if(!fd && !cw_stdin_open(s)){*result=UINT64_MAX;error_number(s,9);}
+            else *result=fd<3?CW_STDIN_HANDLE+fd:stream->handle;
             return CW_OK;
         }
         n=(uint32_t)a[2];
-        if(n>CRT_LIMIT)return CW_CRT;
+        if(n>write_limit(s,fd))return CW_CRT;
         buffer=n?cw_memory(m,a[1],n,CW_R):NULL;
         if(n && !buffer)return CW_CRT;
-        error=stream_output(s,fd,buffer,n,stream->mode);
+        error=cw_console_write(s,fd-1,buffer,n,stream->mode==CRT_TEXT,0);
         if(error){error_number(s,error);*result=UINT32_MAX;}
         else *result=n;
         return CW_OK;
@@ -379,7 +386,7 @@ static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *r
     fd=(uint32_t)(token&255);
     switch(id) {
     case CW_CRT_FILENO:
-        if(fd>=1 && fd<=2 && (s->console_closed&(1U<<(fd-1)))){error_number(s,9);*result=UINT32_MAX;}
+        if(standard_closed(s,fd)){error_number(s,9);*result=UINT32_MAX;}
         else *result=fd;
         return CW_OK;
     case CW_CRT_FERROR:*result=stream->error;return CW_OK;
@@ -387,24 +394,24 @@ static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *r
     case CW_CRT_CLEARERR:stream->error=stream->eof=0;return CW_OK;
     case CW_CRT_FFLUSH:
         if(fd>=3)return CW_CRT; /* Input-buffer synchronization is outside this profile. */
-        if(fd>=1 && (s->console_closed&(1U<<(fd-1)))){error_number(s,9);*result=UINT32_MAX;}
+        if(standard_closed(s,fd)){error_number(s,9);*result=UINT32_MAX;}
         return CW_OK;
     case CW_CRT_FCLOSE:
-        if(!fd){error_number(s,9);*result=UINT32_MAX;return CW_OK;}
-        args[0]=fd<3?0x10000U+fd:stream->handle;
+        args[0]=fd<3?CW_STDIN_HANDLE+fd:stream->handle;
         if(!cw_file_call(m,CW_CLOSE_HANDLE,args)){error_number(s,file_errno(s->last_error));*result=UINT32_MAX;}
         if(fd>=3)memset(stream,0,sizeof(*stream));
         return CW_OK;
     case CW_CRT_GETC:case CW_CRT_FREAD:case CW_CRT_FGETS:
-        if(fd<3){error_number(s,9);stream->error=1;*result=id==CW_CRT_GETC?UINT32_MAX:0;return CW_OK;}
+        if(fd<3 && (fd || !cw_stdin_open(s))){error_number(s,9);stream->error=1;*result=id==CW_CRT_GETC?UINT32_MAX:0;return CW_OK;}
         if(id==CW_CRT_GETC){*result=(uint32_t)stream_byte(m,stream);return CW_OK;}
+        limit=fd==0?cw_console_limit(s):CRT_LIMIT;
         if(id==CW_CRT_FREAD) {
             if(!a[1] || !a[2])return CW_OK;
-            if(a[2]>CRT_LIMIT/a[1])return CW_CRT;
+            if(a[2]>limit/a[1])return CW_CRT;
             n=(uint32_t)(a[1]*a[2]);
         }else {
             n=(uint32_t)a[1];
-            if(!n || n>CRT_LIMIT)return CW_CRT;
+            if(!n || n>limit)return CW_CRT;
         }
         buffer=cw_memory(m,a[0],n,CW_W);if(!buffer)return CW_CRT;
         for(i=0;i<n-(id==CW_CRT_FGETS);i++) {
@@ -420,32 +427,24 @@ static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *r
         byte=(unsigned char)a[0];buffer=&byte;n=1;break;
     case CW_CRT_FWRITE:
         if(!a[1] || !a[2])return CW_OK;
-        if(a[2]>CRT_LIMIT/a[1])return CW_CRT;
+        if(a[2]>write_limit(s,fd)/a[1])return CW_CRT;
         n=(uint32_t)(a[1]*a[2]);
         buffer=cw_memory(m,a[0],n,CW_R);if(!buffer)return CW_CRT;
         break;
     case CW_CRT_FPUTS:case CW_CRT_PUTS:
-        for(count=0;count<CRT_LIMIT;count++){
+        limit=write_limit(s,fd);
+        for(count=0;count<limit;count++){
             if(unit(m,a[0],1,count,&x))return CW_CRT;
             if(!x)break;
         }
-        if(count==CRT_LIMIT)return CW_CRT;
+        if(count==limit)return CW_CRT;
         n=(uint32_t)count;
         buffer=n?cw_memory(m,a[0],n,CW_R):NULL;
         if(n && !buffer)return CW_CRT;
         break;
     default:return CW_API;
     }
-    /* Reserve both parts of puts before changing the output. */
-    if(id==CW_CRT_PUTS){
-        uint32_t needed=n+(stream->mode==CRT_TEXT?2:1);
-        if(stream->mode==CRT_TEXT)for(i=0;i<n;i++)if(buffer[i]=='\n')needed++;
-        if(needed>CW_OUTPUT_LIMIT-s->output_bytes[0]-s->output_bytes[1])error=28;
-        else {
-            error=stream_output(s,fd,buffer,n,stream->mode);
-            if(!error){byte='\n';error=stream_output(s,fd,&byte,1,stream->mode);}
-        }
-    }else error=stream_output(s,fd,buffer,n,stream->mode);
+    error=cw_console_write(s,fd-1,buffer,n,stream->mode==CRT_TEXT,id==CW_CRT_PUTS);
     if(error){
         stream->error=1;error_number(s,error);
         *result=id==CW_CRT_FWRITE?0:UINT32_MAX;
@@ -638,7 +637,17 @@ int cw_crt_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *result)
         if(a[0] && !cw_memory(m,a[0],1,CW_X))return CW_CRT;
         *result=s->invalid_parameter_handler;s->invalid_parameter_handler=a[0];return CW_OK;
     case CW_MEMCPY:case CW_MEMMOVE:case CW_MEMSET:case CW_MEMCMP:
-        if(n>CRT_LIMIT)return CW_CRT;
+        /* Large records also move inside the PE. Charge the full span even
+           for an early memcmp mismatch. Never narrow a guest size first. */
+        if(n>CRT_LIMIT){
+            CwStdin *in=s->standard_input;
+            if(!in || !in->stream_limit || n>CW_STREAM_LIMIT)return CW_CRT;
+            if(n>CW_STREAM_BULK_LIMIT-in->bulk_bytes){
+                in->fault="stream memory limit";
+                return CW_CRT;
+            }
+            in->bulk_bytes+=(uint32_t)n;
+        }
         if(!n){*result=id==CW_MEMCMP?0:a[0];return CW_OK;}
         dst=cw_memory(m,a[0],(size_t)n,id==CW_MEMCMP?CW_R:CW_W);if(!dst)return CW_CRT;
         if(id==CW_MEMSET){memset(dst,(int)(a[1]&255),(size_t)n);*result=a[0];return CW_OK;}

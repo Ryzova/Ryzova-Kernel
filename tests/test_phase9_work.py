@@ -62,6 +62,54 @@ class WorkTests(unittest.TestCase):
                         '-o', exe], check=True)
         subprocess.run([exe], check=True, timeout=5)
 
+    def test_stdin_snapshot_boundaries_failure_and_recovery(self):
+        # A static read/write loop must reach EOF even at the exact input cap.
+        stream = self.d/'copy'
+        subprocess.run(['cc', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
+                        '-x', 'assembler', '-', '-o', stream], check=True, input=b"""
+        .global _start
+        .text
+        _start:
+            xor %edi, %edi
+            xor %eax, %eax
+            mov $buffer, %esi
+            mov $4096, %edx
+            syscall
+            test %rax, %rax
+            jz done
+            js fail
+            mov %eax, %edx
+            mov $1, %edi
+            mov $1, %eax
+            syscall
+            cmp %rax, %rdx
+            je _start
+        fail:
+            mov $1, %edi
+        done:
+            mov $60, %eax
+            syscall
+        .bss
+        buffer: .skip 4096
+        """)
+        data = bytes(range(256))*256
+        for mode, payload in [('--paged', data), ('--paged-stdin', b''),
+                              ('--paged-stdin', data), ('--paged-stdin', data+b'x'),
+                              ('--paged-stdin', b'recovered')]:
+            with tempfile.TemporaryFile() as src:
+                src.write(payload)
+                src.seek(0)
+                p = subprocess.run([self.runner, mode, '1', stream], stdin=src,
+                                   capture_output=True, timeout=5)
+                self.assertEqual(src.tell(), len(payload) if mode == '--paged-stdin' else 0)
+            if len(payload) > 65536:
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn(b'steps=0', p.stderr)
+                self.assertEqual(p.stdout, b'')
+            else:
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertEqual(p.stdout, payload if mode == '--paged-stdin' else b'')
+
     def test_dependency_closure(self):
         directory = self.d / 'flat lib'
         directory.mkdir()

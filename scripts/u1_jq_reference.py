@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Compare an OS-native jq run to the receipt from the common guest session."""
 from q9_reference import measure
+from work_native_reference import check as check_native_gui
 import hashlib
 import json
 import subprocess
@@ -41,6 +42,7 @@ assert result.returncode == portable['guest_exit'] and not result.stderr
 assert hashlib.sha256(result.stdout).hexdigest() == portable['stdout_sha256']
 if set(record['cases']) != {'valid', 'invalid'}:
     raise ValueError('incomplete jq workload matrix')
+check_native_gui(target)
 Path('qualified.json').write_text(json.dumps({
     'schema': 'ryzova-c8/v1', 'target': target,
     'portable_case': 'terminal-cli/v1', 'portable': portable,

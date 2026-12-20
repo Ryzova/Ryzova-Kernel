@@ -2,9 +2,11 @@
 </$objtype/mkfile
 
 TARG=ryzwork
-OFILES=ryzwork.$O
-HFILES=deps.h workspace.h launch.h universal.h
+OFILES=ryzwork.$O bundle.$O bundle_native.$O
+HFILES=deps.h workspace.h launch.h universal.h bundle.h bundle_text.h bundle_utf8.h bundle_binary.h bundle_xml.h
 BIN=/$objtype/bin
-CFLAGS=$CFLAGS -DRYZ_PLAN9
+CFLAGS=$CFLAGS -DRYZ_PLAN9 -DMAC_PLAN9
 
 </sys/src/cmd/mkone
+
+ryzwork.$O: search.h files.h

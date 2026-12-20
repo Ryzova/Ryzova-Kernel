@@ -22,7 +22,17 @@ typedef struct RyzFilePage {
     unsigned int private_map,detached,anonymous_id;
 } RyzFilePage;
 typedef struct RyzFutexKey {void *memory;uint64_t identity,offset;unsigned int kind,index;} RyzFutexKey;
+/* Optional caller-supplied, synchronous source for the paged interpreter.
+ * Return bytes read, zero for EOF, or RYZ_INPUT_INTR for a guest interrupt. */
+#define RYZ_INPUT_INTR (-4)
+#define RYZ_INPUT_LIMIT 65536U
+typedef struct RyzPagedInput {
+    int (*read_input)(void *,unsigned char *,size_t);
+    void *context;
+    int finite; /* Source was already checked for EOF at or below the limit. */
+} RyzPagedInput;
 typedef struct RyzLinuxMemory {
+    const RyzPagedInput *paged_input;
     unsigned char *bytes;
     uint64_t base, size, heap, brk, stack;
     int dynamic;
@@ -35,17 +45,27 @@ typedef struct RyzLinuxMemory {
     unsigned char pages[RYZ_PROCESS_MAX_SPAN / RYZ_PAGE];
     /* Optional sparse backend. No contiguous arena is exposed in this mode. */
     void *pager;
+    /* A NULL buffer asks only for a permission check, including R|W. */
     int (*transfer)(void *,uint64_t,unsigned char *,size_t,unsigned int);
 } RyzLinuxMemory;
 typedef struct RyzProcessArgs {
     const char *const *argv, *const *envp;
     size_t argc, envc;
 } RyzProcessArgs;
+/* Physical x87 slots, each in AMD64 extended-real memory format. */
+typedef struct RyzX87 {
+    unsigned char slots[8][10];
+    unsigned int top, tags, control, condition;
+} RyzX87;
+#define RYZ_X87_DEFAULT 0x037fU
 typedef struct RyzCpu {
     uint64_t r[16],ip,cur,code_end,flags,fsbase,gsbase,segment,tid_address;
     unsigned char xmm[16][16];
+    RyzX87 x87;
     uint32_t extra_steps;
     int repeat,operand16;
+    uint64_t paged_frames[8],paged_thread_signals;
+    unsigned int paged_depth,paged_bytes;
     unsigned int rex,rex_present,size;
     int fault;
     RyzLinuxMemory *m;
@@ -80,5 +100,8 @@ int ryz_vm_run_process_elf(const unsigned char *, size_t,
     RyzLinuxWrite, void *, RyzVmResult *);
 /* Optional W10 transport in a dedicated single-app Compact process.
  * The default NULL leaves the instruction unavailable. */
+#define RYZ_X11_BASE UINT64_C(0xffffffffff200000)
+extern int (*ryz_x11_load)(RyzLinuxMemory *,const unsigned char *,uint64_t);
+extern int (*ryz_x11_call)(RyzCpu *);
 extern int (*ryz_linux_present)(const unsigned char *,unsigned int);
 #endif

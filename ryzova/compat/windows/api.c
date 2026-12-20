@@ -42,18 +42,48 @@ int cw_launch_allows_plan(const CwLaunch *launch,const CwPlan *p) {
         (p->api_mask_high[i-1]&~launch->api_mask_high[i-1]))return 0;
     return 1;
 }
+/* One ordered registry for both static imports and GetProcAddress. Keep
+   existing module token numbers stable. A core alias grants no extra APIs. */
+typedef struct CwModule {
+    const char *name;
+    unsigned int count, exports[3];
+} CwModule;
+static const CwModule modules[]={
+    {"kernel32.dll",0,{0}},
+    {"ucrtbase.dll",0,{0}},
+    {"api-ms-win-crt-heap-l1-1-0.dll",0,{0}},
+    {"api-ms-win-crt-private-l1-1-0.dll",0,{0}},
+    {"api-ms-win-crt-string-l1-1-0.dll",0,{0}},
+    {"api-ms-win-crt-runtime-l1-1-0.dll",0,{0}},
+    {"api-ms-win-crt-stdio-l1-1-0.dll",0,{0}},
+    {"api-ms-win-crt-environment-l1-1-0.dll",0,{0}},
+    {"api-ms-win-crt-utility-l1-1-0.dll",0,{0}},
+    {"api-ms-win-crt-locale-l1-1-0.dll",0,{0}},
+    {"api-ms-win-crt-filesystem-l1-1-0.dll",0,{0}},
+    {"shlwapi.dll",0,{0}},
+    {"api-ms-win-core-processenvironment-l1-1-0.dll",3,
+        {CW_GET_COMMAND_LINE,CW_GET_ENVIRONMENT_VARIABLE,CW_GET_STD_HANDLE}},
+    {"api-ms-win-core-file-l1-1-0.dll",2,{CW_READ_FILE,CW_WRITE_FILE}},
+    {"api-ms-win-core-string-l1-1-0.dll",2,{CW_WIDE_TO_MULTI,CW_MULTI_TO_WIDE}},
+    {"api-ms-win-core-errorhandling-l1-1-0.dll",2,{CW_GET_LAST_ERROR,CW_SET_LAST_ERROR}},
+    {"api-ms-win-core-processthreads-l1-1-0.dll",1,{CW_EXIT_PROCESS}}
+};
 int cw_api_module_id(const char *name) {
-    static const char *const modules[]={"kernel32.dll","ucrtbase.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll","api-ms-win-crt-private-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll","api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll","api-ms-win-crt-environment-l1-1-0.dll","api-ms-win-crt-utility-l1-1-0.dll","api-ms-win-crt-locale-l1-1-0.dll",
-        "api-ms-win-crt-filesystem-l1-1-0.dll","shlwapi.dll"};
-    unsigned int i;for(i=0;i<sizeof(modules)/sizeof(modules[0]);i++)if(!strcmp(name,modules[i]))return (int)i+1;
+    unsigned int i;
+    for(i=0;i<sizeof(modules)/sizeof(modules[0]);i++)
+        if(!strcmp(name,modules[i].name))return (int)i+1;
     return 0;
 }
 int cw_api_module_matches(unsigned int id,const char *module) {
     const char *alias;
-    if(id>=CW_API_COUNT || !cw_api_module_id(module))return 0;
+    const CwModule *entry;
+    unsigned int i;
+    int index;
+    if(id>=CW_API_COUNT)return 0;
+    index=cw_api_module_id(module);
+    if(!index)return 0;
+    entry=&modules[index-1];
+    for(i=0;i<entry->count;i++)if(entry->exports[i]==id)return 1;
     if(!strcmp(cw_api_module(id),module))return 1;
     alias=cw_crt_alias(id);return alias && !strcmp(alias,module);
 }
@@ -112,11 +142,21 @@ int cw_attach_services(CwMachine *m,CwServices *s,const CwLaunch *launch,unsigne
     if(heap_bytes)memset(heap,0,heap_bytes);
     s->bound_machine=m;m->services=s;return CW_OK;
 }
+static void put32(unsigned char *p,uint32_t v) {
+    unsigned int i;for(i=0;i<4;i++)p[i]=(unsigned char)(v>>(i*8));
+}
+static uint64_t get64(const unsigned char *p) {
+    unsigned int i;uint64_t v=0;for(i=0;i<8;i++)v|=(uint64_t)p[i]<<(8*i);return v;
+}
+#include "win_gui.h"
 unsigned char *cw_service_memory(CwMachine *m,uint64_t at,size_t n,unsigned int rights) {
     static unsigned char c_locale[2]={'C',0};
     CwServices *s=m->services;uint64_t off;size_t first,last,i;
     /* No service region permits instruction fetch. */
     if(rights==CW_X || !s || s->bound_machine!=m || !n)return NULL;
+    if(cw_present && wg.owner==m && rights==CW_R && at>=s->command_base+49152 &&
+       span(sizeof wg.cmd,at-s->command_base-49152,n))
+        return wg.cmd+(size_t)(at-s->command_base-49152);
     if(at>=s->command_base && span(sizeof(s->command_bytes),at-s->command_base,n))
         return rights==CW_R?s->command_bytes+(size_t)(at-s->command_base):NULL;
     if(at>=s->command_base+4096 && span(4,at-s->command_base-4096,n))
@@ -145,12 +185,6 @@ unsigned char *cw_service_memory(CwMachine *m,uint64_t at,size_t n,unsigned int 
     return s->heap+(size_t)off;
 }
 static uint64_t fail(CwServices *s,uint32_t error) { s->last_error=error;return 0; }
-static void put32(unsigned char *p,uint32_t v) {
-    unsigned int i;for(i=0;i<4;i++)p[i]=(unsigned char)(v>>(i*8));
-}
-static uint64_t get64(const unsigned char *p) {
-    unsigned int i;uint64_t v=0;for(i=0;i<8;i++)v|=(uint64_t)p[i]<<(8*i);return v;
-}
 static uint64_t write_file(CwMachine *m,const uint64_t *a) {
     CwServices *s=m->services;unsigned char *written,*input=NULL;uint32_t n=(uint32_t)a[2];unsigned int stream;
     written=cw_memory(m,a[3],4,CW_W);if(!written)return fail(s,a[3]?ERR_NOACCESS:ERR_PARAMETER);
@@ -160,11 +194,10 @@ static uint64_t write_file(CwMachine *m,const uint64_t *a) {
     else return fail(s,ERR_INVALID_HANDLE);
     if(!(s->launch.console_mask&(1U<<stream)) || (s->console_closed&(1U<<stream)))return fail(s,ERR_INVALID_HANDLE);
     if(a[4])return fail(s,ERR_UNSUPPORTED);
-    if(n>CW_OUTPUT_LIMIT)return fail(s,ERR_PARAMETER);
+    if(n>cw_console_limit(s))return fail(s,ERR_PARAMETER);
     if(n && !(input=cw_memory(m,a[1],n,CW_R)))return fail(s,ERR_NOACCESS);
-    if(n>CW_OUTPUT_LIMIT-s->output_bytes[0]-s->output_bytes[1])return fail(s,ERR_MEMORY);
-    if(n)memcpy(s->output[stream]+s->output_bytes[stream],input,n);
-    s->output_bytes[stream]+=n;put32(written,n);return 1;
+    if(cw_console_write(s,stream,input,n,0,0))return fail(s,ERR_MEMORY);
+    put32(written,n);return 1;
 }
 static uint64_t environment(CwMachine *m,const uint64_t *a) {
     CwServices *s=m->services;uint16_t name[64];unsigned int i,n;uint32_t capacity=(uint32_t)a[2];
@@ -319,6 +352,63 @@ static uint32_t utf8_scalar(const unsigned char *p,uint32_t n,uint32_t *used) {
     return value;
 }
 
+/* Launch text is strict UTF-8, bounded by the destination in UTF-16
+   code units including the terminator. No inherited environment or locale. */
+int cw_launch_text(const char *text,uint16_t *out,size_t capacity) {
+    const unsigned char *p=(const unsigned char *)text;
+    uint32_t size=0,i,used,c;
+    size_t at=0;
+    if(!out || !capacity || capacity>CW_COMMAND_UNITS || !text)return 0;
+    out[0]=0;
+    /* A valid scalar uses at most three UTF-8 bytes per UTF-16 unit. */
+    while(size<capacity*3 && p[size])size++;
+    if(size==capacity*3)return 0;
+    for(i=0;i<size;i+=used){
+        c=utf8_scalar(p+i,size-i,&used);
+        if(c==UINT32_MAX || at+(c>=0x10000?2:1)>=capacity){
+            out[0]=0;return 0;
+        }
+        if(c>=0x10000){
+            c-=0x10000;out[at++]=(uint16_t)(0xd800+(c>>10));
+            c=0xdc00+(c&1023);
+        }
+        out[at++]=(uint16_t)c;
+    }
+    out[at]=0;
+    return 1;
+}
+
+/* The CRT parses argv[0] as a quoted path with literal backslashes.
+   Subsequent arguments double backslashes before a closing or literal quote. */
+int cw_launch_argv(uint16_t *out,int argc,char **argv) {
+    uint16_t word[CW_COMMAND_UNITS],line[CW_COMMAND_UNITS];
+    size_t at=0,j,slashes;
+    int i;
+    if(!out)return 0;
+    out[0]=0;
+    if(!argv || argc<=0)return 0;
+    for(i=0;i<argc;i++){
+        if(!cw_launch_text(argv[i],word,CW_COMMAND_UNITS))return 0;
+        if(at+(i?3:2)>=CW_COMMAND_UNITS)return 0;
+        if(i)line[at++]=' ';
+        line[at++]='"';
+        for(j=0;;){
+            for(slashes=0;word[j]=='\\';j++)slashes++;
+            if(i==0 && word[j]=='"')return 0;
+            if(i && (!word[j] || word[j]=='"'))slashes*=2;
+            if(word[j]=='"')slashes++;
+            if(at+slashes+(word[j]?1:0)+1>=CW_COMMAND_UNITS)return 0;
+            while(slashes){line[at++]='\\';slashes--;}
+            if(!word[j])break;
+            line[at++]=word[j++];
+        }
+        line[at++]='"';
+    }
+    line[at]=0;
+    memcpy(out,line,(at+1)*sizeof(*out));
+    return 1;
+}
+
 static uint64_t multi_to_wide(CwMachine *m,const uint64_t *a) {
     CwServices *s=m->services;
     unsigned char *src,*dst=NULL;
@@ -380,18 +470,13 @@ static int service_module(CwMachine *m,uint64_t at,uint64_t *result) {
     return CW_OK;
 }
 static int service_address(CwMachine *m,const uint64_t *a,uint64_t *result) {
-    static const char *const modules[]={"kernel32.dll","ucrtbase.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll","api-ms-win-crt-private-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll","api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll","api-ms-win-crt-environment-l1-1-0.dll","api-ms-win-crt-utility-l1-1-0.dll","api-ms-win-crt-locale-l1-1-0.dll",
-        "api-ms-win-crt-filesystem-l1-1-0.dll","shlwapi.dll"};
     CwServices *s=m->services;char name[128];int id;uint64_t module=a[0]-UINT64_C(0x20001);
     *result=0;
     if(module>=sizeof(modules)/sizeof(modules[0])){s->last_error=126;return CW_OK;}
     if(a[1]<=65535){s->last_error=127;return CW_OK;}
     if(!import_string(m,a[1],name,sizeof(name),0))return CW_API;
     id=cw_api_id(name);
-    if(id<0 || !cw_api_module_matches((unsigned int)id,modules[module])){s->last_error=127;return CW_OK;}
+    if(id<0 || !cw_api_module_matches((unsigned int)id,modules[module].name)){s->last_error=127;return CW_OK;}
     if(!((id<32?s->launch.api_mask:s->launch.api_mask_high[id/32-1])&(1U<<(id%32)))){s->last_error=5;return CW_OK;}
     s->dynamic_apis[id/32]|=1U<<(id%32);*result=cw_api_token((unsigned int)id);return CW_OK;
 }
@@ -404,6 +489,10 @@ int cw_api_dispatch(CwMachine *m) {
         if(!s || s->bound_machine!=m || !(m->plan.profile_flags&CW_PROFILE_DEFER_IMPORTS) ||
            !(s->launch.profile_flags&CW_PROFILE_DEFER_IMPORTS) || slot>=m->plan.import_count ||
            m->plan.imports[slot].api!=UINT32_MAX)return CW_API;
+        if(cw_present){
+            int status=winapi(m,slot);
+            if(status!=CW_UNIMPLEMENTED)return status;
+        }
         m->stop_import=slot+1;return CW_UNIMPLEMENTED;
     }
     if(token<CW_THUNK_BASE || token-CW_THUNK_BASE>=16U*CW_API_COUNT || (token-CW_THUNK_BASE)%16)return CW_MEMORY;
@@ -445,7 +534,7 @@ int cw_api_dispatch(CwMachine *m) {
     case CW_GET_STD_HANDLE:
         if((uint32_t)a[0]==UINT32_MAX-10)result=(s->launch.console_mask&1)?0x10001:0;
         else if((uint32_t)a[0]==UINT32_MAX-11)result=(s->launch.console_mask&2)?0x10002:0;
-        else if((uint32_t)a[0]==UINT32_MAX-9)result=0; /* stdin absent */
+        else if((uint32_t)a[0]==UINT32_MAX-9)result=s->standard_input?CW_STDIN_HANDLE:0;
         else {s->last_error=ERR_PARAMETER;result=UINT64_MAX;}
         break;
     case CW_WRITE_FILE:
@@ -490,6 +579,8 @@ int cw_api_dispatch(CwMachine *m) {
         else if(id>=CW_CREATE_EVENT && id<=CW_DUPLICATE_HANDLE){int status=cw_sync_call(m,id,a,&result);if(status)return status;}
         else return CW_API;
     }
+    /* A stream fault is terminal even when the PE ignores a short transfer. */
+    if(s->standard_input && s->standard_input->fault)return CW_API;
     m->r[0]=result;m->r[4]+=8;
     if(ret>=CW_TLS_RETURN)return cw_bootstrap_return(m,ret,m->r[4]-8);
     else m->ip=ret;

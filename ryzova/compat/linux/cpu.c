@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Bounded integer AMD64 interpreter. Unsupported encodings fail closed. */
 #include "process.h"
+int (*ryz_x11_call)(RyzCpu *);
 int (*ryz_linux_present)(const unsigned char *,unsigned int);
 #define CF 1U
 #define PF 4U
@@ -318,17 +319,47 @@ static uint64_t multiply(Cpu *c,uint64_t a,uint64_t b,unsigned int size)
     if(bm!=0 && am>limit/bm)c->flags|=CF|OF;
     return value;
 }
+/* Exact unsigned 64 x 64 product, also used for x87 significands on 6c. */
+static void wide_product(uint64_t a,uint64_t b,uint64_t *high,uint64_t *low)
+{
+    uint64_t t,w0,w1,w2;
+    w0=(a&mask(4))*(b&mask(4));
+    t=(a>>32)*(b&mask(4))+(w0>>32);w1=t&mask(4);w2=t>>32;
+    w1+=(a&mask(4))*(b>>32);
+    *high=(a>>32)*(b>>32)+w2+(w1>>32);*low=(w1<<32)|(w0&mask(4));
+}
+
+#include "x87.h"
+
+/* SQRTSD with default MXCSR. Extract two bits at a time from a 106-bit
+ * radicand. After the last digit, round up iff remainder > floor(root). */
+static uint64_t scalar_sqrt(uint64_t bits)
+{
+    XReal v=fp_binary(bits,8);
+    uint64_t m,r=0,root=0,trial;
+    int i;
+    if(!v.sig)return bits;
+    if(v.exp==FP_SPECIAL && v.sig!=FP_ONE)return bits|(UINT64_C(1)<<51);
+    if(v.neg)return UINT64_C(0xfff8000000000000);
+    if(v.exp==FP_SPECIAL)return bits;
+    m=v.sig>>11;
+    if(v.exp%2){m<<=1;v.exp--;}
+    for(i=52;i>=0;i--){
+        r<<=2;
+        if(i>=26)r|=(m>>(2*(i-26)))&3;
+        trial=(root<<2)+1;root<<=1;
+        if(r>=trial){r-=trial;root|=1;}
+    }
+    if(r>root)root++;
+    return ((uint64_t)(v.exp/2+1022)<<52)+root;
+}
+
 static void multiply_pair(Cpu *c,uint64_t b,unsigned int size,int is_signed)
 {
-    uint64_t bits=mask(size),a=c->r[0]&bits,low,high,t,w0,w1,w2,sign=UINT64_C(1)<<(size*8-1);
+    uint64_t bits=mask(size),a=c->r[0]&bits,low,high,t,sign=UINT64_C(1)<<(size*8-1);
     b&=bits;
     if(size<8){t=a*b;low=t&bits;high=(t>>(size*8))&bits;}
-    else{
-        w0=(a&mask(4))*(b&mask(4));
-        t=(a>>32)*(b&mask(4))+(w0>>32);w1=t&mask(4);w2=t>>32;
-        w1+=(a&mask(4))*(b>>32);
-        high=(a>>32)*(b>>32)+w2+(w1>>32);low=(w1<<32)|(w0&mask(4));
-    }
+    else wide_product(a,b,&high,&low);
     if(is_signed){if(a&sign)high=(high-b)&bits;if(b&sign)high=(high-a)&bits;}
     c->flags&=~(uint64_t)(CF|OF);
     if(is_signed?(high!=((low&sign)?bits:0)):(high!=0))c->flags|=CF|OF;
@@ -388,22 +419,58 @@ static int condition(Cpu *c, unsigned int n)
 }
 static void push(Cpu *c,uint64_t v){ store(c,c->r[4]-8,8,v); if(!c->fault)c->r[4]-=8; }
 static uint64_t pop(Cpu *c){ uint64_t v=load(c,c->r[4],8,RYZ_READ); if(!c->fault)c->r[4]+=8; return v; }
+
+#define PAGED_IOV_MAX 16U
+#define PAGED_OUTPUT_MAX 1048576U
+
+/* Treat write as a single span. Stage the entire request before the first
+ * output byte, even if a later transfer faults or evicts an earlier page. */
+static int paged_output(Cpu *c,int64_t *answer)
+{
+    unsigned char bytes[RYZ_PAGE];
+    uint64_t base=c->r[6],n=c->r[2],count=1,total=0,i,entry;
+    if((c->r[7]!=1 && c->r[7]!=2) || !c->p->write_output)
+        return RYZ_VM_SYSCALL_UNSUPPORTED;
+    if(c->r[0]==20){
+        count=n;
+        if(count>PAGED_IOV_MAX)return RYZ_VM_SYSCALL_UNSUPPORTED;
+        if(base>UINT64_MAX-count*16)return RYZ_VM_MAP_ERROR;
+    }
+    for(i=0;i<count;i++){
+        if(c->r[0]==20){
+            /* AMD64 iovec contains two little-endian 64-bit guest words. */
+            entry=c->r[6]+16*i;
+            base=load(c,entry,8,RYZ_READ);
+            n=load(c,entry+8,8,RYZ_READ);
+            if(c->fault)return RYZ_VM_MAP_ERROR;
+        }
+        if(!n)continue;
+        if(n>RYZ_PAGE-total || c->p->output_bytes>PAGED_OUTPUT_MAX-total-n)
+            return RYZ_VM_SYSCALL_UNSUPPORTED;
+        if(!c->m->transfer(c->m->pager,base,bytes+(size_t)total,(size_t)n,RYZ_READ))
+            return RYZ_VM_MAP_ERROR;
+        total+=n;
+    }
+    *answer=0;
+    if(total){
+        *answer=c->p->write_output(c->p->write_context,(int)c->r[7],bytes,(size_t)total);
+        if(*answer>(int64_t)total)return RYZ_VM_SYSCALL_UNSUPPORTED;
+        if(*answer>0)c->p->output_bytes+=(uint64_t)*answer;
+    }
+    return RYZ_VM_OK;
+}
+
 /* The paged profile exposes no contiguous pointers to legacy syscalls. */
 static int paged_call(Cpu *c)
 {
-    unsigned char bytes[RYZ_PAGE];
-    uint64_t n=c->r[2];
+    int status;
     int64_t answer=0;
     if(c->r[0]==60 || c->r[0]==231){
         c->p->exited=1;
         c->p->exit_status=(uint8_t)c->r[7];
-    }else if(c->r[0]==1 && (c->r[7]==1 || c->r[7]==2)){
-        if(n>RYZ_PAGE || c->p->output_bytes+n>1048576 || !c->p->write_output)
-            return RYZ_VM_SYSCALL_UNSUPPORTED;
-        if(n && !c->m->transfer(c->m->pager,c->r[6],bytes,(size_t)n,RYZ_READ))
-            return RYZ_VM_MAP_ERROR;
-        answer=c->p->write_output(c->p->write_context,(int)c->r[7],bytes,(size_t)n);
-        c->p->output_bytes+=n;
+    }else if(c->r[0]==1 || c->r[0]==20){
+        status=paged_output(c,&answer);
+        if(status!=RYZ_VM_OK)return status;
     }else return RYZ_VM_SYSCALL_UNSUPPORTED;
     c->r[1]=c->cur;
     c->r[11]=c->flags;
@@ -412,26 +479,32 @@ static int paged_call(Cpu *c)
     return RYZ_VM_OK;
 }
 
+/* Only for permission checks. Paged loads and stores still use transfer. */
+static int operand_access(RyzLinuxMemory *m,uint64_t at,unsigned size,unsigned rights)
+{
+    if(m->pager)return m->transfer(m->pager,at,NULL,size,rights);
+    return ryz_memory_access(m,at,size,rights);
+}
+
 static int guest_syscall(Cpu *c)
 {
     RyzLinuxRegs r;
     uint64_t nr=c->r[0], value;
     int64_t answer;
-    if(c->m->pager)return paged_call(c);
     if(nr==158 || nr==218){
         answer=-22;
         if(nr==218){
-            if(c->r[7]==0 || ryz_memory_access(c->m,c->r[7],4,RYZ_WRITE)){
+            if(c->r[7]==0 || operand_access(c->m,c->r[7],4,RYZ_WRITE)){
                 c->tid_address=c->r[7]; answer=(int64_t)c->p->ns.pid;
             }else answer=-14;
         }else if(c->r[7]==0x1002 || c->r[7]==0x1001){
             value=c->r[6];
-            if(value==0 || ryz_memory_access(c->m,value,1,RYZ_READ)){
+            if(value==0 || operand_access(c->m,value,1,RYZ_READ)){
                 if(c->r[7]==0x1002)c->fsbase=value;else c->gsbase=value;
                 answer=0;
             }else answer=-1;
         }else if(c->r[7]==0x1003 || c->r[7]==0x1004){
-            if(ryz_memory_access(c->m,c->r[6],8,RYZ_WRITE)){
+            if(operand_access(c->m,c->r[6],8,RYZ_WRITE)){
                 store(c,c->r[6],8,c->r[7]==0x1003?c->fsbase:c->gsbase); answer=0;
             }else answer=-14;
         }
@@ -439,15 +512,29 @@ static int guest_syscall(Cpu *c)
         c->result->syscall_count++;
         return RYZ_VM_OK;
     }
+    if(c->m->pager){
+        int state=paged_call(c);
+        if(state!=RYZ_VM_SYSCALL_UNSUPPORTED || !c->p->job_call)return state;
+        /* The sparse runner supplies its own closed set of process calls.
+         * Never fall through to the contiguous-arena dispatcher. */
+        r.rax=nr;r.rdi=c->r[7];r.rsi=c->r[6];r.rdx=c->r[2];
+        r.r10=c->r[10];r.r8=c->r[8];r.r9=c->r[9];
+        state=c->p->job_call(c->p->job_context,c,&r,&answer);
+        if(state!=RYZ_VM_OK)return state;
+        c->r[1]=c->cur;c->r[11]=c->flags;c->r[0]=(uint64_t)answer;
+        c->result->syscall_count++;
+        return RYZ_VM_OK;
+    }
     r.rax=nr;r.rdi=c->r[7];r.rsi=c->r[6];r.rdx=c->r[2];r.r10=c->r[10];r.r8=c->r[8];r.r9=c->r[9];
-    if((nr==97 || nr==160 || nr==302 || nr==109 || nr==112 || nr==121 || nr==124 || nr==7 || nr==56 || nr==202 || nr==273 || nr==274 || nr==24 || nr==60 || nr==231 || nr==15 || nr==35 || nr==36 || nr==37 || nr==38 || nr==128 || nr==230 || nr==34 || nr==57 || nr==58 || nr==59 || nr==61 || nr==62 || nr==127 || nr==130 || nr==131 || nr==200 || nr==234) && c->p->job_call){
+    if((RYZ_EPOLL_WAIT(nr) || nr==97 || nr==160 || nr==302 || nr==109 || nr==112 || nr==121 || nr==124 || nr==7 || nr==56 || nr==202 || nr==273 || nr==274 || nr==24 || nr==60 || nr==231 || nr==15 || nr==35 || nr==36 || nr==37 || nr==38 || nr==128 || nr==230 || nr==34 || nr==57 || nr==58 || nr==59 || nr==61 || nr==62 || nr==127 || nr==130 || nr==131 || nr==200 || nr==234) && c->p->job_call){
         int state=c->p->job_call(c->p->job_context,c,&r,&answer);
         if(state==RYZ_CPU_BLOCKED)return state;
         if(state==RYZ_CPU_EXECUTED){c->result->syscall_count++;return RYZ_VM_OK;}
         if(state!=RYZ_VM_OK)return state;
         c->r[1]=c->cur;c->r[11]=c->flags;c->r[0]=(uint64_t)answer;c->result->syscall_count++;return RYZ_VM_OK;
     }
-    if((nr==22 || nr==293) && c->p->world){
+    if((nr==22 || nr==293 || nr==213 || nr==233 || nr==283 || nr==284 ||
+        nr==286 || nr==287 || nr==290 || nr==291) && c->p->world){
         answer=ryz_linux_syscall(c->p,&r);
         if(answer==RYZ_LINUX_BLOCKED)return RYZ_CPU_BLOCKED;
         c->r[1]=c->cur;c->r[11]=c->flags;c->r[0]=(uint64_t)answer;c->result->syscall_count++;return RYZ_VM_OK;
@@ -477,6 +564,8 @@ static void guest_cpuid(Cpu *c)
         c->r[1]=UINT32_C(0x7461706d); /* mpat */
     }
 }
+#include "paged_shell.h"
+
 static int step(Cpu *c)
 {
     unsigned int op, op2=0, n, reg=0, group=0, size, type, count;
@@ -534,6 +623,14 @@ opcode:
         c->r[0]=(unsigned)event;
         break;
     }
+    case 0xd8: case 0xd9: case 0xda: case 0xdb:
+    case 0xdc: case 0xdd: case 0xde: case 0xdf:
+        if(c->repeat || c->operand16)return RYZ_VM_OPCODE_UNSUPPORTED;
+        rm=decode(c,&reg,&group,8);
+        if(c->fault)return RYZ_VM_MAP_ERROR;
+        rv=x87_step(c,op,group,rm);
+        if(rv!=RYZ_VM_OK)return rv;
+        break;
     case 0xf8:
         c->flags&=~UINT64_C(1);
         break;
@@ -591,7 +688,7 @@ opcode:
         if(op==0x86)size=1;
         rm=decode(c,&reg,&group,size);rr=regop(c,reg,size);
         if(locked && rm.reg>=0)return RYZ_VM_OPCODE_UNSUPPORTED;
-        if(rm.reg<0 && !ryz_memory_access(c->m,address(c,rm)+c->segment,size,RYZ_READ|RYZ_WRITE))return RYZ_VM_MAP_ERROR;
+        if(rm.reg<0 && !operand_access(c->m,address(c,rm)+c->segment,size,RYZ_READ|RYZ_WRITE))return RYZ_VM_MAP_ERROR;
         a=get(c,rm,size);b=get(c,rr,size);
         if(!c->fault){put(c,rm,size,b);put(c,rr,size,a);}
     }
@@ -781,7 +878,11 @@ opcode:
     case 0x0f: {
         op2=NEXT_BYTE(c);
         if(locked && op2!=0xc0 && op2!=0xc1 && op2!=0xb0 && op2!=0xb1)return RYZ_VM_OPCODE_UNSUPPORTED;
-        if(op2==5){ if(c->fault)return RYZ_VM_MAP_ERROR; rv=guest_syscall(c); if(rv!=RYZ_VM_OK)return rv; }
+        if(op2==5){
+            if(c->fault)return RYZ_VM_MAP_ERROR;
+            rv=c->m->pager?pg_shell_call(c):guest_syscall(c);
+            if(rv!=RYZ_VM_OK)return rv;
+        }
         else if(op2==0x31){
             /* RDTSC uses the bounded 32-bit guest step count, never host time. */
             c->r[0]=c->result->executed_steps;
@@ -801,11 +902,34 @@ opcode:
             for(n=0;n<size;n++){v=(v<<8)|(a&255);a>>=8;}
             put(c,rr,size,v);
         }
+        else if(op2==0xa4 || op2==0xa5 || op2==0xac || op2==0xad){
+            /* SHLD/SHRD, used by musl smoothsort for a two-word bitmap. */
+            rm=decode(c,&reg,&group,size);
+            n=size*8;
+            count=(unsigned)((op2&1)?c->r[1]:fetch(c,1))&(size==8?63:31);
+            if(c->fault)return RYZ_VM_MAP_ERROR;
+            if(count>n)return RYZ_VM_OPCODE_UNSUPPORTED; /* undefined for word */
+            a=get(c,rm,size);b=get(c,regop(c,reg,size),size);
+            if(c->fault)return RYZ_VM_MAP_ERROR;
+            if(count){
+                if(op2&8){
+                    v=(a>>count)|(b<<(n-count));
+                    saved=a>>(count-1);
+                }else{
+                    v=(a<<count)|(b>>(n-count));
+                    saved=a>>(n-count);
+                }
+                v=resultflags(c,v,size);
+                if(saved&1)c->flags|=CF;
+                if(count==1 && ((v^a)>>(n-1)))c->flags|=OF;
+                put(c,rm,size,v);
+            }else if(rm.reg>=0 && size==4)put(c,rm,size,a);
+        }
         else if(op2==0xc0 || op2==0xc1){
             if(op2==0xc0)size=1;
             rm=decode(c,&reg,&group,size);rr=regop(c,reg,size);
             if(locked && rm.reg>=0)return RYZ_VM_OPCODE_UNSUPPORTED;
-            if(rm.reg<0 && !ryz_memory_access(c->m,address(c,rm)+c->segment,size,RYZ_READ|RYZ_WRITE))return RYZ_VM_MAP_ERROR;
+            if(rm.reg<0 && !operand_access(c->m,address(c,rm)+c->segment,size,RYZ_READ|RYZ_WRITE))return RYZ_VM_MAP_ERROR;
             a=get(c,rm,size);b=get(c,rr,size);
             if(!c->fault){v=arithmetic(c,0,a,b,size);put(c,rr,size,a);put(c,rm,size,v);}
         }
@@ -813,7 +937,7 @@ opcode:
             if(op2==0xb0)size=1;
             rm=decode(c,&reg,&group,size);
             if(locked && rm.reg>=0)return RYZ_VM_OPCODE_UNSUPPORTED;
-            if(rm.reg<0 && !ryz_memory_access(c->m,address(c,rm)+c->segment,size,RYZ_WRITE))return RYZ_VM_MAP_ERROR;
+            if(rm.reg<0 && !operand_access(c->m,address(c,rm)+c->segment,size,RYZ_WRITE))return RYZ_VM_MAP_ERROR;
             a=get(c,regop(c,0,size),size);b=get(c,rm,size);
             if(!c->fault){
                 arithmetic(c,7,a,b,size);
@@ -852,7 +976,7 @@ opcode:
             if(rm.reg>=0)memcpy(bytes,c->xmm[rm.reg]+half,8);
             else{
                 a=address(c,rm)+c->segment;
-                if(op2!=0x6c && ((a&15) || !ryz_memory_access(c->m,a,16,RYZ_READ)))return RYZ_VM_MAP_ERROR;
+                if(op2!=0x6c && ((a&15) || !operand_access(c->m,a,16,RYZ_READ)))return RYZ_VM_MAP_ERROR;
                 v=load(c,a+half,8,RYZ_READ);
                 for(count=0;count<8;count++)bytes[count]=(unsigned char)(v>>(count*8));
             }
@@ -906,15 +1030,19 @@ opcode:
                 memcpy(c->xmm[reg],&value,8);
             }
         }
-        else if(op2==0x2c && c->repeat==0xf2 && !c->operand16 && size==4){
-            double value;
+        else if(op2==0x2c && c->repeat==0xf2 && !c->operand16){
             rm=decode(c,&reg,&group,8);
-            value=bits_double(scalar_bits(c,rm));
+            a=scalar_bits(c,rm);
             if(!c->fault){
-                v=UINT32_C(0x80000000);
-                if(value>=-2147483648.0 && value<2147483648.0)v=(uint32_t)(int32_t)value;
-                put(c,regop(c,reg,4),4,v);
+                if(!fp_to_integer(fp_binary(a,8),size,3,&v))
+                    v=UINT64_C(1)<<(size*8-1);
+                put(c,regop(c,reg,size),size,v);
             }
+        }
+        else if(op2==0x51 && c->repeat==0xf2 && !c->operand16){
+            rm=decode(c,&reg,&group,8);
+            a=scalar_bits(c,rm);
+            if(!c->fault){v=scalar_sqrt(a);memcpy(c->xmm[reg],&v,8);}
         }
         else if((op2==0x2e || op2==0x2f) && c->operand16 && !c->repeat){
             rm=decode(c,&reg,&group,8);
@@ -1030,6 +1158,7 @@ opcode:
 void ryz_cpu_init(RyzCpu *c,RyzLinuxProcess *p,RyzLinuxMemory *m,uint64_t entry,uint64_t stack,RyzVmResult *result)
 {
     memset(c,0,sizeof(*c));c->p=p;c->m=m;c->ip=entry;c->r[4]=stack;c->flags=0x202;c->result=result;
+    c->x87.control=RYZ_X87_DEFAULT;
 }
 /* A quiet job can run to the next scheduler poll. Stop on each syscall
  * (including exec), fault or budget boundary. Time is still per instruction,
@@ -1043,6 +1172,7 @@ int ryz_cpu_slice(RyzCpu *c,unsigned int *quantum,uint64_t *clock)
         if(c->m->file_dirty)ryz_memory_commit(c->m,1);
         c->m->bus_valid=0;
         c->result->last_rip=c->ip;c->result->executed_steps++;c->extra_steps=0;
+        if(c->ip>=RYZ_X11_BASE && ryz_x11_call)return ryz_x11_call(c);
         rv=step(c);if(rv==RYZ_CPU_MOVED)return rv;
         if(c->m->file_dirty)ryz_memory_commit(c->m,1);
         c->result->executed_steps+=c->extra_steps;
@@ -1063,7 +1193,9 @@ int ryz_cpu_run(RyzLinuxProcess *p,RyzLinuxMemory *m,uint64_t entry,uint64_t sta
     ryz_cpu_init(&c,p,m,entry,stack,result);
     for(;;){
         rv=ryz_cpu_tick(&c);if(rv!=RYZ_VM_OK)return rv;
-        if(p->exited){if(c.tid_address && ryz_memory_access(m,c.tid_address,4,RYZ_WRITE))store(&c,c.tid_address,4,0);
+        if(p->exited){
+            if(c.tid_address && operand_access(m,c.tid_address,4,RYZ_WRITE))
+                store(&c,c.tid_address,4,0);
             result->exited=1;result->exit_status=p->exit_status;return RYZ_VM_OK;}
     }
 }
