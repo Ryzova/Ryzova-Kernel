@@ -9,6 +9,11 @@
 #include <sys/wait.h>
 #include "h9.h"
 #include "fixture.h"
+#ifdef H10_RUNTIME
+#include <unistd.h>
+#include <poll.h>
+#include "../../h10/h10.h"
+#endif
 
 static int address, pinned, kind, failed, opened, selected, down, drop, changed;
 static int epoch, connection, corrupt;
@@ -48,6 +53,63 @@ h8dedicated(void)
 	return !getenv("H9_ORDINARY");
 }
 
+#ifdef H10_RUNTIME
+/* Use actual stream reads for the multiplexed CLI. The synthetic state
+ * below is private to a port process, including its fault selection. */
+static int location, hubid;
+
+void
+h9ticket(char *dst, int seq)
+{
+	snprintf(dst, H9Ticket, "test-%d-%d", h10slot(), seq);
+}
+
+int
+h9input(char *buf, int size)
+{
+	struct pollfd f = {0, POLLIN, 0};
+	int status, n;
+
+	if(h10slot()){
+		assert(!selected && !opened);
+		assert(waitpid(-1, &status, WNOHANG) == -1 && errno == ECHILD);
+	}
+	n = poll(&f, 1, 25);
+	if(!n)
+		return 0;
+	if(n < 0)
+		return -2;
+	n = read(0, buf, size);
+	return n > 0 ? n : n == 0 ? -1 : -2;
+}
+
+int
+h9find(int hub, int port)
+{
+	assert(!pinned && h10slot());
+	if(!location){
+		location = port;
+		hubid = hub;
+		address = 6 + h10slot();
+		if(h10slot() == 1){
+			kind = !!getenv("H10_SINGLE");
+			corrupt = !!getenv("H10_CORRUPT");
+			drop = !!getenv("H10_DROP");
+			if(getenv("H10_EXIT"))
+				fault = Fexit;
+		}
+	}
+	assert(hubid == hub && location == port);
+	return address;
+}
+
+int
+h9here(int id, int hub, int port)
+{
+	assert(pinned && location == port && hubid == hub);
+	return address == id && epoch == connection;
+}
+#else
 void
 h9ticket(char *dst, int seq)
 {
@@ -106,6 +168,8 @@ h9here(int id, int hub, int port)
 	assert(pinned && hub == 1 && port == 2);
 	return address == id && connection == epoch;
 }
+
+#endif
 
 int
 h8connect(int id)
@@ -194,6 +258,10 @@ h8read(int fd, unsigned char *out)
 	unsigned char data[] = {7, 0xbd, 0xff, 6, 0};
 
 	assert(h8protocol(id));
+#ifdef H10_RUNTIME
+	if(h10slot() == 1 && getenv("H10_DELAY") && id != 1)
+		poll(NULL, 0, 600);
+#endif
 	printf("TEST input=%d\n", id);
 	if(id != 1){
 		memcpy(out, data, sizeof data);

@@ -10,6 +10,12 @@
 #endif
 #include "h8.h"
 
+#ifdef H10_RUNTIME
+#include "../h10/h10.h"
+#undef print
+#define print h10print
+#endif
+
 typedef struct Route Route;
 struct Route {
 	H8Interface *iface;
@@ -226,8 +232,23 @@ publish(int count)
 	}
 }
 
+#ifdef H10_RUNTIME
+/* The supervisor acquires the registry before forking any port. Each
+ * child inherits a private copy and the lock remains held until exit. */
+static int held;
+
+int
+h10hold(void)
+{
+	held = h4lock(&registry);
+	return held;
+}
+#else
+#define held 0
+#endif
+
 /* A nonzero ID opens a one-shot H8 session. Zero uses H9's pinned
- * control channel. Neither path holds the package lock between requests. */
+ * control channel. H10 holds the registry across all port requests. */
 int
 h8request(int id, int count, char *token, char **args, H8Review *review)
 {
@@ -237,7 +258,7 @@ h8request(int id, int count, char *token, char **args, H8Review *review)
 		return 0;
 	if(review)
 		memset(review, 0, sizeof *review);
-	if(!h4lock(&registry)){
+	if(!held && !h4lock(&registry)){
 		print("H8_DENIED registry\n");
 		return 0;
 	}
@@ -256,7 +277,7 @@ h8request(int id, int count, char *token, char **args, H8Review *review)
 	}
 	if(id)
 		h8disconnect();
-	if(!h4unlock() || !ok)
+	if((!held && !h4unlock()) || !ok)
 		return 0;
 	if(count)
 		publish(count);

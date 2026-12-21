@@ -30,6 +30,7 @@ check:V: h2lab
 	./h2lab keyboard 0200040500000000
 
 clean:V:
+	rm -f h10usb h10manager.$O h10broker.$O h10watch.$O
 	rm -f h9usb h9main.$O h9native.$O h9watch.$O h9port.$O h9broker.$O h9usb.$O
 	rm -f h8usb h8usb.$O h8config.$O h8broker.$O
 	rm -f h7lab h7worker h7usb h7main.$O h7lab.$O h7child.$O h7worker.$O h7layout.$O h7session.$O h7usbmain.$O h7usb.$O
@@ -284,3 +285,21 @@ h9usb.$O: $H8/usb.c $H9HEADERS qemu.h $USB/usb.h
 
 h9usb: h7worker $H9USB $H5COMMON
 	$LD -o $target $H9USB $H5COMMON
+
+# One foreground supervisor. Each H9 port broker has private USB state.
+H10=../h10
+H10FLAGS=$H9FLAGS -DH10_RUNTIME
+H10HEADERS=$H10/h10.h $H9HEADERS
+H10USB=h9main.$O h10manager.$O h10watch.$O h9port.$O h9native.$O h10broker.$O h9usb.$O h8config.$O h7session.$O h6class.$O qemumouse.$O dev.$O dump.$O parse.$O
+
+h10manager.$O: $H10/manager.c $H10HEADERS
+	$CC $H10FLAGS -o $target $H10/manager.c
+
+h10watch.$O: $H9/watch.c $H10HEADERS
+	$CC $H10FLAGS -o $target $H9/watch.c
+
+h10broker.$O: $H8/broker.c $H10HEADERS
+	$CC $H10FLAGS -o $target $H8/broker.c
+
+h10usb: h7worker $H10USB $H5COMMON
+	$LD -o $target $H10USB $H5COMMON

@@ -18,6 +18,8 @@ The [H8 composite broker](h8/README.md) runs approved interfaces of a
 single emulated USB device in separate H7 workers.
 The [H9 hotplug manager](h9/README.md) watches one USB port in the terminal,
 invalidates old approvals on detach and recovers after an interrupted batch.
+The [H10 multi-device manager](h10/README.md) runs two to four independent
+port brokers from a single foreground command.
 
 This example tests whether two device models can share one decoder, while
 separate workers limit the effect of a bad report or a failed decoder. It

@@ -10,6 +10,12 @@
 #endif
 #include "h9.h"
 
+#ifdef H10_RUNTIME
+#include "../h10/h10.h"
+#undef print
+#define print h10print
+#endif
+
 typedef struct Watch Watch;
 struct Watch {
 	int hub, port, candidate, attempts, delay, id, generation;
@@ -168,8 +174,13 @@ invalid:
 	return 1;
 }
 
+#ifdef H10_RUNTIME
+int
+h9watch(int argc, char **argv)
+#else
 int
 h3main(int argc, char **argv)
+#endif
 {
 	char buf[128], line[H9Line];
 	int n, i, len, bad, ok;
@@ -199,6 +210,10 @@ h3main(int argc, char **argv)
 					ok = 1;
 					goto done;
 				}
+#ifdef H10_RUNTIME
+				if(!h10done())
+					goto done;
+#endif
 				len = bad = 0;
 			}else if(buf[i] < ' ' || buf[i] > '~' || len == H9Line-1)
 				bad = 1;
