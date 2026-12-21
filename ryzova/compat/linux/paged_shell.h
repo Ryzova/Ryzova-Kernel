@@ -197,6 +197,7 @@ static int64_t pg_read_input(Cpu *c)
 static int pg_shell_call(Cpu *c)
 {
     uint64_t nr=c->r[0],pid=pg_pid(c),pending;
+    uint64_t group=c->p->tgid?c->p->tgid:pid;
     int64_t answer=0;
     int state;
     /* A handler can siglongjmp back to its caller instead of returning via
@@ -244,9 +245,10 @@ static int pg_shell_call(Cpu *c)
         else if(c->r[6]<2)answer=-34;
         else answer=pg_copy(c,c->r[7],(unsigned char *)"/",2,RYZ_WRITE)?2:-14;
         break;
-    case 39:case 186:answer=(int64_t)pid;break;
+    case 39:answer=(int64_t)group;break;
+    case 186:answer=(int64_t)pid;break;
     case 62:case 200:case 234:
-        if(c->r[7]!=pid || (nr==234 && c->r[6]!=pid))answer=-3;
+        if(c->r[7]!=(nr==200?pid:group) || (nr==234 && c->r[6]!=pid))answer=-3;
         else answer=pg_raise(c,nr==234?c->r[2]:c->r[6],nr!=62);
         break;
     case 127:

@@ -1,166 +1,231 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Linux --demand only. Private spaces and anonymous shared objects all
- * debit one Core pager pool. A mapping holds the object, never a frame. */
+/* Linux --demand only. One pool for private spaces, shared objects and
+ * sparse memory files. A view holds an object reference, never a frame. */
 #ifndef RYZ_LINUX_DEMAND_MEMORY_H
 #define RYZ_LINUX_DEMAND_MEMORY_H
 #define DM_TASKS 8U
+#define DM_FDS 16U
+#define DM_FILE_MAX (64U*1024*1024)
 typedef struct DmObject DmObject;
 typedef struct DmTask DmTask;
 typedef struct DmGroup DmGroup;
 struct DmObject {
     PgSpace cache;
-    unsigned refs;
+    uint64_t size;
+    unsigned refs,file;
 };
 struct DmGroup {
     DmTask *task[DM_TASKS];
     unsigned nextpid,live,objects,peak,waits,wakes,shared_faults,packed_copies;
-    uint64_t ticket;
+    unsigned threads,files,timeouts,reclaimed,pins;
+    uint64_t ticket,idle;
 };
 struct DmTask {
     PgSpace space;
     DmGroup *group;
-    DmObject *shared[PG_ANON_MAX];
-    unsigned nshared;
+    DmTask *owner;
+    DmObject *files[DM_FDS],*shared[PG_ANON_MAX];
+    uint64_t start[PG_ANON_MAX],end[PG_ANON_MAX],offset[PG_ANON_MAX];
+    uint64_t guard[PG_ANON_MAX],writable[PG_ANON_MAX];
+    unsigned nshared,nguards,retired;
     RyzLinuxMemory mem;
     RyzLinuxProcess proc;
     RyzCpu cpu;
     unsigned status;
     int waiting;
-    uint64_t ticket,word;
+    uint64_t ticket,word,deadline;
     void *key;
+    DmObject *pin;
     unsigned mask;
     int woken;
 };
 
-/* All inherited views keep their address. New mappings at the same
- * address in two descendants have distinct objects and distinct futex keys. */
-static DmObject *
-dm_object(DmTask *t,uint64_t at)
+static DmTask *
+dm_mm(DmTask *t)
+{
+    return t->owner?t->owner:t;
+}
+
+/* All aliases of a file use the file offset as the cache and futex
+ * coordinate. Anonymous objects have separate identities even after reuse. */
+static unsigned
+dm_view(DmTask *t,uint64_t at)
 {
     unsigned i;
-    PgSegment *r;
-    for(i=0;i<t->nshared;i++){
-        r=&t->shared[i]->cache.ranges[0];
-        if(at>=r->address && at<r->map_end)return t->shared[i];
+    for(i=0;i<t->nshared;i++)
+        if(at>=t->start[i] && at<t->end[i])break;
+    return i;
+}
+
+static DmObject *
+dm_translate(DmTask *t,uint64_t *at)
+{
+    unsigned i=dm_view(t,*at);
+    if(i==t->nshared)return NULL;
+    *at=(*at-t->start[i])+t->offset[i];
+    return t->shared[i];
+}
+
+static DmObject *
+dm_new(DmTask *t,uint64_t size,unsigned file)
+{
+    PgSpace *s=&t->space;
+    PgPool layout=*s->pool;
+    PgSegment map;
+    DmObject *o=malloc(sizeof *o);
+    memset(&map,0,sizeof map);
+    map.memory_bytes=map.map_end=file?DM_FILE_MAX:size;
+    map.flags=PgR|PgW;
+    if(layout.limit>map.memory_bytes/PgSize)layout.limit=(unsigned)(map.memory_bytes/PgSize);
+    if(layout.limit>4096)layout.limit=4096;
+    if(!o || !pg_start(&o->cache,&layout,&map,1,s->context,s->read,0)){
+        free(o);
+        return NULL;
     }
-    return NULL;
+    o->cache.pool=s->pool;
+    o->size=size;
+    o->file=file;
+    o->refs=1;
+    t->group->objects++;
+    if(t->group->objects>t->group->peak)t->group->peak=t->group->objects;
+    return o;
 }
 
 static void
-dm_detach(DmTask *t,DmObject *o)
+dm_put(DmGroup *g,DmObject *o)
 {
-    unsigned i;
-    for(i=0;i<t->nshared;i++)if(t->shared[i]==o){
-        t->shared[i]=t->shared[--t->nshared];
-        if(!--o->refs){
-            pg_drop(&o->cache);
-            t->group->objects--;
-            free(o);
-        }
-        return;
+    if(!--o->refs){
+        pg_drop(&o->cache);
+        g->objects--;
+        free(o);
     }
 }
 
 static void
 dm_drop(DmTask *t)
 {
-    while(t->nshared)dm_detach(t,t->shared[0]);
+    unsigned i;
+    if(t->owner)return;
+    while(t->nshared)dm_put(t->group,t->shared[--t->nshared]);
+    for(i=3;i<DM_FDS;i++)if(t->files[i]){
+        dm_put(t->group,t->files[i]);
+        t->files[i]=NULL;
+    }
     pg_drop(&t->space);
 }
 
 static int64_t
-dm_mapping(DmTask *t,const RyzLinuxRegs *r)
+dm_mapping(DmTask *caller,const RyzLinuxRegs *r)
 {
+    DmTask *t=dm_mm(caller);
     RyzLinuxRegs request=*r;
     PgSpace *s=&t->space;
-    DmObject *o;
-    PgPool layout;
+    DmObject *o=NULL;
     PgSegment *map;
     int64_t at;
+    unsigned i,j;
     if(r->rax==11){
-        o=dm_object(t,r->rdi);
-        at=pg_mapping(s,&t->cpu,r);
-        if(!at && o)dm_detach(t,o);
-        return at;
+        at=pg_mapping(s,&caller->cpu,r);
+        if(at)return at;
+        i=dm_view(t,r->rdi);
+        if(i<t->nshared){
+            dm_put(t->group,t->shared[i]);
+            j=--t->nshared;
+            t->shared[i]=t->shared[j];
+            t->start[i]=t->start[j];
+            t->end[i]=t->end[j];
+            t->offset[i]=t->offset[j];
+        }
+        for(i=0;i<t->nguards;i++)if(t->guard[i]==r->rdi){
+            t->guard[i]=t->guard[--t->nguards];
+            t->writable[i]=t->writable[t->nguards];
+            break;
+        }
+        return 0;
     }
-    if(r->r10!=0x21)return pg_mapping(s,&t->cpu,r);
-    /* The existing allocator checks the descriptor, offset, permissions,
-     * address allowance, map count and stack guard. No frame is allocated. */
+    if(r->r10==1){
+        if(r->r8>=DM_FDS || !(o=t->files[r->r8]))return -9;
+        if((r->r9%PgSize) || r->r9>=DM_FILE_MAX || r->rsi>DM_FILE_MAX-r->r9)return -22;
+        request.r8=UINT64_MAX;
+        request.r9=0;
+    }else if(r->r10!=0x21)return pg_mapping(s,&caller->cpu,r);
     request.r10=0x22;
-    at=pg_mapping(s,&t->cpu,&request);
+    at=pg_mapping(s,&caller->cpu,&request);
     if(at<0)return at;
     map=pg_range(s,(uint64_t)at,1,0);
-    o=malloc(sizeof *o);
-    layout=*s->pool;
-    if(layout.limit>map->memory_bytes/PgSize)layout.limit=(unsigned)(map->memory_bytes/PgSize);
-    if(layout.limit>4096)layout.limit=4096;
-    if(!o || !pg_start(&o->cache,&layout,map,1,s->context,s->read,0)){
-        free(o);
+    if(o)o->refs++;
+    else if(!(o=dm_new(t,map->memory_bytes,0))){
         s->count--;
         memmove(map,map+1,(s->ranges+s->count-map)*sizeof *map);
         return -12;
     }
-    o->cache.pool=s->pool;
-    o->refs=1;
-    t->shared[t->nshared++]=o;
-    t->group->objects++;
-    if(t->group->objects>t->group->peak)t->group->peak=t->group->objects;
+    i=t->nshared++;
+    t->shared[i]=o;
+    t->start[i]=map->address;
+    t->end[i]=map->map_end;
+    t->offset[i]=r->r9;
     return at;
 }
 
-/* Shared data belongs to the object. Discarding one view must never
- * discard another process's writes. Private ranges lose only this task's
- * references, including packed records. */
+/* musl reserves a PROT_NONE private stack, then enables just its suffix.
+ * Keep the guard in the address allocator until the whole stack is freed. */
 static int64_t
-dm_discard(DmTask *t,const RyzLinuxRegs *r)
+dm_stack(DmTask *t,const RyzLinuxRegs *r)
 {
     PgSpace *s=&t->space;
-    uint64_t at=r->rdi,size=r->rsi;
-    PgSegment *map;
-    if(r->rdx!=4 || (at%PgSize) || size>UINT64_MAX-(PgSize-1))return -22;
-    if(!size)return 0;
-    size=(size+PgSize-1)&~(uint64_t)(PgSize-1);
-    if(at>UINT64_MAX-size || (uint64_t)(size_t)size!=size)return -22;
-    map=pg_range(s,at,(size_t)size,0);
-    if(!map)return -12;
-    if(map<s->ranges+s->heap)return -22;
-    if(dm_object(t,at))return 0;
-    return pg_release(s,&t->cpu,at,at+size)?0:-12;
+    PgSegment *m;
+    unsigned i;
+    if(r->rdx!=3 || r->rdi%PgSize || !r->rsi || r->rsi%PgSize)return -22;
+    for(i=s->heap+1;i<s->count;i++){
+        m=&s->ranges[i];
+        if(m->flags || r->rdi<m->address || r->rdi>=m->map_end ||
+           m->map_end-r->rdi!=r->rsi || dm_view(t,r->rdi)!=t->nshared)continue;
+        t->guard[t->nguards]=m->address;
+        t->writable[t->nguards++]=r->rdi;
+        m->flags=PgR|PgW;
+        return 0;
+    }
+    return -1;
 }
 
-/* Under pressure the faulting cache may have no victims of its own.
- * Search sibling caches too. Protect BOTH operand pages in every cache. */
+/* Also consider unmapped files and objects held only by a blocked waiter. */
 static int
-dm_room(DmGroup *g,PgSpace *s,uint64_t lo,uint64_t hi)
+dm_room(DmGroup *g,PgSpace *s,uint64_t page)
 {
     DmTask *t;
     PgSpace *other;
     unsigned i,j;
-    if(pg_room(s,lo,hi))return 1;
+    if(pg_room(s,page,page))return 1;
     for(i=0;i<DM_TASKS;i++){
         t=g->task[i];
-        if(!t || t->proc.exited)continue;
-        if(&t->space!=s && pg_room(&t->space,lo,hi))return 1;
+        if(!t)continue;
+        if(t->pin && &t->pin->cache!=s && pg_room(&t->pin->cache,1,0))return 1;
+        if(t->owner || !t->space.table)continue;
+        if(&t->space!=s && pg_room(&t->space,1,0))return 1;
         for(j=0;j<t->nshared;j++){
             other=&t->shared[j]->cache;
-            if(other!=s && pg_room(other,lo,hi))return 1;
+            if(other!=s && pg_room(other,1,0))return 1;
+        }
+        for(j=3;j<DM_FDS;j++)if(t->files[j]){
+            other=&t->files[j]->cache;
+            if(other!=s && pg_room(other,1,0))return 1;
         }
     }
     return 0;
 }
 
 static PgFrame *
-dm_fault(DmTask *t,uint64_t page,uint64_t pos,int write,uint64_t lo,uint64_t hi)
+dm_fault(DmTask *t,DmObject *o,uint64_t pos,int write)
 {
-    DmObject *o=dm_object(t,pos);
     PgSpace *s=o?&o->cache:&t->space;
     PgSlot *p;
     PgFrame *frame;
+    uint64_t page=pos-pos%PgSize;
     unsigned i=pg_bucket(s,page,s->buckets);
     for(p=s->table[i];p;p=p->next)
-        if(p->address==page && (!write || p->frame->refs==1))return p->frame;
-    if(!dm_room(t->group,s,lo,hi))return NULL;
-    frame=pg_fault(s,pg_range(s,pos,1,0),page,write,lo,hi);
+        if(p->address==page && (o || !write || p->frame->refs==1))return p->frame;
+    if(!dm_room(t->group,s,page))return NULL;
+    frame=pg_fault(s,pg_range(s,pos,1,0),page,write,page,page);
     if(o && frame)t->group->shared_faults++;
     return frame;
 }
@@ -168,23 +233,35 @@ dm_fault(DmTask *t,uint64_t page,uint64_t pos,int write,uint64_t lo,uint64_t hi)
 static int
 dm_transfer(void *context,uint64_t at,unsigned char *data,size_t n,unsigned rights)
 {
-    DmTask *t=context;
+    DmTask *t=dm_mm(context);
     PgFrame *a,*b=NULL;
-    uint64_t lo,hi;
+    DmObject *x,*y=NULL;
+    uint64_t hi,pos=at;
     size_t off,first;
-    if(!data || (!t->nshared && t->group->live==1))
+    unsigned i;
+    if(!t->nshared && !t->nguards && t->group->live==1 && !t->group->objects)
         return pg_transfer(&t->space,at,data,n,rights);
-    /* A probe validates size, overflow, both ranges and both permissions.
-     * Read+write is valid only for a permission probe. */
-    if(rights==(PgR|PgW) || !pg_transfer(&t->space,at,NULL,n,rights))return 0;
+    if((data && rights==(PgR|PgW)) || !pg_transfer(&t->space,at,NULL,n,rights))return 0;
+    for(i=0;i<t->nguards;i++)
+        if(at<t->writable[i] && at+n>t->guard[i])return 0;
     off=(size_t)(at%PgSize);
-    lo=at-off;
-    hi=(at+n-1)/PgSize*PgSize;
-    first=lo==hi?n:PgSize-off;
-    a=dm_fault(t,lo,at,rights==PgW,lo,hi);
+    first=n>PgSize-off?PgSize-off:n;
+    x=dm_translate(t,&pos);
+    if(x && pos-off>=x->size)return 0;
+    hi=at+first;
+    if(first<n){
+        y=dm_translate(t,&hi);
+        if(y && hi>=y->size)return 0;
+    }
+    if(!data)return 1;
+    a=dm_fault(t,x,pos,rights==PgW);
     if(!a)return 0;
-    if(lo!=hi){
-        b=dm_fault(t,hi,hi,rights==PgW,lo,hi);
+    if(first<n){
+        /* Translated pages may be nonadjacent or even the very same
+         * file page. Pin the first across eviction and COW on the second. */
+        a->refs++;
+        b=dm_fault(t,y,hi,rights==PgW);
+        a->refs--;
         if(!b)return 0;
     }
     if(rights==PgW){

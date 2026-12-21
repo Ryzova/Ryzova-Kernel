@@ -205,7 +205,15 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
             result.forks,result.peak_tasks,pool.copies,group.packed_copies,group.peak,group.shared_faults,
             group.waits,group.wakes,group.objects);
     }
-    if(group.live || group.objects || pool.live || pool.packed || status!=RYZ_VM_OK || !result.exited)return 65;
+    if(group.threads || group.files || group.timeouts || group.reclaimed){
+#ifdef RYZ_PLAN9
+        fprint(2,"L10_VM threads=%ud memfds=%ud timeouts=%ud reclaimed=%ud remaining_pins=%ud\n",
+#else
+        fprintf(stderr,"L10_VM threads=%u memfds=%u timeouts=%u reclaimed=%u remaining_pins=%u\n",
+#endif
+            group.threads,group.files,group.timeouts,group.reclaimed,group.pins);
+    }
+    if(group.live || group.pins || group.objects || pool.live || pool.packed || status!=RYZ_VM_OK || !result.exited)return 65;
     return result.exit_status;
 }
 
