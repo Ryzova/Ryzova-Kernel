@@ -67,6 +67,7 @@ class InteractiveCompletionTests(unittest.TestCase):
             ('copy notes t', 'copy notes to'), ('ryz work us', 'ryz work use'),
             ('ryz pro', 'ryz proc'), ('ryz help pro', 'ryz help proc'),
             ('ryz proc res', 'ryz proc resume'), ('ryz proc stat', 'ryz proc status'),
+            ('ryz proc par', 'ryz proc parallel'),
             ('ryz proc forg', 'ryz proc forget'), ('ryz proc pau', 'ryz proc pause'),
             ('ryz help wor', 'ryz help work'), ('ryz   work   pr', 'ryz   work   probe'),
         ]:

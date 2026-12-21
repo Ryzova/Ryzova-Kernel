@@ -86,6 +86,7 @@ class WorkspaceShellTests(WorkspaceShellCase):
         body = '\n'.join(integration_script('http://10.0.2.2:8080'))
         body += '\n' + (ROOT / 'tests/tos1_k4_guest.rc').read_text()
         body += '\n' + (ROOT / 'tests/tos1_k5_guest.rc').read_text()
+        body += '\n' + (ROOT / 'tests/tos1_k6_guest.rc').read_text()
         p = self.shell('fn guestproof {\n' + body + '\n}\necho parsed')
         self.assertEqual((p.stdout, p.stderr), ('parsed\n', ''))
 
@@ -132,6 +133,18 @@ class WorkspaceShellTests(WorkspaceShellCase):
         """)
         self.assertEqual(result.stdout, '1234\n')
         self.assertIn('ryz proc start', self.shell('ryz help proc').stdout)
+
+    def test_parallel_dispatch_preserves_group_arguments(self):
+        result = self.shell("""
+            fn /amd64/bin/ryzwork {
+                ~ $#* 9 && ~ $1 proc && ~ $2 parallel && ~ $3 --jobs && ~ $4 2 &&
+                    ~ $5 'demo app' && ~ $6 'a ; $b' && ~ $7 :: && ~ $8 next && ~ $9 '' || exit argv
+                echo passed
+            }
+            ryz proc parallel --jobs 2 'demo app' 'a ; $b' :: next ''
+        """)
+        self.assertEqual(result.stdout, 'passed\n')
+        self.assertIn('ryz proc parallel', self.shell('ryz help proc').stdout)
 
     def test_bare_and_scripted_list(self):
         self.assertEqual(self.shell('ryz work list').stdout, '')

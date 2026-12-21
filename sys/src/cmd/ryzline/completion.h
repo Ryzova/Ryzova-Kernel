@@ -287,8 +287,12 @@ tabcontext(Editline *l, int start, char **options, int *english)
 		if(preview && strcmp(arg,"target") && strcmp(arg,"workflow"))
 			return TabNone;
 		if(!strcmp(arg,"proc")){
-			if(n==2)
-				*options = "err forget hold list out pause resume start status stop wait";
+			if(n==2){
+				*options = "err forget hold list out parallel pause resume start status stop wait";
+				return TabNone;
+			}
+			if(!strcmp(w[2],"parallel") && (n==3 || !strcmp(w[n-1],"::")))
+				return TabFile;
 			if(n==3 && (!strcmp(w[2],"start") || !strcmp(w[2],"hold")))
 				return TabFile;
 			return TabNone;
