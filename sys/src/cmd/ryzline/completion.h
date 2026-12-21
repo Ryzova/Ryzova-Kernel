@@ -288,7 +288,7 @@ tabcontext(Editline *l, int start, char **options, int *english)
 			return TabNone;
 		if(!strcmp(arg,"proc")){
 			if(n==2){
-				*options = "err forget hold list out parallel pause resume start status stop wait";
+				*options = "capacity err forget hold list out parallel pause resume start status stop wait";
 				return TabNone;
 			}
 			if(!strcmp(w[2],"parallel") && (n==3 || !strcmp(w[n-1],"::")))

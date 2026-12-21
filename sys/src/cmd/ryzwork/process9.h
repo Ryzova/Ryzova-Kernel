@@ -437,6 +437,10 @@ k4command(int argc, char **argv)
 	int op, i, fd;
 	char *id;
 
+	if(argc && !strcmp(argv[0], "capacity")){
+		k7capacity(argc);
+		return;
+	}
 	if(argc && !strcmp(argv[0], "parallel")){
 		k6command(argc, argv);
 		return;
@@ -450,7 +454,7 @@ k4command(int argc, char **argv)
 		return;
 	}
 	if(!op || (op == K4List ? argc > 1 : argc != 2 || !k4validid(argv[1])))
-		sysfatal("expected proc list | start|hold [OPTIONS] IMAGE | status|pause|resume|wait|stop|out|err|forget ID");
+		sysfatal("expected proc list | capacity | parallel | start|hold [OPTIONS] IMAGE | status|pause|resume|wait|stop|out|err|forget ID");
 	id = op == K4List ? nil : argv[1];
 	if(rfork(RFNAMEG) < 0)
 		sysfatal("job namespace: %r");

@@ -10,6 +10,8 @@ See [K4](TOS1-K4.md) for background terminal jobs, lifecycle control and bounded
 
 See [K6](TOS1-K6.md) for parallel foreground applications with ordered output.
 
+See [K7](TOS1-K7.md) for live capacity and adaptive application scheduling.
+
 See [K5](TOS1-K5.md) for bounded AMD64 instruction grouping and reproducible benchmarks.
 
 ## K0 · Audit and ownership

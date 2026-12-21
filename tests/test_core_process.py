@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""K4 state, capture, argument boundaries and actual guest fixture behavior."""
+"""K4 lifecycle, K6 parallel admission and K7 load-aware scheduling."""
 import os
 from pathlib import Path
 import subprocess
@@ -117,3 +117,57 @@ class ProcessTest(unittest.TestCase):
                       ['--stats', '--stats'], ['--pin', '--pin'], ['--jobs', '1', '--jobs', '1'],
                       ['--budget', '20', '--budget', '32']]:
             self.batch(*flags, 'app', '::', 'app', status=1)
+
+    def test_k7_native_samples_and_reserve_rounding(self):
+        stat = ''.join(f'  {i}  23 1 9 5 3 1  {load} 50 0   \n'
+                       for i, load in enumerate((1001, 0, 0, 0)))
+        swap = ('4294967296 memory\n4096 pagesize\n100 kernel\n256/262145 user\n'
+                '0/64000 swap\n1024/262145 reclaim\n0/0/0 kernel malloc\n')
+
+        def sample(cpu, memory):
+            return self.invoke('core_process', 'capacity', cpu, memory).stdout.split()
+        self.assertEqual(sample(stat, swap), b'4 1001 3 1023 129 894'.split())
+        self.assertEqual(sample(stat, '8192 pagesize\n4096/4096 user\n'),
+                         b'4 1001 3 0 16 0'.split())
+        self.assertEqual(sample(stat, '4096 pagesize\n0/4294967295 user\n'),
+                         b'4 1001 3 16777215 2097152 14680063'.split())
+        for cpu in ['', stat.rstrip(), stat.replace('  1  ', '  2  ', 1),
+                    stat.replace('1001', '4294967296'), stat.replace('1001', '-1')]:
+            self.assertEqual(sample(cpu, swap)[:3], [b'0', b'0', b'1'])
+
+    def test_k7_reject_ambiguous_memory_samples(self):
+        for sample in ['', '4096 pagesize\n', '0/30 user\n', '4096 pagesize\n2/1 user\n',
+                       '0 pagesize\n1/2 user\n', '4096 pagesize\n1/2 user',
+                       '4096 pagesize\n0/0 user\n', '4097 pagesize\n1/2 user\n',
+                       '4096 pagesize\n0/4294967296 user\n', '4096 pagesize\n-1/2 user\n',
+                       '4096 pagesize\n1/2 user\n0/2 user\n',
+                       '4096 pagesize\n4096 pagesize\n0/20 user\n']:
+            with self.subTest(sample=sample):
+                self.invoke('core_process', 'capacity', '', sample, status=1)
+
+    def test_k7_pressure_shrink_recovery_and_bad_samples(self):
+        self.invoke('core_process', 'pressure')
+        self.batch('--adaptive', '--adaptive', 'app', '::', 'app', status=1)
+        self.batch('--adaptive', '--pin', 'app', '::', 'app', cpus=0, status=1)
+        self.assertEqual(self.batch('--adaptive', 'app', '::', 'app', cpus=0)[0],
+                         b'1 1 144 0 0')
+
+    def test_k7_one_bypass_then_wait_and_keep_argv(self):
+        groups = [['--memory', '16', 'app', 'first'], ['--memory', '16', 'app', 'second'],
+                  ['--demand', '1', 'k3-pe'], ['--demand', '1', 'k3-mach']]
+        args = [word for group in groups for word in ['::', *group]][1:]
+        rows = self.batch('--adaptive', '--pin', '--budget', '17', *args)
+        self.assertEqual(rows[0], b'2 2 17 1 0')
+        self.assertEqual(rows[1::2], [b'1 0 linux 0 16', b'3 1 linux 0 16',
+                                      b'2 0 windows 1 1', b'4 0 macos 1 1'])
+        for group, actual in zip(groups, rows[2::2]):
+            self.assertEqual(actual, self.invoke('core_launch', 'auto', *group).stdout)
+
+    def test_k7_every_passed_job_is_protected(self):
+        rows = self.batch('--jobs', '4', '--budget', '18', '--adaptive',
+                          '--memory', '16', 'app', '::', '--memory', '16', 'app',
+                          '::', '--memory', '16', 'app', '::', '--demand', '1', 'k3-elf',
+                          '::', '--demand', '1', 'k3-mach', cpus=4)
+        self.assertEqual([r.split(b' ', 2)[:2] for r in rows[1::2]],
+                         [[b'1', b'0'], [b'3', b'1'], [b'4', b'1'],
+                          [b'2', b'0'], [b'5', b'0']])
