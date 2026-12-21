@@ -31,20 +31,21 @@ mc_op(McCode *code, unsigned int width)
 }
 
 /* A pthread leaf may have one counted back edge. Its immediate counter
- * dominates the body and only the final decrement may write it. The
+ * dominates the body and only the final unit step may write it. The
  * interpreter can charge the exact cost, including every branch, before
  * releasing the team. Never use guest flags or data as a host loop bound. */
 static int
 mc_loop(McCode *code, const unsigned int *offsets, Word target)
 {
     unsigned int i, first, reg, count;
-    McOp *op, *dec;
+    McOp *op, *step;
+    Word value;
     if(!code->worker || code->end || code->count<2)
         return 0;
-    dec = &code->ops[code->count-1];
-    reg = dec->dst;
-    if(reg==McZero || dec->kind!=McSub || dec->left!=reg ||
-       dec->right!=McZero || dec->imm!=1)
+    step = &code->ops[code->count-1];
+    reg = step->dst;
+    if(reg==McZero || (step->kind!=McSub && step->kind!=McAdd) || step->left!=reg ||
+       step->right!=McZero || step->imm!=1)
         return 0;
     for(first=1; first<code->count && offsets[first]!=target; first++)
         ;
@@ -58,10 +59,18 @@ mc_loop(McCode *code, const unsigned int *offsets, Word target)
     if(!i)
         return 0;
     op = &code->ops[i-1];
-    if(op->kind!=McAdd || op->left!=McZero || op->right!=McZero ||
-       !op->imm || op->imm>65536)
+    if(op->kind!=McAdd || op->left!=McZero || op->right!=McZero)
         return 0;
-    count = (unsigned int)op->imm;
+    value = op->imm;
+    if(step->kind==McAdd){
+        /* Clang can count from a negative immediate up to zero. */
+        if(op->width!=step->width)
+            return 0;
+        value = step->width==4 ? (unsigned int)(0-value) : 0-value;
+    }
+    if(!value || value>65536)
+        return 0;
+    count = (unsigned int)value;
     code->begin = first;
     code->end = code->count;
     code->trips = count;
@@ -102,7 +111,7 @@ mc_intel(McCode *code, const unsigned char *p, unsigned int n)
 {
     unsigned int at = 0, rex, ins, modrm, reg, rm, k, size, group, used;
     unsigned int offsets[McOps];
-    int frame = n>=4 && !memcmp(p, "\x55\x48\x89\xe5", 4), locked;
+    int frame = n>=4 && !memcmp(p, "\x55\x48\x89\xe5", 4), locked, sets_flags = 0;
     McOp *op;
     code->context = 7;
     code->index = 6;
@@ -123,12 +132,14 @@ mc_intel(McCode *code, const unsigned char *p, unsigned int n)
         if(code->worker && (p[at]==0x75 || (n-at>=2 && p[at]==0x0f && p[at+1]==0x85))){
             size = p[at]==0x75 ? 1 : 4;
             at += size==1 ? 1 : 2;
-            if(n-at<size || !mc_loop(code, offsets,
+            if(!sets_flags || n-at<size || !mc_loop(code, offsets,
                     at+size+sign_extend(read_le(p+at, size), size*8)))
                 return 0;
             at += size;
             continue;
         }
+        /* LEA can look like ADD in the decoded stream but sets no flags. */
+        sets_flags = 0;
         locked = p[at]==0xf0;
         if(locked && ++at==n)
             return 0;
@@ -191,6 +202,7 @@ mc_intel(McCode *code, const unsigned char *p, unsigned int n)
             op->dst = ins==0x89 ? rm : reg;
             op->left = ins==0x89 ? reg : rm;
         }else if(ins==0xff && group<2){
+            sets_flags = 1;
             op->kind = group ? McSub : McAdd;
             op->imm = 1;
         }else if(ins==0x1af){
@@ -206,10 +218,11 @@ mc_intel(McCode *code, const unsigned char *p, unsigned int n)
             if(ins==0x6b || ins==0x69){
                 op->kind = McMul;
                 op->dst = reg;
-            }else if(group==0 || group==1 || group==4 || group==5 || group==6)
+            }else if(group==0 || group==1 || group==4 || group==5 || group==6){
+                sets_flags = 1;
                 op->kind = group==0 ? McAdd : group==1 ? McOr : group==4 ? McAnd :
                            group==5 ? McSub : McXor;
-            else
+            }else
                 return 0;
         }else if(ins<0x38 && ((ins&7)==1 || (ins&7)==3)){
             k = ins>>3;
@@ -251,7 +264,8 @@ mc_arm(McCode *code, const unsigned char *p, unsigned int n)
         op = mc_op(code, width);
         op->dst = rd;
         op->left = rn;
-        if((ins&0x7f800000U)==0x52800000U){ /* MOVZ */
+        if((ins&0x7f800000U)==0x52800000U ||
+           (code->worker && (ins&0x7f800000U)==0x12800000U)){ /* MOVZ or MOVN */
             op->kind = McAdd;
             op->left = McZero;
             op->shift = ((ins>>21)&3)*16;
@@ -259,14 +273,18 @@ mc_arm(McCode *code, const unsigned char *p, unsigned int n)
             if(op->shift>=8*width)
                 return 0;
             op->imm <<= op->shift;
+            if(!(ins&(1U<<30)))
+                op->imm = width==4 ? (unsigned int)~op->imm : ~op->imm;
             op->shift = 0;
-        }else if(code->worker && (ins&0x7ffffc00U)==0x71000400U){ /* SUBS #1, B.NE */
+        }else if(code->worker && (ins&0x3ffffc00U)==0x31000400U){ /* SUBS/ADDS #1 */
             if(n<4 || rn==31 || rn!=rd)
                 return 0;
-            op->kind = McSub;
+            op->kind = (ins&(1U<<30)) ? McSub : McAdd;
             op->imm = 1;
             branch = read_le(p, 4);
-            if((branch&0xff00001fU)!=0x54000001U ||
+            /* For an ascending negative counter, carry first occurs at zero. */
+            if(((branch&0xff00001fU)!=0x54000001U &&
+                !(op->kind==McAdd && (branch&0xff00001fU)==0x54000003U)) ||
                !mc_loop(code, offsets, offset+4*sign_extend((branch>>5)&0x7ffff, 19)))
                 return 0;
             p += 4;

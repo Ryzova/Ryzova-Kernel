@@ -40,12 +40,13 @@ its unchanged argument in X0. Calls, arbitrary branches, stack spills,
 floating-point work and callbacks into guest services stay outside this
 path. No guest PC is invoked as a native function.
 
-A pthread entry can also contain one counted loop. A known positive
-immediate of at most 65,536 initializes the counter before the loop.
-Only the final decrement writes it. Intel uses DEC or SUB by one followed
-by short or near JNE. ARM64 uses SUBS by one and B.NE. The back edge must
-land on a decoded instruction boundary. The bound is independent of guest
-data and flags. The existing dispatch_apply_f profile remains straight-line.
+A pthread entry can also contain one counted loop. A known immediate
+initializes a counter with 1 to 65,536 trips. Only the final unit step
+writes it. Intel uses INC, DEC, ADD or SUB by one and a short or near JNE.
+ARM64 uses SUBS or ADDS by one with B.NE. For a negative immediate counting
+up to zero, ADDS with B.LO is also valid. The back edge must land on a
+decoded instruction boundary. Memory indexing is restricted to descending
+positive counts. The existing dispatch_apply_f profile remains straight-line.
 
 Each thread may use a different writable context in a live mapping, data
 segment, heap allocation or caller stack. Null supports register-only work.

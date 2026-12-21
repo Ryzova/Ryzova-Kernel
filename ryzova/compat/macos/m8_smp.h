@@ -30,7 +30,8 @@ pt_leaf(const McTask *task)
             if(op->right!=McZero){
                 /* Only the proven countdown may index an array. Values
                  * run from trips to 1 before the final decrement. */
-                if(i<c->begin || i>=c->end || op->right!=c->ops[c->end-1].dst ||
+                if(i<c->begin || i>=c->end || c->ops[c->end-1].kind!=McSub ||
+                   op->right!=c->ops[c->end-1].dst ||
                    op->shift>3 || (1U<<op->shift)%op->width)
                     return 0;
                 extent = (Word)c->trips<<op->shift;

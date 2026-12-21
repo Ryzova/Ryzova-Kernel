@@ -80,6 +80,23 @@ class Parallel(m1.BundleFixture):
         ops[-1:] = [0xd2e00020, 0xd65f03c0]  # MOV X0,#1,LSL #48
         self.check(ArmPool(ops), word(939)+word(1<<48)*3)
 
+    def test_darwin_intel_ascending_counter_with_aliased_argument(self):
+        # MOV RAX,RDI / MOV ECX,-4096 / LOCK INC [RAX] / INC ECX / JNE
+        body = bytes.fromhex('554889e5 4889f8 b900f0ffff f0ff00 ffc1 75f9 5dc3')
+        self.check(intel(leaf=body), word(12288)+word(BASE)*3)
+
+    def test_darwin_arm64_negative_immediate_and_carry(self):
+        # MOVN W8,#4095 / LDADD / ADDS W8,W8,#1 / B.LO
+        ops = [0x1281ffe8, 0x52800029, 0xb829000a, 0x31000508, 0x54ffffc3, 0xd65f03c0]
+        self.check(ArmPool(ops), word(12288)+word(BASE)*3)
+        ops[4] = 0x54ffffc1  # B.NE on the same ascending counter
+        self.check(ArmPool(ops), word(12288)+word(BASE)*3)
+
+    def test_ascending_64_bit_counter(self):
+        body = bytes.fromhex('48b9')+word((1<<64)-65536)
+        body += bytes.fromhex('f0ff07 48ffc1 75f8 4889f8c3')
+        self.check(intel(leaf=body), word(196608)+word(BASE)*3)
+
     def test_maximum_loop_and_near_branch(self):
         body = intel_count(65536, wide=True, near=True)
         self.check(intel(leaf=body), word(196608)+word(BASE)*3)
@@ -300,6 +317,15 @@ class NativeTeam(m1.BundleFixture):
                 r = self.run_team(create=1, program=intel(leaf=body))
                 self.assertNotIn(b'attempts=', r.stderr)
                 self.assertEqual(r.returncode, 125)
+
+    def test_unsound_ascending_loops_never_enter_host_workers(self):
+        for body in ['b9ffffffff f0ff07 8d4901 75f8 4889f8c3',  # LEA does not set flags
+                     'b9ffffffff f0ff07 48ffc1 75f8 4889f8c3',  # width mismatch
+                     'b9fffffeff f0ff07 ffc1 75f9 4889f8c3',  # -65537
+                     'b9ffffffff 8b048f f0ff07 ffc1 75f6 4889f8c3']:  # negative index
+            r = self.run_team(create=1, program=intel(leaf=bytes.fromhex(body)))
+            self.assertNotIn(b'attempts=', r.stderr)
+            self.assertEqual(r.returncode, 125)
 
     def test_invalid_array_or_pointer_alias_cannot_start_a_team(self):
         for body in [bytes.fromhex('8b048f f0ff07'),  # last index past the view
