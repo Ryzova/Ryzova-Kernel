@@ -77,7 +77,7 @@ static const unsigned char *
 guest_read(const Mac8Image *plan, const unsigned char *arena, const unsigned char *stack,
            Word at, unsigned int bytes, int services)
 {
-    if(mac8_access(plan, at, bytes, Mac8Read) ||
+    if(image_access(plan, at, bytes, Mac8Read) ||
        (services && mm_access(plan, at, bytes, Mac8Read)))
         return arena+(at-MAC8_BASE);
     if(stack_span(at, bytes))
@@ -95,7 +95,7 @@ static unsigned char *
 guest_write(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
             Word at, unsigned int bytes, int services)
 {
-    if(mac8_access(plan, at, bytes, Mac8Write) ||
+    if(image_access(plan, at, bytes, Mac8Write) ||
        (services && mm_access(plan, at, bytes, Mac8Write)))
         return arena+(at-MAC8_BASE);
     if(stack_span(at, bytes))
@@ -405,6 +405,7 @@ write_stream(Thread *thread, Mac8Stop *out, Word stream, const unsigned char *by
 #include "m8_map.h"
 #include "m8_apply.h"
 #include "m8_smp.h"
+#include "m14_services.h"
 
 /* Return 1 for a supported call, 0 for an unknown contract, and -1 for
  * a guest memory or allocation-ownership fault. Return 2 for guest exit,
@@ -420,6 +421,10 @@ service_call(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
     unsigned char *dest, formatted[Mac8OutputLimit];
     int count, zero = !strcmp(name, "_calloc");
     *result = 0;
+    if(thread->space->dyld){
+        int handled=dyld_service(plan,thread->space->dyld,arena,stack,name,a0,a1,result);
+        if(handled)return handled;
+    }
     if(thread->redirected){
         int handled = 0;
         if(name[1]=='m' || name[1]=='g')
@@ -790,7 +795,7 @@ service_call(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
                     thread->pool->slots[i].keys[a0] = 0;
         }
     }else if(!strcmp(name, "_atexit")){
-        if(!mac8_access(plan, a0, 1, Mac8Execute) || (plan->cpu==Arm64 && a0%4))
+        if(!image_access(plan, a0, 1, Mac8Execute) || (plan->cpu==Arm64 && a0%4))
             return -1;
         if(thread->cleanup_count==ExitLimit)
             *result = (unsigned int)-1;
@@ -938,7 +943,7 @@ service_call(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
     }else if(!strcmp(name, "_signal")){
         /* The bounded single-thread profile has no external signal source.
          * Keep the guest SIGINT disposition and validate handler addresses. */
-        if(a0!=2 || (a1>1 && (!mac8_access(plan, a1, 1, Mac8Execute) ||
+        if(a0!=2 || (a1>1 && (!image_access(plan, a1, 1, Mac8Execute) ||
                              (plan->cpu==Arm64 && a1%4)))){
             write_le(arena+(ERRNO_ADDRESS-MAC8_BASE), 4, 22);
             *result = ~(Word)0;
@@ -1334,7 +1339,7 @@ once_begin(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
     unsigned int i;
     if(once->object || once->count==OnceLimit || object%8 ||
        !guest_write(plan, arena, stack, object, 8, 1) ||
-       !mac8_access(plan, callback, 1, Mac8Execute))
+       !image_access(plan, callback, 1, Mac8Execute))
         return -1;
     for(i=0; i<once->count; i++)
         if(once->done[i]==object)
@@ -1389,6 +1394,23 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
         machine.plan.sections[i].rva = HEAP_BASE-MAC8_BASE;
         machine.plan.sections[i].size = Mac8HeapBytes+Mac8WritableBytes;
         machine.plan.sections[i].permissions = Mac8Read|Mac8Write;
+    }
+    if(thread->space->dyld){
+        Mac14Link *link=thread->space->dyld;
+        unsigned int j;
+        if(machine.plan.count+link->sections>CW_MAX_SECTIONS)return 0;
+        for(i=1;i<=link->count;i++){
+            const Mac14Object *o=&link->object[i];
+            for(j=1;j<Mac8Segments;j++){
+                const Mac8Segment *s=&o->plan.segments[j];
+                CwSection *section;
+                if(!s->bytes)continue;
+                section=&machine.plan.sections[machine.plan.count++];
+                section->rva=o->base+s->offset;
+                section->size=s->bytes;
+                section->permissions=s->protection;
+            }
+        }
     }
     machine.x87_control = 0x037f;
     machine.x87_tag = 0xffff;
@@ -1482,7 +1504,7 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
             out->arg3 = machine.r[1];
             thread->import_sp = sp;
             thread->initializing = once.object!=0;
-            if(!mac8_access(plan, link, 1, Mac8Execute) &&
+            if(!image_access(plan, link, 1, Mac8Execute) &&
                !(link==PT_RETURN && pt_return(thread, sp+8)) &&
                !(link==DS_RETURN && ds_return_ok(thread, sp+8)) &&
                !(link==ONCE_RETURN && once.object && once.sp==sp+8) &&
@@ -1752,7 +1774,7 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
             thread->import_sp = sp;
             thread->initializing = once.object!=0;
             if(sp%16 || r[30]%4 ||
-               (!mac8_access(plan, r[30], 4, Mac8Execute) &&
+               (!image_access(plan, r[30], 4, Mac8Execute) &&
                 !(r[30]==PT_RETURN && pt_return(thread, sp)) &&
                 !(r[30]==DS_RETURN && ds_return_ok(thread, sp)) &&
                 !(r[30]==ONCE_RETURN && once.object && once.sp==sp) &&
@@ -1810,7 +1832,7 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
             continue;
         }
         out->last_pc = pc;
-        if(pc%4 || !mac8_access(plan, pc, 4, Mac8Execute))
+        if(pc%4 || !image_access(plan, pc, 4, Mac8Execute))
             return 0;
         op = read_le(arena+(pc-MAC8_BASE), 4);
         next = pc+4;
@@ -1821,6 +1843,7 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
         if((op&~31U)==0xd53be040U){ /* MRS Xt, CNTVCT_EL0 */
             if(rd!=31)
                 r[rd] = out->steps;
+        }else if(op==0xd503201fU){ /* NOP (including ARM64 linker relaxation). */
         }else if(op==0xd5033bbfU){ /* DMB ISH, ordered single-thread guest memory. */
         }else if((op&0x1f800000U)==0x11000000U){ /* ADD/SUB (immediate) */
             if(op&(1U<<22))
@@ -2610,7 +2633,8 @@ static int
 run_image(const unsigned char *image, unsigned int length, unsigned char *arena,
          unsigned int capacity, Word guard, unsigned int argc, const char *const *argv,
          unsigned int budget, const char *input_name, const unsigned char *input,
-         unsigned int input_bytes, Mac9Database *database, int redirected, MacStreamReader *live, Mac8Stop *out)
+         unsigned int input_bytes, Mac9Database *database, int redirected, MacStreamReader *live,
+         Mac14Link *dyld, const char **error, Mac8Stop *out)
 {
     Mac8Image plan;
     MmSpace space = {0};
@@ -2639,7 +2663,13 @@ run_image(const unsigned char *image, unsigned int length, unsigned char *arena,
     image_capacity = capacity-StackBytes;
     if(guard && image_capacity<ServiceExtent)
         return 0;
-    if(!mac8_load_profile(image, length, arena, image_capacity, &plan, guard ? resolve_data : 0,
+    if(dyld){
+        if(!guard || cw_present || live || redirected || database || input)return 0;
+        *error=mac14_link(dyld,arena,image_capacity,&plan,resolve_data);
+        if(*error)return 0;
+        space.dyld=dyld;
+        image=arena; /* import names are now offsets into mapped __LINKEDIT */
+    }else if(!mac8_load_profile(image, length, arena, image_capacity, &plan, guard ? resolve_data : 0,
                           guard && cw_present ? cocoa_data : 0))
         return 0;
     if(guard){
@@ -2648,6 +2678,10 @@ run_image(const unsigned char *image, unsigned int length, unsigned char *arena,
             memset(&canvas,0,sizeof canvas);
             caColor=caKind=caKey=caFocus=0;
             write_le(arena+Mac8Limit+CaModeOffset,8,CaMode);
+        }
+        if(dyld){
+            static const char message[]="dyld: invalid handle, mode, library or symbol";
+            memmove(arena+Mac8Limit+DlMessage,message,sizeof message);
         }
         arena[Mac8Limit] = 'C';
         rune_locale(arena+Mac8Limit+RuneOffset);
@@ -2703,6 +2737,35 @@ run_image(const unsigned char *image, unsigned int length, unsigned char *arena,
 
 
 int
+mac14_run(const unsigned char *image, unsigned int length, unsigned char *arena,
+          unsigned int capacity, Word guard, unsigned int argc, const char *const *argv,
+          unsigned int budget, const Mac14Input *files, unsigned int count,
+          const char **error, Mac8Stop *out)
+{
+    Mac14Link *link;
+    int status;
+    unsigned int i;
+    if(!error)return 0;
+    *error="dyld: invalid library list";
+    if(!files || !count || count>Mac14Libraries)return 0;
+    link=malloc(sizeof(*link));
+    if(!link){
+        *error="dyld: no link storage";
+        return 0;
+    }
+    memset(link,0,sizeof(*link));
+    link->count=count;
+    link->object[0].file.bytes=image;
+    link->object[0].file.size=length;
+    for(i=0;i<count;i++)link->object[i+1].file=files[i];
+    *error="dyld: invalid launch";
+    status=run_image(image,length,arena,capacity,guard,argc,argv,budget,
+                     0,0,0,0,0,0,link,error,out);
+    free(link);
+    return status;
+}
+
+int
 mac9_run_loop(const unsigned char *image, unsigned int length, unsigned char *arena,
          unsigned int capacity, Word guard, unsigned int argc, const char *const *argv,
          unsigned int budget, Mac9Stream *io, Mac9Ready ready, Mac9Wait waitfn, Mac8Stop *out)
@@ -2723,7 +2786,7 @@ mac9_run_loop(const unsigned char *image, unsigned int length, unsigned char *ar
     reader->waitfn = waitfn;
     reader->pos = reader->end = reader->exhausted = 0;
     status = run_image(image, length, arena, capacity, guard, argc, argv, budget,
-                       0, 0, 0, 0, 0, reader, out);
+                       0, 0, 0, 0, 0, reader, 0, 0, out);
     free(reader);
     return status;
 }
@@ -2750,7 +2813,7 @@ mac9_run_stdin(const unsigned char *image, unsigned int length, unsigned char *a
          unsigned int budget, const unsigned char *input, unsigned int input_bytes, Mac8Stop *out)
 {
     return run_image(image, length, arena, capacity, guard, argc, argv, budget,
-                     0, input, input_bytes, 0, 1, 0, out);
+                     0, input, input_bytes, 0, 1, 0, 0, 0, out);
 }
 
 int
@@ -2760,7 +2823,7 @@ mac9_run_database(const unsigned char *image, unsigned int length, unsigned char
          unsigned int input_bytes, Mac9Database *database, Mac8Stop *out)
 {
     return run_image(image, length, arena, capacity, guard, argc, argv, budget,
-                     input_name, input, input_bytes, database, 0, 0, out);
+                     input_name, input, input_bytes, database, 0, 0, 0, 0, out);
 }
 
 int

@@ -11,6 +11,7 @@ HFILES=$HFILES terminal.h terminal_io.h
 CFLAGS=$CFLAGS -DRYZ_PLAN9
 HFILES=$HFILES x87.h
 
+HFILES=$HFILES demand_schedule.h demand_pi.h demand_resize.h demand_parallel.h
 HFILES=$HFILES paged_shell.h paged_tasks.h
 </sys/src/cmd/mkone
 

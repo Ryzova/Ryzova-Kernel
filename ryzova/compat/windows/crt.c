@@ -7,8 +7,10 @@
 #include <string.h>
 #endif
 #define CRT_LIMIT 65536U
-int cw_crt_export(unsigned int id) { return id==CW_CRT_ABORT || (id>=CW_MEMCPY && id<=CW_ERRNO) || (id>=CW_CRT_INVALID_HANDLER && id<=CW_CRT_QUICK_EXIT) || id==CW_CRT_RAND_S || id==CW_CRT_SETLOCALE || (id>=CW_CRT_IOB && id<=CW_CRT_WRITE) || (id>=CW_CRT_ISALPHA && id<=CW_CRT_STRNCPY) || id==CW_CRT_GETENV || id==CW_CRT_LOCALE_CODEPAGE || id==CW_CRT_FULLPATH || (id>=CW_CRT_STRERROR && id<=CW_CRT_ENV); }
+int cw_crt_export(unsigned int id) { return (id>=CW_CRT_OPEN && id<=CW_CRT_READ) || id==CW_CRT_ABORT || (id>=CW_MEMCPY && id<=CW_ERRNO) || (id>=CW_CRT_INVALID_HANDLER && id<=CW_CRT_QUICK_EXIT) || id==CW_CRT_RAND_S || id==CW_CRT_SETLOCALE || (id>=CW_CRT_IOB && id<=CW_CRT_WRITE) || (id>=CW_CRT_ISALPHA && id<=CW_CRT_STRNCPY) || id==CW_CRT_GETENV || id==CW_CRT_LOCALE_CODEPAGE || id==CW_CRT_FULLPATH || (id>=CW_CRT_STRERROR && id<=CW_CRT_ENV); }
 const char *cw_crt_alias(unsigned int id) {
+    if(id==CW_CRT_FSTAT64 || id==CW_CRT_STAT64)return "api-ms-win-crt-filesystem-l1-1-0.dll";
+    if(id>=CW_CRT_OPEN && id<=CW_CRT_READ)return "api-ms-win-crt-stdio-l1-1-0.dll";
     if(id==CW_CRT_FULLPATH || id==CW_CRT_LOCK_FILE || id==CW_CRT_UNLOCK_FILE)return "api-ms-win-crt-filesystem-l1-1-0.dll";
     if(id>=CW_CRT_STRCHR && id<=CW_CRT_MEMCHR)return "api-ms-win-crt-private-l1-1-0.dll";
     if(id>=CW_CRT_ISALPHA && id<=CW_CRT_STRNCPY)return "api-ms-win-crt-string-l1-1-0.dll";
@@ -457,6 +459,116 @@ static uint32_t write_limit(const CwServices *s,uint32_t fd) {
     return cw_console_limit(s);
 }
 
+/* File descriptors 3..15 and FILE streams share one table. A nonzero
+   handle with a zero stream token is owned by _open until _fdopen
+   transfers it to a fresh FILE token or _close releases it. */
+static int descriptor_error(CwServices *s,unsigned int id,uint32_t error,uint64_t *result) {
+    error_number(s,error);
+    *result=id==CW_CRT_FDOPEN?0:UINT32_MAX;
+    return CW_OK;
+}
+
+static int file_descriptor(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *result) {
+    CwServices *s=m->services;
+    uint32_t fd=(uint32_t)a[0],flags=(uint32_t)a[1],mode=CRT_TEXT,i,c,n,error;
+    uint64_t handle,size,args[7]={0};
+    uint16_t path[CW_PATH_LIMIT+1];
+    CwCrtStream *stream;
+    unsigned char *dst=NULL;
+    int ch;
+    if(!cw_inputs_attached(m))return descriptor_error(s,id,13,result);
+    if(id==CW_CRT_STAT64 || id==CW_CRT_FSTAT64){
+        dst=cw_memory(m,a[1],56,CW_W);
+        if(!dst)return CW_CRT;
+    }
+    if(id==CW_CRT_OPEN || id==CW_CRT_STAT64){
+        if(id==CW_CRT_OPEN){
+            /* _O_RDONLY, optional _O_NOINHERIT, text or binary. */
+            if(flags&3U)return descriptor_error(s,id,13,result);
+            if((flags&~(CRT_TEXT|CRT_BINARY|0x80U)) ||
+               ((flags&CRT_TEXT) && (flags&CRT_BINARY)))return descriptor_error(s,id,22,result);
+            if(flags&CRT_BINARY)mode=CRT_BINARY;
+            for(fd=3;fd<CW_CRT_STREAMS;fd++)if(!s->crt_streams[fd].handle)break;
+            if(fd==CW_CRT_STREAMS)return descriptor_error(s,id,24,result);
+        }
+        for(i=0;i<=CW_PATH_LIMIT;i++){
+            if(unit(m,a[0],1,i,&c))return CW_CRT;
+            path[i]=(uint16_t)c;
+            if(!c)break;
+        }
+        if(i>CW_PATH_LIMIT)return descriptor_error(s,id,22,result);
+        handle=cw_open_input(m,path);
+        if(handle==UINT64_MAX)return descriptor_error(s,id,file_errno(s->last_error),result);
+        if(id==CW_CRT_OPEN){
+            stream=&s->crt_streams[fd];
+            stream->handle=handle;
+            stream->mode=mode;
+            *result=fd;
+            return CW_OK;
+        }
+        error=cw_input_size(m,handle,&size);
+        args[0]=handle;
+        if(!cw_file_call(m,CW_CLOSE_HANDLE,args))return descriptor_error(s,id,5,result);
+    }else {
+        if(fd<3 || fd>=CW_CRT_STREAMS)return descriptor_error(s,id,9,result);
+        stream=&s->crt_streams[fd];
+        handle=stream->handle;
+        if(!handle || (stream->token && id!=CW_CRT_FSTAT64))
+            return descriptor_error(s,id,9,result);
+        if(id==CW_CRT_CLOSE){
+            args[0]=handle;
+            memset(stream,0,sizeof(*stream));
+            if(!cw_file_call(m,CW_CLOSE_HANDLE,args))return descriptor_error(s,id,9,result);
+            return CW_OK;
+        }
+        error=cw_input_size(m,handle,&size);
+        if(error)return descriptor_error(s,id,file_errno(error),result);
+        if(id==CW_CRT_FDOPEN){
+            if(unit(m,a[1],1,0,&c))return CW_CRT;
+            if(c!='r')return descriptor_error(s,id,22,result);
+            if(unit(m,a[1],1,1,&c))return CW_CRT;
+            if(c){
+                if(c!='t' && c!='b')return descriptor_error(s,id,22,result);
+                mode=c=='t'?CRT_TEXT:CRT_BINARY;
+                if(unit(m,a[1],1,2,&c))return CW_CRT;
+                if(c || mode!=stream->mode)return descriptor_error(s,id,22,result);
+            }
+            if(s->crt_stream_serial==UINT32_MAX)return descriptor_error(s,id,24,result);
+            stream->token=CRT_STREAM_BASE|((uint64_t)++s->crt_stream_serial<<8)|fd;
+            *result=stream->token;
+            return CW_OK;
+        }
+        if(id==CW_CRT_READ){
+            n=(uint32_t)a[2];
+            if(n>CRT_LIMIT)return descriptor_error(s,id,22,result);
+            if(!n)return CW_OK;
+            dst=cw_memory(m,a[1],n,CW_W);
+            if(!dst)return CW_CRT;
+            if(stream->mode==CRT_BINARY){
+                error=cw_file_read_bytes(m,handle,dst,n,&i);
+                if(error)return descriptor_error(s,id,file_errno(error),result);
+            }else {
+                for(i=0;i<n;i++){
+                    ch=stream_byte(m,stream);
+                    if(ch<0)break;
+                    dst[i]=(unsigned char)ch;
+                }
+                if(!i && stream->error)return descriptor_error(s,id,5,result);
+            }
+            *result=i;
+            return CW_OK;
+        }
+    }
+    if(error)return descriptor_error(s,id,file_errno(error),result);
+    /* AMD64 _stat64, 56 bytes. Expose only the synthetic regular-file
+       type, read permission, one link and exact length. No host metadata. */
+    memset(dst,0,56);
+    dst[7]=0x81;
+    dst[8]=1;
+    for(i=0;i<8;i++)dst[24+i]=(unsigned char)(size>>(8*i));
+    return CW_OK;
+}
+
 static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *result) {
     CwServices *s=m->services;
     CwCrtStream *stream;
@@ -478,7 +590,7 @@ static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *r
             if(x){error_number(s,22);return CW_OK;}
             if(y=='b')mode=CRT_BINARY;
         }
-        for(fd=3;fd<CW_CRT_STREAMS;fd++)if(!s->crt_streams[fd].token)break;
+        for(fd=3;fd<CW_CRT_STREAMS;fd++)if(!s->crt_streams[fd].handle)break;
         if(fd==CW_CRT_STREAMS || s->crt_stream_serial==UINT32_MAX){error_number(s,24);return CW_OK;}
         args[0]=a[0];args[1]=0x80000000U;args[2]=3;args[4]=3;
         token=cw_file_call(m,CW_CREATE_FILE,args);
@@ -492,7 +604,7 @@ static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *r
     case CW_CRT_SETMODE:case CW_CRT_ISATTY:case CW_CRT_OSFHANDLE:case CW_CRT_WRITE:
         fd=(uint32_t)a[0];
         stream=fd<3?standard_stream(s,fd):fd<CW_CRT_STREAMS?&s->crt_streams[fd]:NULL;
-        if(!stream || !stream->token || standard_closed(s,fd)){error_number(s,9);*result=id==CW_CRT_ISATTY?0:UINT64_MAX;return CW_OK;}
+        if(!stream || (!stream->token && !stream->handle) || standard_closed(s,fd)){error_number(s,9);*result=id==CW_CRT_ISATTY?0:UINT64_MAX;return CW_OK;}
         if(id==CW_CRT_SETMODE){
             mode=(uint32_t)a[1];
             if(mode!=CRT_BINARY && mode!=CRT_TEXT){error_number(s,22);*result=UINT32_MAX;return CW_OK;}
@@ -659,6 +771,7 @@ invalid:
 int cw_crt_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *result) {
     CwServices *s=m->services;unsigned char *dst,*src;uint64_t n=a[2],i;uint32_t x,y;unsigned int width;
     *result=0;
+    if(id>=CW_CRT_OPEN && id<=CW_CRT_READ)return file_descriptor(m,id,a,result);
     if(id>=CW_CRT_IOB && id<=CW_CRT_WRITE)return stdio_call(m,id,a,result);
     switch(id) {
     case CW_CRT_FULLPATH:return full_path(m,a,result);

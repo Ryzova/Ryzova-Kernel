@@ -55,22 +55,22 @@ terminal_wait(void *ctx, unsigned int channels, unsigned int ms)
 }
 
 static const char *
-read_image(int fd, unsigned *bytes)
+read_image(int fd, unsigned char *target, unsigned *bytes, unsigned limit)
 {
     struct stat st;
     FatOffset base, size;
 
     if(fstat(fd, &st) || st.st_size < 0)
         return "cannot measure Mach-O image";
-    if(fat_select(fd, st.st_size, Mac8Limit, &base, &size) < 0)
+    if(fat_select(fd, st.st_size, limit, &base, &size) < 0)
         return "invalid or unsupported universal Mach-O";
-    if(size < 32 || size > Mac8Limit)
+    if(size < 32 || size > limit)
         return "invalid Mach-O size (32 bytes to 4 MiB)";
-    if(!fat_read(fd, base, image, size))
+    if(!fat_read(fd, base, target, size))
         return "short Mach-O read";
-    if(memcmp(image, "\xcf\xfa\xed\xfe", 4))
+    if(memcmp(target, "\xcf\xfa\xed\xfe", 4))
         return "expected 64-bit little-endian Mach-O";
-    if(memcmp(image+4, "\x07\x00\x00\x01", 4) && memcmp(image+4, "\x0c\x00\x00\x01", 4))
+    if(memcmp(target+4, "\x07\x00\x00\x01", 4) && memcmp(target+4, "\x0c\x00\x00\x01", 4))
         return "unsupported Mach-O CPU (expected x86-64 or arm64)";
     *bytes = size;
     return NULL;
@@ -86,6 +86,9 @@ main(int argc, char **argv)
     Mac8Stop result = {0};
     Mac9Stream io = {0};
     int live = 0, workers = 0;
+    unsigned count = 0, i, used;
+    Mac14Input libs[Mac14Libraries];
+    unsigned char *storage = NULL;
 
     if(argc>2 && !strcmp(argv[1], "--parallel") && strcmp(argv[2], "--")){
         if(argc<7 || argv[2][0]<'2' || argv[2][0]>'4' || argv[2][1] || strcmp(argv[3], "--stdin")){
@@ -102,13 +105,22 @@ main(int argc, char **argv)
         if(live || !strcmp(argv[1], "--stdin"))
             at++;
     }
+    while(!live && !workers && at+1<argc && !strcmp(argv[at], "--dylib") &&
+          strcmp(argv[at+1], "--")){
+        if(at!=1+(int)count*2 || count>=Mac14Libraries){
+            fputs("dyld: expected one or two libraries in terminal mode\n", stderr);
+            return 64;
+        }
+        count++;
+        at+=2;
+    }
     if(argc-at < 3 || strcmp(argv[at+1], "--") || !argv[at+2][0]){
-        fputs("usage: bundle-runner [--stdin|--stream] IMAGE|BUNDLE.app -- ARGV0 [ARG ...]\n", stderr);
+        fputs("usage: bundle-runner [--stdin|--stream|--dylib FILE ...] IMAGE|BUNDLE.app -- ARGV0 [ARG ...]\n", stderr);
         return 64;
     }
     fd = mac_bundle_open(argv[at], &error);
     if(fd >= 0){
-        error = read_image(fd, &bytes);
+        error = read_image(fd, image, &bytes, Mac8Limit);
         close(fd);
     }
     if(!error && at==2 && !live)
@@ -116,6 +128,26 @@ main(int argc, char **argv)
     if(fd < 0 || error){
         fprintf(stderr, "%s\n", error);
         return 125;
+    }
+    if(count){
+        storage = malloc(Mac8Limit-bytes);
+        if(!storage)
+            return 125;
+        used = 0;
+        for(i=0;i<count;i++){
+            fd = mac_bundle_open(argv[2+2*i], &error);
+            if(fd>=0){
+                libs[i].bytes = storage+used;
+                error = read_image(fd, storage+used, &libs[i].size, Mac8Limit-bytes-used);
+                close(fd);
+            }
+            if(error){
+                fprintf(stderr, "dyld: %s\n", error);
+                free(storage);
+                return 125;
+            }
+            used += libs[i].size;
+        }
     }
     /* Same deterministic guest guard as the hosted M8 loader checks. */
     at += 2;
@@ -131,7 +163,15 @@ main(int argc, char **argv)
             fprintf(stderr, "parallel batch stopped (%d)\n", status);
         return status;
     }
-    if(live){
+    if(count){
+        status = mac14_run(image, bytes, arena, sizeof arena, 0x1234567800000000ULL,
+                 argc-at, (const char *const *)(argv+at), Mac8MaxBudget, libs, count, &error, &result);
+        free(storage);
+        if(error){
+            fprintf(stderr, "%s\n", error);
+            return 125;
+        }
+    }else if(live){
         if(signal(SIGPIPE, SIG_IGN)==SIG_ERR)
             return 125;
         io.pull = terminal_pull;
