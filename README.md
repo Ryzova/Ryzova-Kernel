@@ -8,6 +8,7 @@ Ryzova Kernel is an **experimental, terminal-first operating system and develope
 
 Run independent terminal apps together with `ryz proc parallel ./app :: ./tool.exe`.
 See [K6 parallel execution](docs/TOS1-K6.md) for CPU placement and group memory limits.
+Use `ryz proc capacity` and [K7 adaptive scheduling](docs/TOS1-K7.md) to adjust launches to CPU load and available user memory.
 
 [K5 execution](docs/TOS1-K5.md) groups short AMD64 register sequences
 automatically in supported Linux, Windows and macOS programs.

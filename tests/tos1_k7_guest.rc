@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Read the two real QEMU CPUs and current user-page headroom.
+ryz proc capacity >receipt || exit k7sample
+grep '^K7 cpus=2 load_milli=[0-9]+ lanes=[12] available_mib=[0-9]+ reserve_mib=[0-9]+ usable_mib=[1-9][0-9]*$' receipt || {cat receipt; exit k7capacity}
+if(ryz proc capacity extra >[2]/dev/null) exit k7arguments
+echo K7_CAPACITY_OK
+
+# Force two refills even on a quiet system. Both readers must have drained.
+ryz proc parallel --adaptive --budget 1 --pin --stats --demand 1 k5-elf :: --demand 1 k5-pe :: --demand 1 k5-mach >result >[2]receipt || {cat receipt; exit k7launch}
+grep 'K6 jobs=3 lanes=2 peak=1 peak_mib=1 failed=0' receipt || exit k7serial
+grep 'K7 samples=3 limited=[0-3] fallbacks=0 bypasses=0 lanes=[12] budget_mib=1' receipt || exit k7refill
+echo K7_ADAPTIVE_OK
+
+# The live CPU load may give one lane or two at first admission. Check
+# both legal schedules against the same expected stream in submission order.
+ryz open /tmp/built-linux first >expected || exit k7first
+ryz open /tmp/built-linux second >>expected || exit k7second
+ryz open /tmp/built-macos third >>expected || exit k7third
+ryz proc parallel --adaptive --jobs 2 --stats --budget 25 --memory 16 /tmp/built-linux first :: --memory 16 /tmp/built-linux second :: /tmp/built-macos third >result >[2]receipt || {cat receipt; exit k7order}
+cmp expected result || exit k7bytes
+grep 'K7 task=1 order=1 bypassed=0' receipt || exit k7head
+if(grep -s 'bypasses=1' receipt){
+	grep 'K7 task=2 order=3 bypassed=1' receipt && grep 'K7 task=3 order=2 bypassed=0' receipt || exit k7backfill
+	grep 'peak=2 peak_mib=25 failed=0' receipt || exit k7peak
+}
+if not {
+	grep 'bypasses=0' receipt && grep 'K7 task=2 order=2 bypassed=0' receipt && grep 'K7 task=3 order=3 bypassed=0' receipt || exit k7fifo
+}
+echo K7_ORDER_OK
+
+# A 4112 MiB pool cannot fit in this 2048 MiB guest. Reject the whole list.
+if(ryz proc parallel --adaptive /tmp/built-linux early :: --demand 4112 k5-elf >result >[2]receipt) exit k7over
+if(test -s result) exit k7partial
+grep 'application exceeds adaptive memory headroom' receipt || {cat receipt; exit k7reason}
+if(ryz proc parallel --adaptive --jobs 1 --demand 1 k4-io a b :: /tmp/built-linux recovered >result >[2]receipt) exit k7status
+echo recovered >expected && cmp expected result && grep 'K6 task=1 .*state=failed' receipt || exit k7sibling
+ryz proc list >jobs && ! test -s jobs && echo K7_RECOVERY_OK || exit k7leftover
