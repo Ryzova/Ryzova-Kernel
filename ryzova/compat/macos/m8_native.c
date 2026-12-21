@@ -68,6 +68,9 @@ main(int argc, char **argv)
     char *image_path = nil, *input_path = nil;
     const char *const *guest_argv = nil;
     int workers = 0;
+    Mac14Input libs[Mac14Libraries];
+    unsigned int count = 0, i, remaining;
+    char *library[Mac14Libraries];
     uvlong guard;
     Mac8Stop result;
     Mac9Stream io;
@@ -112,6 +115,14 @@ main(int argc, char **argv)
                 sysfatal("stdin requires terminal mode");
             redirected = !live;
         }
+        else if(!strcmp(argv[at], "--dylib")){
+            while(at<argc && !strcmp(argv[at], "--dylib")){
+                if(cw_present || count>=Mac14Libraries || at+1>=argc)
+                    sysfatal("dyld: expected one or two libraries in terminal mode");
+                library[count++] = argv[at+1];
+                at += 2;
+            }
+        }
         else if(argc>=8 && !strcmp(argv[at], "--read-only")){
             alias = argv[at+1];
             input_path = argv[at+2];
@@ -136,13 +147,18 @@ main(int argc, char **argv)
         guest_argc = argc-at-2;
         guest_argv = (const char *const *)(argv+at+2);
     }else
-        sysfatal("usage: compact-macos-m8 [--memory MIB] (--stream | --stdin | --run [--read-only NAME FILE | --database NAME DIR | --database-journal NAME DIR BARRIER]) MACH-O|BUNDLE.app -- ARGV0 [ARG ...]");
+        sysfatal("usage: compact-macos-m8 [--memory MIB] (--stream | --stdin | --run [--dylib FILE ... | --read-only NAME FILE | --database NAME DIR | --database-journal NAME DIR BARRIER]) MACH-O|BUNDLE.app -- ARGV0 [ARG ...]");
     image = read_file(image_path, &image_bytes, Mac8Limit, 0);
     if(image_bytes<4 || memcmp(image,"\xcf\xfa\xed\xfe",4))
         sysfatal("expected 64-bit little-endian Mach-O");
     if(image_bytes<32)sysfatal("truncated Mach-O64 header");
     if(memcmp(image+4,"\x07\x00\x00\x01",4) && memcmp(image+4,"\x0c\x00\x00\x01",4))
         sysfatal("unsupported Mach-O CPU (expected x86-64 or arm64)");
+    remaining = Mac8Limit-image_bytes;
+    for(i=0;i<count;i++){
+        libs[i].bytes = read_file(library[i], &libs[i].size, remaining, 0);
+        remaining -= libs[i].size;
+    }
     if(input_path)
         input = read_file(input_path, &input_bytes, Mac8InputLimit, 1);
     if(redirected){
@@ -192,7 +208,12 @@ main(int argc, char **argv)
             sysfatal("parallel batch stopped (%d)", status);
         exits(nil);
     }
-    if(version)
+    if(count){
+        status = mac14_run(image, image_bytes, arena, Mac8ArenaBytes, guard, guest_argc,
+                           guest_argv, Mac8MaxBudget, libs, count, &error, &result);
+        if(error)
+            sysfatal("%s", error);
+    }else if(version)
         status = mac8_start(image, image_bytes, arena, Mac8ArenaBytes, guard, &result);
     else if(live){
         io.context = nil;

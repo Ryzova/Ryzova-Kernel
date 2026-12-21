@@ -4,8 +4,9 @@
 #include <libc.h>
 #else
 #include <string.h>
+#include <stdlib.h>
 #endif
-#include "m8_image.h"
+#include "m14_dyld.h"
 #ifdef MAC_PLAN9
 #include <ryzmem.h>
 #else
@@ -179,13 +180,17 @@ linkedit(const Mac8Image *plan, U32 off, U64 size)
     return within(s->offset,s->file_bytes,off,size);
 }
 
+#include "m14_exports.h"
+
 static int
-walk_chains(const Byte *image, U32 offset, U32 length, Mac8Image *plan, Byte *arena, Mac8Bind bind, U32 system, U32 zlib)
+walk_chains(const Byte *image, U32 offset, U32 length, Mac8Image *plan, Byte *arena, Mac8Bind bind, U32 system, U32 zlib, Mac14Object *o)
 {
     const Byte *p=image+offset, *record;
     U32 starts, imports, symbols, i, name, at, record_end, rel, pages, page, start, slot;
     U32 previous, next, ordinal, bind_count=0, rebase_count=0, fixup_pages=0;
     U64 value, target, resolved;
+    U32 segments=o?o->segments:Mac8Segments, header=4+4*segments, index;
+    U32 token=o?o->tokens:0, base=o?o->base:0;
     Byte referenced[Mac8Imports];
     const Mac8Segment *s;
     unsigned int j;
@@ -194,14 +199,15 @@ walk_chains(const Byte *image, U32 offset, U32 length, Mac8Image *plan, Byte *ar
     if(length<28 || u32(p) || u32(p+20)!=1 || u32(p+24))
         return 0;
     starts=u32(p+4); imports=u32(p+8); symbols=u32(p+12); i=u32(p+16);
-    if(!i || i>Mac8Imports || starts<28 || !span(length,starts,24) ||
-       imports<starts+24 || !span(length,imports,i*4) ||
-       symbols<imports+i*4 || symbols>=length || u32(p+starts)!=Mac8Segments)
+    if((!i && !o) || i>Mac8Imports-token || starts<28 || !span(length,starts,header) ||
+       imports<starts+header || !span(length,imports,i*4) ||
+       symbols<imports+i*4 || symbols>length || u32(p+starts)!=segments)
         return 0;
     plan->imports=i;
     for(i=0; i<plan->imports; i++){
         name=u32(p+imports+4*i);
-        if(((name&511)!=system && (!zlib || (name&511)!=zlib)) ||
+        if(!(name&511) || ((name&511)!=system && (!zlib || (name&511)!=zlib) &&
+           (!o || (name&511)>o->dependencies || !o->provider[name&511])) ||
            !span(length-symbols,name>>9,2))
             return 0;
         plan->system_import[i]=(name&511)==system;
@@ -215,15 +221,17 @@ walk_chains(const Byte *image, U32 offset, U32 length, Mac8Image *plan, Byte *ar
             return 0;
         plan->names[i]=offset+at;
     }
-    previous=starts+24;
-    for(i=0; i<Mac8Segments; i++){
-        rel=u32(p+starts+4+4*i);
+    previous=starts+header;
+    for(index=0; index<segments; index++){
+        i=o?o->index[index]:index;
+        rel=u32(p+starts+4+4*index);
         if(i!=2 && i!=3){
             if(rel)
                 return 0;
             continue;
         }
-        if(rel<24 || !span(imports-starts,rel,22) || starts+rel<previous)
+        if(o && !rel)continue;
+        if(rel<header || !span(imports-starts,rel,22) || starts+rel<previous)
             return 0;
         at=starts+rel;
         record=p+at;
@@ -255,7 +263,12 @@ walk_chains(const Byte *image, U32 offset, U32 length, Mac8Image *plan, Byte *ar
                     ordinal=value&0xffffff;
                     if(ordinal>=plan->imports || ((value>>24)&0x7ffffffULL))
                         return 0;
-                    target=MAC8_UNRESOLVED+16*ordinal;
+                    target=MAC8_UNRESOLVED+16*(token+ordinal);
+                    if(o && !plan->system_import[ordinal]){
+                        name=plan->names[ordinal];
+                        target=private_bind(o,u32(p+imports+4*ordinal)&511,image+name);
+                        if(!target)return 0;
+                    }
                     if(arena && bind && plan->system_import[ordinal]){
                         resolved=bind((const char *)image+plan->names[ordinal]);
                         if(resolved)
@@ -267,7 +280,7 @@ walk_chains(const Byte *image, U32 offset, U32 length, Mac8Image *plan, Byte *ar
                     target=value&0xfffffffffULL;
                     if(((value>>36)&0x7fff) || !mac8_access(plan,MAC8_BASE+target,1,Mac8Read))
                         return 0;
-                    target+=MAC8_BASE;
+                    target+=MAC8_BASE+base;
                     rebase_count++;
                 }
                 if(arena)
@@ -293,6 +306,7 @@ typedef struct MacGuiLibs MacGuiLibs;
 struct MacGuiLibs {
     Mac8Bind data;
     U32 cocoa, objc;
+    Mac14Object *object;
 };
 
 /* Bounded classic dyld pointer streams. Lazy imports are bound eagerly.
@@ -302,6 +316,8 @@ classic_stream(const Byte *image, U32 off, U32 bytes, int rebase,
                Mac8Image *plan, Byte *arena, Mac8Bind bind, U32 system, U64 preferred, MacGuiLibs *gui)
 {
     U32 i=0, op, value, seg=0, ordinal=0, name=0, type=0, count, shift, b;
+    Mac14Object *o=gui->object;
+    U32 token=o?o->tokens:0;
     U64 at=0, target, slot, delta;
     int done=0;
     while(i<bytes){
@@ -322,7 +338,8 @@ classic_stream(const Byte *image, U32 off, U32 bytes, int rebase,
             continue;
         }
         if((op&0xf0)==(rebase?0x20:0x70)){
-            seg=value;
+            if(o && value>=o->segments)return 0;
+            seg=o?o->index[value]:value;
             if(seg!=2 && seg!=3)return 0;
             at=0;
             for(shift=0;;shift+=7){
@@ -362,12 +379,18 @@ classic_stream(const Byte *image, U32 off, U32 bytes, int rebase,
                 target=u64(image+slot);
                 if(!type || target<preferred || target-preferred>=plan->mapped_bytes ||
                    !mac8_access(plan,MAC8_BASE+(target-preferred),1,Mac8Read))return 0;
-                target=MAC8_BASE+(target-preferred);
+                target=MAC8_BASE+(o?o->base:0)+(target-preferred);
                 plan->rebases++;
             }else{
                 U32 n=plan->imports;
-                if(!name || !system || !ordinal || n>=Mac8Imports)return 0;
+                if(!name || !ordinal || n>=Mac8Imports-token)return 0;
+                target=0;
                 if(ordinal==system)plan->system_import[n]=1;
+                else if(o){
+                    target=private_bind(o,ordinal,image+name);
+                    if(!target)return 0;
+                    plan->system_import[n]=0;
+                }
                 else if(gui->data && ordinal==gui->cocoa)plan->system_import[n]=2;
                 else if(gui->data && ordinal==gui->objc)plan->system_import[n]=3;
                 else return 0;
@@ -376,8 +399,7 @@ classic_stream(const Byte *image, U32 off, U32 bytes, int rebase,
                 plan->binds++;
                 if(plan->system_import[n]==2)target=gui->data((const char *)image+name);
                 else if(plan->system_import[n]==1 && bind)target=bind((const char *)image+name);
-                else target=0;
-                if(!target)target=MAC8_UNRESOLVED+16*n;
+                if(!target)target=MAC8_UNRESOLVED+16*(token+n);
             }
             if(arena)put64(arena+slot,target);
             at+=8;
@@ -408,8 +430,8 @@ mac8_load_bound(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8Im
     return mac8_load_profile(image,length,arena,capacity,out,bind,0);
 }
 
-int
-mac8_load_profile(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8Image *out, Mac8Bind bind, Mac8Bind graphics)
+static int
+load_profile(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8Image *out, Mac8Bind bind, Mac8Bind graphics, Mac14Object *o, int library)
 {
     MacGuiLibs gui;
     Mac8Image plan;
@@ -418,9 +440,10 @@ mac8_load_profile(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8
     U32 offset, end, count, kind, size, i, nsegments=0, text_start=0, text_bytes=0;
     U32 flags, seen=0, bit, fixoff=0, fixbytes=0, libraries=0, system=0, zlib=0;
     U64 preferred=0, entry=0;
+    U32 last=0;
 
     if(!image || !arena || !out || length<32 || length>Mac8Limit ||
-       u32(image)!=0xfeedfacfU || u32(image+12)!=2 || u32(image+28))
+       u32(image)!=0xfeedfacfU || u32(image+12)!=(library?6U:2U) || u32(image+28))
         return 0;
     memset(&gui,0,sizeof gui);
     gui.data=graphics;
@@ -434,7 +457,9 @@ mac8_load_profile(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8
     flags=u32(image+24);
     count=u32(image+16);
     size=u32(image+20);
-    if((flags&~0x300085U) || (flags&0x200004U)!=0x200004U ||
+    if((library ? ((flags&~0x100085U) || (flags&0x84)!=0x84) :
+        ((flags&~0x300085U) || (flags&0x200004U)!=0x200004U)) ||
+       (o && !(flags&0x80)) ||
        !count || count>32 || size>plan.page-32 || !span(length,32,size))
         return 0;
     end=32+size;
@@ -447,24 +472,45 @@ mac8_load_profile(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8
         if(size<8 || size%8 || !span(end,offset,size))
             return 0;
         if(kind==Segment64){
-            if(seen || !segment(cmd,size,length,nsegments++,&preferred,&plan,&text_start,&text_bytes,(flags&0x100000U)!=0,graphics!=0))
-                return 0;
+            U32 index=nsegments;
+            if(seen || nsegments>=Mac8Segments || size<72)return 0;
+            if(library){
+                index=fixed(cmd+8,"__TEXT")?1:fixed(cmd+8,"__DATA_CONST")?2:
+                      fixed(cmd+8,"__DATA")?3:4;
+                if(index<=last || (!last && index!=1))return 0;
+            }
+            if(!segment(cmd,size,length,index,&preferred,&plan,&text_start,&text_bytes,
+                        (flags&0x100000U)!=0,graphics!=0))return 0;
+            if(o)o->index[nsegments]=index;
+            last=index;
+            nsegments++;
             continue;
         }
-        if(nsegments!=Mac8Segments)
+        if(last!=4)
             return 0;
         switch(kind){
         case Main:
             bit=1;
-            if(size!=24 || (u64(cmd+16) && (!classic || u64(cmd+16)>16*1024*1024U)))return 0;
+            if(library || size!=24 || (u64(cmd+16) && (!classic || u64(cmd+16)>16*1024*1024U)))return 0;
             entry=u64(cmd+8);
             break;
+        case 0xd: /* LC_ID_DYLIB */
+            if(!library || size<24 || !install_key(cmd,size))return 0;
+            o->id=offset+u32(cmd+8);
+            o->version=u32(cmd+16);
+            bit=1;
+            break;
         case Dylib:
-            if(size<24)
-                return 0;
+            if(size<24 || (o && libraries>=Mac14Libraries+1))return 0;
             if(load_path(cmd,size,24,"/usr/lib/libSystem.B.dylib")){
                 bit=2;
                 system=++libraries;
+            }else if(o){
+                const char *key=install_key(cmd,size);
+                if(!key)return 0;
+                o->need[++libraries]=key;
+                o->minimum[libraries]=u32(cmd+20);
+                continue;
             }else if(load_path(cmd,size,24,"/usr/lib/libz.1.dylib")){
                 bit=8192;
                 zlib=++libraries;
@@ -491,6 +537,10 @@ mac8_load_profile(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8
             break;
         case Dyld:case Rpath:
             bit=kind==Dyld?4:16384;
+            if(library && kind==Dyld)return 0;
+            if(o && kind==Rpath && size>=16 &&
+               (load_path(cmd,size,12,"@loader_path") ||
+                load_path(cmd,size,12,"@executable_path/../Frameworks")))break;
             if(size<16 || !load_path(cmd,size,12,kind==Dyld?"/usr/lib/dyld":"/usr/local/lib"))
                 return 0;
             break;
@@ -502,6 +552,7 @@ mac8_load_profile(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8
         case Chained:case Exports:case FunctionStarts:case DataInCode:case Signature:
             bit=kind==Chained?8:kind==Exports?16:kind==FunctionStarts?32:kind==DataInCode?64:128;
             if(size!=16 || !linkedit(&plan,u32(cmd+8),u32(cmd+12)))return 0;
+            if(o && kind==Exports){o->exports=u32(cmd+8); o->export_bytes=u32(cmd+12);}
             if(kind==Chained){fixoff=u32(cmd+8); fixbytes=u32(cmd+12);}
             if(kind==Signature && (u32(cmd+12)<12 || memcmp(image+u32(cmd+8),"\xfa\xde\x0c\xc0",4)))
                 return 0;
@@ -532,12 +583,33 @@ mac8_load_profile(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8
         if(seen&bit)return 0;
         seen|=bit;
     }
-    if(offset!=end || nsegments!=Mac8Segments || (seen&15)!=15 ||
+    if(offset!=end || last!=4 || !(seen&1) || !text_bytes || text_start<end ||
        (plan.cpu==0x0100000cU && (!(seen&128) || entry%4)) ||
-       !within(text_start,text_bytes,entry,1) || text_start<end ||
-       (!classic && !plan.bss_bytes) || capacity<plan.mapped_bytes ||
-       !(classic ? classic_fixups(image,classic,&plan,0,0,system,preferred,&gui) : walk_chains(image,fixoff,fixbytes,&plan,0,0,system,zlib)))
-        return 0;
+       (!library && ((seen&15)!=15 || !within(text_start,text_bytes,entry,1))) ||
+       (!classic && !plan.bss_bytes && !o) || capacity<plan.mapped_bytes)return 0;
+    plan.entry=entry;
+    if(o){
+        if(classic && (seen&16))return 0;
+        if(classic){
+            o->exports=u32(classic+40);
+            o->export_bytes=u32(classic+44);
+            if(o->export_bytes && !linkedit(&plan,o->exports,o->export_bytes))return 0;
+        }
+        if((seen&8) && !classic && !fixbytes)return 0;
+        o->plan=plan;
+        o->text=text_start;
+        o->text_size=text_bytes;
+        o->preferred=preferred;
+        o->segments=nsegments;
+        o->dependencies=libraries;
+        o->system=system;
+        o->classic=classic;
+        o->fixoff=fixoff;
+        o->fixbytes=fixbytes;
+        return 1;
+    }
+    if(!(classic ? classic_fixups(image,classic,&plan,0,0,system,preferred,&gui) :
+         walk_chains(image,fixoff,fixbytes,&plan,0,0,system,zlib,0)))return 0;
     /* Check final guest addresses and post-fixup protections before writing.
      * __PAGEZERO and any sparse gaps stay outside the accessible map. */
     ryzmem_space(&space,capacity);
@@ -548,17 +620,25 @@ mac8_load_profile(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8
     }
     if(!ryzmem_access(&space,MAC8_BASE+entry,1,RyzMemExec))
         return 0;
-    plan.entry=entry;
     memset(arena,0,plan.mapped_bytes);
     memmove(arena,image,length);
     memset(arena+plan.bss,0,plan.bss_bytes);
     /* The second pass reads identical, caller-owned immutable input. */
-    if(!(classic ? classic_fixups(image,classic,&plan,arena,bind,system,preferred,&gui) : walk_chains(image,fixoff,fixbytes,&plan,arena,bind,system,zlib)))
+    if(!(classic ? classic_fixups(image,classic,&plan,arena,bind,system,preferred,&gui) : walk_chains(image,fixoff,fixbytes,&plan,arena,bind,system,zlib,0)))
         return 0;
     *out=plan;
     return 1;
 }
 
+
+#include "m14_link.h"
+
+int
+mac8_load_profile(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8Image *out,
+                  Mac8Bind bind, Mac8Bind graphics)
+{
+    return load_profile(image,length,arena,capacity,out,bind,graphics,0,0);
+}
 
 int
 mac8_load(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8Image *out)

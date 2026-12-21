@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef MAC_M8_START_H
 #define MAC_M8_START_H
-#include "m8_image.h"
+#include "m14_dyld.h"
 #include "m8_heap.h"
 
 enum { Mac8OutputLimit = 256, Mac8MaxBudget = 16777216 };
@@ -26,6 +26,12 @@ enum {
  * The caller supplies separate immutable image, arena and receipt storage. */
 int mac8_start(const unsigned char *, unsigned int, unsigned char *,
                unsigned int, unsigned long long, Mac8Stop *);
+
+/* Explicitly linked terminal launches. The caller holds all input slices
+ * immutable until return. A load failure supplies a static diagnostic. */
+int mac14_run(const unsigned char *, unsigned int, unsigned char *, unsigned int,
+              unsigned long long, unsigned int, const char *const *, unsigned int,
+              const Mac14Input *, unsigned int, const char **, Mac8Stop *);
 
 /* The optional immutable input is exposed only as guest input.json. */
 int mac8_run(const unsigned char *, unsigned int, unsigned char *, unsigned int,
