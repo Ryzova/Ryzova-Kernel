@@ -250,7 +250,10 @@ long app_main(long argc,char **argv)
                 return 97;
             }
             if(mode==7){
-                CHECK(FORK==-EOPNOTSUPP && WAIT(pid,&status,1)==-ECHILD);
+                long childpid=FORK;
+                if(!childpid)return 19;
+                CHECK(childpid>0 && WAIT(pid,&status,1)==-ECHILD);
+                CHECK(WAIT(childpid,&status,0)==childpid && status==(19<<8));
                 while(!observed)YIELD;
             }
             join();

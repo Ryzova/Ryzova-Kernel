@@ -218,6 +218,15 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
 #endif
             group.threads,group.files,group.timeouts,group.reclaimed,group.pins);
     }
+    if(group.mtforks || group.deaths || group.walks || group.requeues || group.wakeops || group.sweeps){
+#ifdef RYZ_PLAN9
+        fprint(2,"L11_SYNC mtforks=%ud deaths=%ud walked=%ud ownerwakes=%ud requeued=%ud wakeops=%ud sweeps=%ud relieved=%ud\n",
+#else
+        fprintf(stderr,"L11_SYNC mtforks=%u deaths=%u walked=%u ownerwakes=%u requeued=%u wakeops=%u sweeps=%u relieved=%u\n",
+#endif
+            group.mtforks,group.deaths,group.walks,group.ownerwakes,group.requeues,
+            group.wakeops,group.sweeps,group.relieved);
+    }
     if(group.live || group.pins || group.objects || pool.live || pool.packed || status!=RYZ_VM_OK || !result.exited)return 65;
     return result.exit_status;
 }

@@ -17,6 +17,7 @@ typedef struct McCode McCode;
 struct McCode {
     McOp ops[McOps];
     unsigned int count, cost, context, index;
+    unsigned int worker, begin, end, trips;
 };
 
 static McOp *
@@ -27,6 +28,54 @@ mc_op(McCode *code, unsigned int width)
     op->left = op->right = op->value = op->dst = McZero;
     code->cost++;
     return op;
+}
+
+/* A pthread leaf may have one counted back edge. Its immediate counter
+ * dominates the body and only the final unit step may write it. The
+ * interpreter can charge the exact cost, including every branch, before
+ * releasing the team. Never use guest flags or data as a host loop bound. */
+static int
+mc_loop(McCode *code, const unsigned int *offsets, Word target)
+{
+    unsigned int i, first, reg, count;
+    McOp *op, *step;
+    Word value;
+    if(!code->worker || code->end || code->count<2)
+        return 0;
+    step = &code->ops[code->count-1];
+    reg = step->dst;
+    if(reg==McZero || (step->kind!=McSub && step->kind!=McAdd) || step->left!=reg ||
+       step->right!=McZero || step->imm!=1)
+        return 0;
+    for(first=1; first<code->count && offsets[first]!=target; first++)
+        ;
+    if(first==code->count)
+        return 0;
+    for(i=first; i+1<code->count; i++)
+        if(code->ops[i].dst==reg)
+            return 0;
+    for(i=first; i && code->ops[i-1].dst!=reg; i--)
+        ;
+    if(!i)
+        return 0;
+    op = &code->ops[i-1];
+    if(op->kind!=McAdd || op->left!=McZero || op->right!=McZero)
+        return 0;
+    value = op->imm;
+    if(step->kind==McAdd){
+        /* Clang can count from a negative immediate up to zero. */
+        if(op->width!=step->width)
+            return 0;
+        value = step->width==4 ? (unsigned int)(0-value) : 0-value;
+    }
+    if(!value || value>65536)
+        return 0;
+    count = (unsigned int)value;
+    code->begin = first;
+    code->end = code->count;
+    code->trips = count;
+    code->cost += count+(count-1)*(code->end-first);
+    return 1;
 }
 
 /* Intel memory operands use a base, optional scaled index and displacement.
@@ -61,7 +110,8 @@ static int
 mc_intel(McCode *code, const unsigned char *p, unsigned int n)
 {
     unsigned int at = 0, rex, ins, modrm, reg, rm, k, size, group, used;
-    int frame = n>=4 && !memcmp(p, "\x55\x48\x89\xe5", 4), locked;
+    unsigned int offsets[McOps];
+    int frame = n>=4 && !memcmp(p, "\x55\x48\x89\xe5", 4), locked, sets_flags = 0;
     McOp *op;
     code->context = 7;
     code->index = 6;
@@ -70,6 +120,7 @@ mc_intel(McCode *code, const unsigned char *p, unsigned int n)
         code->cost = 2;
     }
     while(at<n && code->count<McOps){
+        offsets[code->count] = at;
         if(frame && p[at]==0x5d && n-at>=2 && p[at+1]==0xc3){
             code->cost += 2;
             return 1;
@@ -78,6 +129,17 @@ mc_intel(McCode *code, const unsigned char *p, unsigned int n)
             code->cost++;
             return 1;
         }
+        if(code->worker && (p[at]==0x75 || (n-at>=2 && p[at]==0x0f && p[at+1]==0x85))){
+            size = p[at]==0x75 ? 1 : 4;
+            at += size==1 ? 1 : 2;
+            if(!sets_flags || n-at<size || !mc_loop(code, offsets,
+                    at+size+sign_extend(read_le(p+at, size), size*8)))
+                return 0;
+            at += size;
+            continue;
+        }
+        /* LEA can look like ADD in the decoded stream but sets no flags. */
+        sets_flags = 0;
         locked = p[at]==0xf0;
         if(locked && ++at==n)
             return 0;
@@ -140,6 +202,7 @@ mc_intel(McCode *code, const unsigned char *p, unsigned int n)
             op->dst = ins==0x89 ? rm : reg;
             op->left = ins==0x89 ? reg : rm;
         }else if(ins==0xff && group<2){
+            sets_flags = 1;
             op->kind = group ? McSub : McAdd;
             op->imm = 1;
         }else if(ins==0x1af){
@@ -155,10 +218,11 @@ mc_intel(McCode *code, const unsigned char *p, unsigned int n)
             if(ins==0x6b || ins==0x69){
                 op->kind = McMul;
                 op->dst = reg;
-            }else if(group==0 || group==1 || group==4 || group==5 || group==6)
+            }else if(group==0 || group==1 || group==4 || group==5 || group==6){
+                sets_flags = 1;
                 op->kind = group==0 ? McAdd : group==1 ? McOr : group==4 ? McAnd :
                            group==5 ? McSub : McXor;
-            else
+            }else
                 return 0;
         }else if(ins<0x38 && ((ins&7)==1 || (ins&7)==3)){
             k = ins>>3;
@@ -179,13 +243,16 @@ static int
 mc_arm(McCode *code, const unsigned char *p, unsigned int n)
 {
     unsigned int ins, rd, rn, rm, width, kind;
+    unsigned int offsets[McOps], offset = 0, branch;
     McOp *op;
     code->context = 0;
     code->index = 1;
     while(n>=4 && code->count<McOps){
+        offsets[code->count] = offset;
         ins = read_le(p, 4);
         p += 4;
         n -= 4;
+        offset += 4;
         if(ins==0xd65f03c0U){ /* RET X30 */
             code->cost++;
             return 1;
@@ -197,7 +264,8 @@ mc_arm(McCode *code, const unsigned char *p, unsigned int n)
         op = mc_op(code, width);
         op->dst = rd;
         op->left = rn;
-        if((ins&0x7f800000U)==0x52800000U){ /* MOVZ */
+        if((ins&0x7f800000U)==0x52800000U ||
+           (code->worker && (ins&0x7f800000U)==0x12800000U)){ /* MOVZ or MOVN */
             op->kind = McAdd;
             op->left = McZero;
             op->shift = ((ins>>21)&3)*16;
@@ -205,7 +273,23 @@ mc_arm(McCode *code, const unsigned char *p, unsigned int n)
             if(op->shift>=8*width)
                 return 0;
             op->imm <<= op->shift;
+            if(!(ins&(1U<<30)))
+                op->imm = width==4 ? (unsigned int)~op->imm : ~op->imm;
             op->shift = 0;
+        }else if(code->worker && (ins&0x3ffffc00U)==0x31000400U){ /* SUBS/ADDS #1 */
+            if(n<4 || rn==31 || rn!=rd)
+                return 0;
+            op->kind = (ins&(1U<<30)) ? McSub : McAdd;
+            op->imm = 1;
+            branch = read_le(p, 4);
+            /* For an ascending negative counter, carry first occurs at zero. */
+            if(((branch&0xff00001fU)!=0x54000001U &&
+                !(op->kind==McAdd && (branch&0xff00001fU)==0x54000003U)) ||
+               !mc_loop(code, offsets, offset+4*sign_extend((branch>>5)&0x7ffff, 19)))
+                return 0;
+            p += 4;
+            n -= 4;
+            offset += 4;
         }else if((ins&0x3f800000U)==0x11000000U){ /* ADD/SUB immediate */
             if(rn==31 || rd==31)
                 return 0;
@@ -256,8 +340,8 @@ mc_arm(McCode *code, const unsigned char *p, unsigned int n)
     return 0;
 }
 
-/* Only ABI arguments, zero and registers defined earlier may be read.
- * Register arithmetic cannot affect a branch or consume stale flags. */
+/* A pthread entry has one ABI argument. Never invent a dispatch index
+ * for it. A return must define the full pointer result in RAX or X0. */
 static int
 mc_decode(const Mac8Image *plan, const unsigned char *arena, Word pc, McCode *code)
 {
@@ -272,7 +356,9 @@ mc_decode(const Mac8Image *plan, const unsigned char *arena, Word pc, McCode *co
     n = text->bytes-(pc-MAC8_BASE-text->offset);
     if(!(plan->cpu==Intel64 ? mc_intel(code, p, n) : mc_arm(code, p, n)))
         return 0;
-    valid[code->context] = valid[code->index] = valid[McZero] = 1;
+    valid[code->context] = valid[McZero] = 1;
+    if(!code->worker)
+        valid[code->index] = 1;
     for(i=0; i<code->count; i++){
         op = &code->ops[i];
         if(!valid[op->left] || !valid[op->right] || !valid[op->value])
@@ -282,5 +368,5 @@ mc_decode(const Mac8Image *plan, const unsigned char *arena, Word pc, McCode *co
             return 0;
         valid[op->dst] = 1;
     }
-    return 1;
+    return !code->worker || valid[0];
 }

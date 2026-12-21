@@ -98,9 +98,9 @@ class DemandThreads(unittest.TestCase):
         sp.run(['cc', *SAN, '-I', CORE, FIX / 'tos1_l10_rollback.c', '-o', exe], check=True)
         sp.run([exe], env=self.environment, check=True, timeout=10)
 
-    def test_expiry_while_leader_runnable_and_fork_refused(self):
+    def test_expiry_while_leader_runnable_and_fork_succeeds(self):
         f = self.run_case('busy')
-        self.assertEqual((f['timeouts'], f['forks']), (1, 0))
+        self.assertEqual((f['timeouts'], f['forks'], f['mtforks']), (1, 1, 1))
         self.assertGreater(f['steps'], 10000)
 
     def test_private_key_and_clear_tid(self):
