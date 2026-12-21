@@ -23,7 +23,7 @@ static int number(const char *text,uint32_t max,uint32_t *out) {
 }
 static void hex(const unsigned char *bytes,uint32_t n) { uint32_t i;for(i=0;i<n;i++)printf("%02x",bytes[i]); }
 int main(int argc,char **argv) {
-    CwInput input;int fd,mode=CW_INPUT_PREFIX,capture=0,console=0;unsigned char *arena=NULL,*heap=NULL;
+    CwInput input;int fd,mode=CW_INPUT_PREFIX,capture=0,console=0,records=0;unsigned char *arena=NULL,*heap=NULL;
     CwMachine m;CwPlan plan;CwLaunch launch;CwServices *s;uint32_t budget=CW_MAX_STEPS,profile=0,heap_limit;int status;
     unsigned int i;
     uint32_t stream=0,batch=0,slices=0,pool=0;
@@ -35,6 +35,10 @@ int main(int argc,char **argv) {
 #endif
     while(argc>=3) {
         if(!strcmp(argv[1],"-stdin"))capture=1;
+        else if(!strcmp(argv[1],"-large-records")){
+            if(records)return 64;
+            records=1;
+        }
         else if(!strcmp(argv[1],"-console")){
             if(console)return 64;
             console=1;
@@ -63,9 +67,9 @@ int main(int argc,char **argv) {
     if(argc<2 || argc>16 || argc==4 || (stream && capture))return 64;
     if((console && (!stream || batch)) || (argc==2 && !strcmp(argv[1],"-console")))return 64;
     if((batch && slices) || ((batch || slices) && !stream))return 64;
-    if(argc==2 && (!strcmp(argv[1],"-batch") || !strcmp(argv[1],"-slices") || !strcmp(argv[1],"-crt-pool")))return 64;
+    if(argc==2 && (!strcmp(argv[1],"-large-records") || !strcmp(argv[1],"-batch") || !strcmp(argv[1],"-slices") || !strcmp(argv[1],"-crt-pool")))return 64;
 #ifdef CW_FILES_PROBE
-    if((batch || slices || pool || console) && argc>=9)return 64;
+    if((batch || slices || pool || console || records) && argc>=9)return 64;
 #endif
     if(stream && signal(SIGPIPE,SIG_IGN)==SIG_ERR)return 65;
     memset(&launch,0,sizeof(launch));
@@ -73,6 +77,12 @@ int main(int argc,char **argv) {
     profile=CW_PROFILE_TRACE;
 #endif
     launch.profile_flags=profile;
+    if(records){
+        if(!stream || batch || slices || pool || profile!=CW_PROFILE_TRACE)
+            return 64;
+        pool=cw_record_pool_bytes(stream);
+        slices=CW_RECORD_SLICES;
+    }
     if(pool && (!stream || batch || profile!=CW_PROFILE_TRACE))return 64;
     heap_limit=CW_HEAP_LIMIT_FOR(profile);
     if(!cw_launch_text(argc>2?argv[2]:"flex.exe",launch.command_line,CW_COMMAND_UNITS))return 64;
@@ -110,7 +120,7 @@ int main(int argc,char **argv) {
         }
     }
     if(!status && console)s->standard_input->console=1;
-    if(!status && pool)status=cw_crt_pool_open(&m,pool);
+    if(!status && pool)status=records?cw_crt_record_open(&m):cw_crt_pool_open(&m,pool);
 #ifdef CW_FILES_PROBE
     if(!status && argc>=9) {
         CwDirectoryGrant grant;int root;

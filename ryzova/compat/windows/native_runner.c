@@ -35,7 +35,7 @@ static void reportadmission(const unsigned char *file,size_t size,int status) {
 void main(int argc,char **argv) {
     CwMachine *m;CwServices *s;CwLaunch *launch;CwFileNamespace *ns=nil;CwFileNative *provider=nil;
     CwDirectoryGrant grant;CwPlan plan;CwInput input;unsigned char *arena,*heap;size_t owned;
-    int mode=CW_INPUT_LEGACY,capture=0,mib=0,console=0;
+    int mode=CW_INPUT_LEGACY,capture=0,mib=0,console=0,records=0;
     RyzMemBudget memory;
     uint32_t stream=0;
     uint32_t batch=0,slices=0,pool=0;
@@ -66,6 +66,10 @@ void main(int argc,char **argv) {
         else if(!strcmp(argv[i],"-argv")){useargv=1;i++;break;}
         else if(!strcmp(argv[i],"-stdio"))stdio=1;
         else if(!strcmp(argv[i],"-stdin"))capture=1;
+        else if(!strcmp(argv[i],"-large-records")){
+            if(records)sysfatal("duplicate -large-records");
+            records=1;
+        }
         else if(!strcmp(argv[i],"-console")){
             if(console)sysfatal("duplicate -console");
             console=1;
@@ -98,7 +102,7 @@ void main(int argc,char **argv) {
         else if(!strcmp(argv[i],"-R") && i+1<argc){rights=strtoul(argv[++i],&end,0);if(*end || !rights || rights>31)sysfatal("rights");}
         else if(!strcmp(argv[i],"-a") && i+1<argc){apis=strtoul(argv[++i],&end,0);if(*end || apis>CW_LOW_API_MASK)sysfatal("API mask");}
         else if(!strcmp(argv[i],"-A") && i+1<argc){api_hi=strtoul(argv[++i],&end,0);if(*end || (api_hi&~cw_api_word_mask(1)))sysfatal("high API mask");}
-        else sysfatal("usage: compact-windows [--memory MIB] [-env NAME VALUE] [-stdio] [-stdin | -stream bytes [-console] [-batch lines | [-slices count] [-crt-pool MIB]]] [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c UTF-8-command-line] [PE | [-sections] -argv PE [args...]]");
+        else sysfatal("usage: compact-windows [--memory MIB] [-env NAME VALUE] [-stdio] [-stdin | -stream bytes [-console] [-large-records | -batch lines | [-slices count] [-crt-pool MIB]]] [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c UTF-8-command-line] [PE | [-sections] -argv PE [args...]]");
         i++;
     }
     heap_limit=CW_HEAP_LIMIT_FOR(profile);
@@ -107,6 +111,12 @@ void main(int argc,char **argv) {
     if(console && (!stream || batch || root))
         sysfatal("-console requires -stream without -batch or directory grants");
     if(slices && (!stream || batch || root))sysfatal("-slices requires -stream without -batch or directory grants");
+    if(records){
+        if(!stream || batch || slices || pool || profile!=CW_PROFILE_TRACE || root)
+            sysfatal("-large-records requires -P trace -stream without -batch, -slices, -crt-pool or directory grants");
+        pool=cw_record_pool_bytes(stream);
+        slices=CW_RECORD_SLICES;
+    }
     if(pool && (!stream || batch || root || profile!=CW_PROFILE_TRACE))
         sysfatal("-crt-pool requires -P trace -stream without -batch or directory grants");
     if(batch && (!stream || root))sysfatal("-batch requires -stream without directory grants");
@@ -156,7 +166,7 @@ void main(int argc,char **argv) {
         if(error)sysfatal("%s",error);
     }
     if(!status && console)s->standard_input->console=1;
-    if(!status && pool)status=cw_crt_pool_open(m,pool);
+    if(!status && pool)status=records?cw_crt_record_open(m):cw_crt_pool_open(m,pool);
     if(root && !status) {
         ns=mallocz(sizeof(*ns),1);if(!ns)sysfatal("namespace state");
         if(syncpath) {

@@ -969,10 +969,12 @@ static int run_until(CwMachine *m,uint32_t deadline) {
     return CW_OK;
 }
 
-/* Count bytes consumed, excluding unread transport data, plus actual
-   translated output. Both counters are bounded by the 4 MiB stream cap. */
+/* Read-ahead is still available to the guest. Large-record jobs earn
+   another slice only from input consumed during the current slice.
+   Output and prior excess input cannot sustain an idle or printing loop. */
 static uint32_t transferred(const CwStdin *in) {
-    return in->received-in->buffered+in->position+in->sent;
+    uint32_t consumed=in->received-in->buffered+in->position;
+    return in->pool.large_records?consumed:consumed+in->sent;
 }
 
 static int run_bounded(CwMachine *m,uint32_t budget,uint32_t slices,const CwStdin *in) {
@@ -988,9 +990,8 @@ static int run_bounded(CwMachine *m,uint32_t budget,uint32_t slices,const CwStdi
             status=CW_BUDGET;
             if(!in || !--slices || in->fault)break;
             current=transferred(in);
-            if(current<previous+CW_SLICE_IO)break;
-            /* Excess bytes cannot fund a later idle slice. The largest
-               possible absolute deadline is 8 * 16777216 steps. */
+            if(current<previous+(in->pool.large_records?CW_RECORD_PROGRESS:CW_SLICE_IO))break;
+            /* The maximum deadline is 12 * 16777216, within uint32_t. */
             previous=current;
             deadline+=budget;
         }
@@ -1006,10 +1007,14 @@ int cw_run(CwMachine *m,uint32_t budget) {
 int cw_run_slices(CwMachine *m,uint32_t budget,uint32_t slices) {
     CwServices *s;
     CwStdin *in;
-    if(!m || !slices || slices>CW_MAX_SLICES || cw_present ||
+    if(!m || !slices || cw_present ||
        !(s=m->services) || s->bound_machine!=m || s->files || m->instructions ||
        m->status || m->exited || !(in=s->standard_input) || !in->stream_limit ||
        in->received || in->sent || in->lines_left || in->fault)return CW_API;
+    if(in->pool.large_records){
+        if(slices>CW_RECORD_SLICES || m->plan.profile_flags!=CW_PROFILE_TRACE ||
+           !in->pool.limit || in->pool.limit!=cw_record_pool_bytes(in->stream_limit))return CW_API;
+    }else if(slices>CW_MAX_SLICES)return CW_API;
     return run_bounded(m,budget,slices,in);
 }
 
