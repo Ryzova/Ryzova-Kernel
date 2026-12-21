@@ -4,6 +4,7 @@
 #include "../../sys/src/cmd/ryzwork/ryzwork.c"
 #undef main
 #include "../../sys/src/cmd/ryzwork/process.h"
+#include "../../sys/src/cmd/ryzwork/parallel.h"
 #include <assert.h>
 
 static void lifecycle(void)
@@ -51,6 +52,61 @@ static void lifecycle(void)
 	assert(strstr(line,"stdout=65536 stderr=65536 out_cut=1 err_cut=1 elapsed_ms=391\n"));
 }
 
+/* Drive the same admission and completion code as the native command.
+ * Complete the newest admitted worker first, then deliver its readers
+ * out of order. The scheduler must not reuse its lane prematurely. */
+static int parallel(int argc, char **argv)
+{
+	K6Batch *b;
+	K6Task *t;
+	char *err, *cpus;
+	int i, j, id, used, active;
+
+	b = calloc(1, sizeof *b);
+	assert(b);
+	cpus = getenv("K6_CPUS");
+	err = k6plan(b, argc, argv, cpus ? atoi(cpus) : 2);
+	if(err){
+		fprintf(stderr, "%s\n", err);
+		k6free(b);
+		return 1;
+	}
+	while(b->next < b->count || b->active){
+		while((t=k6take(b)) != NULL){
+			assert(b->used <= b->budget && b->active <= b->width);
+			for(j=0; j<3; j++)
+				t->pid[j] = 3*b->next+j;
+		}
+		assert(b->active);
+		for(i=b->next-1; i>=0 && !b->tasks[i].pid[0]; i--);
+		assert(i>=0);
+		t = &b->tasks[i];
+		active = b->active;
+		used = b->used;
+		id = t->pid[0];
+		assert(!k6reap(b, 0, 1) && !k6reap(b, 999, 1));
+		assert(k6reap(b, id, 0) && !k6reap(b, id, 1));
+		assert(k6reap(b, id+2, 0));
+		assert(active == b->active && used == b->used && !k6take(b));
+		if(i==0)t->err.error=1;
+		if(i==1)t->out.cut=1;
+		assert(k6reap(b, id+1, i==2));
+		assert(t->failed == (i<3));
+		assert(b->active==active-1 && b->used==used-t->mib);
+	}
+	assert(!b->used && !b->lanes && !b->active);
+	printf("%d %d %d %d %d\n", b->width, b->peak, b->peakmib, b->pin, b->stats);
+	for(i=0; i<b->count; i++){
+		t = &b->tasks[i];
+		printf("%s %d %d\n", t->target, t->lane, t->mib);
+		for(j=0; t->v[j]; j++)
+			fwrite(t->v[j], 1, strlen(t->v[j])+1, stdout);
+		putchar('\n');
+	}
+	k6free(b);
+	return 0;
+}
+
 int main(int argc,char **argv)
 {
 	static CorePlan p;
@@ -61,6 +117,7 @@ int main(int argc,char **argv)
 		lifecycle();
 		return 0;
 	}
+	if(!strcmp(argv[1],"parallel"))return parallel(argc-1,argv+1);
 	if(strcmp(argv[1],"start") && strcmp(argv[1],"hold"))return 1;
 	err=k4prepare(&p,argc-1,argv+1,&v);
 	if(err){

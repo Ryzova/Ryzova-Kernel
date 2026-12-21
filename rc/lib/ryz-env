@@ -52,6 +52,7 @@ fn ryz-help {
 	case proc
 		echo 'ryz proc start [OPTIONS] IMAGE [ARGS...] (print a background job ID)'
 		echo 'ryz proc hold [OPTIONS] IMAGE [ARGS...] (wait for resume before exec)'
+		echo 'ryz proc parallel [--jobs N] [--budget MIB] [--pin] [--stats] APP [ARGS] :: APP [ARGS]'
 		echo 'ryz proc list | status ID | pause ID | resume ID | stop ID | wait ID'
 		echo 'ryz proc out ID | err ID | forget ID'
 		echo '16 jobs per user, with the first 64 KiB of each stream kept until forget.'

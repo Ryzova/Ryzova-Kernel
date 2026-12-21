@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Two active QEMU CPUs. All three K5 formats share one foreground queue.
+ryz proc parallel --jobs 2 --budget 2 --pin --stats --demand 1 k5-elf :: --demand 1 k5-pe :: --demand 1 k5-mach >result >[2]receipt || {cat receipt; exit k6dispatch}
+grep 'K6 task=1 target=linux lane=0 cpu=0 mib=1 state=exited' receipt || exit k6cpu0
+grep 'K6 task=2 target=windows lane=1 cpu=1 mib=1 state=exited' receipt || exit k6cpu1
+grep 'K6 task=3 target=macos .*state=exited' receipt || exit k6mach
+grep 'K6 jobs=3 lanes=2 peak=2 peak_mib=2 failed=0' receipt || exit k6width
+echo K6_PARALLEL_OK
+
+# The same requested width must serialize when only one page pool fits.
+ryz proc parallel --jobs 2 --budget 1 --stats --demand 1 k5-elf :: --demand 1 k5-pe >result >[2]receipt || exit k6budget
+grep 'K6 jobs=2 lanes=2 peak=1 peak_mib=1 failed=0' receipt || exit k6serial
+if(ryz proc parallel --budget 16 --memory 16 /tmp/built-linux early :: --demand 17 k5-elf >result >[2]receipt) exit k6over
+if(test -s result) exit k6partial
+if(ryz proc parallel /tmp/built-linux early :: --stdin busybox cat >result >[2]receipt) exit k6interactive
+if(test -s result) exit k6preflight
+echo K6_BUDGET_OK
+
+# Native terminal-built applications must keep their own argument vectors,
+# CRLF conventions and stream order irrespective of completion order.
+ryz open /tmp/built-linux 'one two' >expected || exit k6linux
+ryz open /tmp/built-windows three >>expected || exit k6windows
+ryz open /tmp/built-macos four >>expected || exit k6macos
+ryz proc parallel /tmp/built-linux 'one two' :: /tmp/built-windows three :: /tmp/built-macos four >result >[2]receipt && cmp expected result || exit k6order
+echo K6_ORDER_OK
+
+# A failing task does not discard the next task. A truncated stream must
+# still be drained, with a failed status and the exact K4 retained prefix.
+if(ryz proc parallel --jobs 1 --demand 1 k4-io a b :: /tmp/built-linux recovered >result >[2]receipt) exit k6status
+echo recovered >expected && cmp expected result && grep 'K6 task=1 .*state=failed' receipt || exit k6sibling
+if(ryz proc parallel --demand 1 k4-io :: --demand 1 k5-mach >result >[2]receipt) exit k6cut
+grep 'state=failed out_cut=1 err_cut=0' receipt && grep -s K4_STDERR receipt || exit k6capture
+sha1sum -2 256 result | grep 8972076cb336eb71044adb1be09e761ec0070ceb9e833595dedce38fd1478c2f || exit k6digest
+ryz proc list >jobs && ! test -s jobs || exit k6leftover
+ryz open /tmp/built-linux recovered >result && cmp expected result && echo K6_RECOVERY_OK || exit k6return

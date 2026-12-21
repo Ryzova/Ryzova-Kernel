@@ -6,6 +6,9 @@
 
 Ryzova Kernel is an **experimental, terminal-first operating system and developer platform derived from 9front/Plan 9**, developed in Sri Lanka. It explores a single computing workspace across operating system environments, using Plan 9 namespaces, 9P and Ryzova's own bounded Compact application runtimes.
 
+Run independent terminal apps together with `ryz proc parallel ./app :: ./tool.exe`.
+See [K6 parallel execution](docs/TOS1-K6.md) for CPU placement and group memory limits.
+
 [K5 execution](docs/TOS1-K5.md) groups short AMD64 register sequences
 automatically in supported Linux, Windows and macOS programs.
 

@@ -8,6 +8,8 @@ See [K3](TOS1-K3.md) for on-demand execution across supported AMD64 images.
 
 See [K4](TOS1-K4.md) for background terminal jobs, lifecycle control and bounded output.
 
+See [K6](TOS1-K6.md) for parallel foreground applications with ordered output.
+
 See [K5](TOS1-K5.md) for bounded AMD64 instruction grouping and reproducible benchmarks.
 
 ## K0 · Audit and ownership

@@ -177,12 +177,12 @@ k4worker(char **v, int gate, int out, int err)
 
 /* Drain both pipes independently, even after the retained prefix fills. */
 static int
-k4reader(int fd, K4Stream *stream)
+k4reader(int fd, K4Stream *stream, int flags)
 {
 	int pid, n;
 	char buf[4096];
 
-	pid = rfork(RFPROC|RFMEM|RFNOTEG);
+	pid = rfork(RFPROC|RFMEM|flags);
 	if(pid != 0)
 		return pid;
 	while((n = read(fd, buf, sizeof buf)) > 0){
@@ -286,7 +286,7 @@ k4serve(int ready, CorePlan *p, char **v, int held)
 		_exits("job control");
 	/* The server, supervisor and readers share a descriptor group. The
 	 * interpreter above owns a separate copy with no control endpoints. */
-	if(k4reader(out[0], &job.out) < 0 || k4reader(err[0], &job.err) < 0 ||
+	if(k4reader(out[0], &job.out, RFNOTEG) < 0 || k4reader(err[0], &job.err, RFNOTEG) < 0 ||
 	   fprint(jobpost, "%d", rpc[0]) < 0)
 		goto failed;
 	close(rpc[0]);
@@ -429,12 +429,18 @@ k4request(int fd, int op, char *verb)
 	}
 }
 
+#include "parallel9.h"
+
 static void
 k4command(int argc, char **argv)
 {
 	int op, i, fd;
 	char *id;
 
+	if(argc && !strcmp(argv[0], "parallel")){
+		k6command(argc, argv);
+		return;
+	}
 	jobowner = strdup(getuser());
 	if(!jobowner || !*jobowner || strchr(jobowner, '/'))
 		sysfatal("invalid job owner");
