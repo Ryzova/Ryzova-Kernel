@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Build pc64 and verify H2 through H6 in disposable AMD64 guests."""
+"""Build pc64 and verify H2 through H7 in disposable AMD64 guests."""
 import argparse
 import functools
 import gzip
@@ -42,7 +42,8 @@ def archive(dest, paths):
     return sha(dest)
 
 
-def prepare(web, h3=False, h4=False, h5=False, h6=False):
+def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False):
+    h6 = h6 or h7
     h5 = h5 or h6
     h4 = h4 or h5
     h3 = h3 or h4
@@ -63,6 +64,8 @@ def prepare(web, h3=False, h4=False, h5=False, h6=False):
     if h6:
         for name in ("class.c", "usb.c", "h6.h", "presence.rzmod"):
             inputs.append(LAB + "/h6/" + name)
+    if h7:
+        inputs.extend(str(p.relative_to(ROOT)) for p in ROOT.glob(LAB + "/h7/*.[ch]"))
     return kernel, archive(web / "h2.tgz", sorted(inputs))
 
 
@@ -163,7 +166,18 @@ def session(disk, output, label, stages, timeout=180):
                     for off in range(0, len(line), 8):
                         guest.stdin.write(line[off:off + 8])
                         time.sleep(0.03)
-                    if action in ("h6-motion", "h6-keys"):
+                    if action in ("h7-motion", "h7-keys"):
+                        wait(rb"^(?:H7_READY protocol=report|" + marker + rb")\r?\n", start)
+                        if b"H7_READY protocol=report" not in data[start:].splitlines():
+                            raise RuntimeError("H7 did not confirm report mode")
+                        if action == "h7-motion":
+                            index, = [m["index"] for m in request(qmp, "query-mice") if m["name"] == "QEMU HID Mouse"]
+                            request(qmp, "human-monitor-command", **{"command-line": "mouse_set %d" % index})
+                            move(qmp, 9, -5)
+                        else:
+                            print("QMP send-key shift (emulated modifier only)", flush=True)
+                            request(qmp, "send-key", keys=[{"type": "qcode", "data": "shift"}])
+                    elif action in ("h6-motion", "h6-keys"):
                         wait(rb"^(?:H6_READY workers=1|" + marker + rb")\r?\n", start)
                         if b"H6_READY workers=1" not in data[start:].splitlines():
                             raise RuntimeError("H6 did not acquire the selected interface")
@@ -194,6 +208,17 @@ def session(disk, output, label, stages, timeout=180):
                     for expected in markers:
                         if section.splitlines().count(expected.encode()) != 1:
                             raise ValueError((label, i, expected, section[-1200:]))
+                    if command.startswith("./h7usb scan "):
+                        address = command.split()[2]
+                        device, = re.findall(rb"^H7_DEVICE ([a-f0-9]{106})$", section, re.M)
+                        report, = re.findall(rb"^H7_DESCRIPTOR ([a-f0-9]{2,512})$", section, re.M)
+                        if len(report) != (104 if address == "4" else 126):
+                            raise ValueError("H7 unexpected descriptor length")
+                        devices["@device" + address + "@"] = device.decode()
+                        devices["@report" + address + "@"] = report.decode()
+                    if command.startswith(("! ./h7usb", "./h7usb scan ")) and any(
+                            m in section for m in (b"H7_READY", b"H7_POINTER", b"H7_KEYBOARD")):
+                        raise ValueError("H7 access before approval")
                     if command.startswith("./h6usb scan "):
                         token, = re.findall(rb"^H6_DEVICE ([a-f0-9]{106})$", section, re.M)
                         devices["@id" + command.split()[2] + "@"] = token.decode()
@@ -349,7 +374,29 @@ def h6tests():
         ("cat /dev/usb/ep3.1/ctl /dev/usb/ep4.1/ctl; ps | grep h[23456]", [])]
 
 
-def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=False):
+def h7tests():
+    mouse = "./h7usb run 4 @device4@ @report4@ motion.1.pointer.any ../h5/modules/rotate.rzmod 01020403020405"
+    keys = "./h7usb run 3 @device3@ @report3@ keys.1.keyboard.any ../h6/presence.rzmod 010102010d"
+    denied = ["H7_DENIED descriptor, device, package or profile", "H7_REJECTED"]
+    clean = "H3 NATIVE PASS workers=0 auto-bind=no"
+    return [
+        ("mk h7usb && echo H7_BUILT; sha1sum -2 256 h7usb h7worker", ["H7_BUILT"]),
+        ("./h7usb scan 4", ["H7_SCAN id=4 bytes=4 report-id=0 package=motion.1.pointer.any", clean]),
+        ("./h7usb scan 3", ["H7_SCAN id=3 bytes=8 report-id=0 package=keys.1.keyboard.any", clean]),
+        ("! " + mouse.replace("@report4@", "@report3@") + " && echo H7_REJECTED", denied),
+        ("! " + keys.replace("@device3@", "@device4@") + " && echo H7_REJECTED", denied),
+        ("! " + mouse.replace("motion.1.pointer.any", "qmouse.1.pointer.0627-0001") + " && echo H7_REJECTED", denied),
+        ("! " + keys[:-1] + "e && echo H7_BAD_MODULE", ["H7_DENIED module", "H7_BAD_MODULE"]),
+        (mouse + " && echo H7_MOTION_OK",
+         ["H7_READY protocol=report", "H7_POINTER buttons=0 dx=-10 dy=-9", clean, "H7_MOTION_OK"], "h7-motion"),
+        (keys + " && echo H7_KEYS_OK",
+         ["H7_READY protocol=report", "H7_KEYBOARD keys=0 modifiers=1 released=yes", clean, "H7_KEYS_OK"], "h7-keys"),
+        ("! ./h7usb scan 5 && echo H7_TABLET_DENIED", ["H7_DENIED unsupported or unavailable", "H7_TABLET_DENIED"]),
+        ("cat /dev/usb/ep3.1/ctl /dev/usb/ep4.1/ctl; ps | grep h[234567]", [])]
+
+
+def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=False, h7=False):
+    h6 = h6 or h7
     h5 = h5 or h6
     h4 = h4 or h5
     h3 = h3 or h4
@@ -410,6 +457,14 @@ def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=Fa
     if h6:
         extra.append(("mk h6usb && ! ./h6usb scan 4 && echo H6_NORMAL_DENIED",
                       ["H6_DENIED dedicated USB guest and numeric address required", "H6_NORMAL_DENIED"]))
+    if h7:
+        extra.extend([
+            ("mk h7check h7usb && echo H7_CHECK_OK; sha1sum -2 256 h7lab h7worker",
+             ["PASS H7 unaligned 12-bit signed axes and report ID",
+              "PASS H7 bitmap keyboard and unmasked release validation",
+              "PASS H7 wrong ID, length, exit, timeout and corrupt replies", "H7_CHECK_OK"]),
+            ("! ./h7usb scan 4 && echo H7_NORMAL_DENIED",
+             ["H7_DENIED dedicated USB guest and numeric address required", "H7_NORMAL_DENIED"])])
     normal = session(overlay(work / "normal.qcow2", kernel), output, "native", [
         IDENTITY, *setup,
         ("mk clean && mk check && echo H2_CHECK_OK; sha1sum -2 256 h2lab",
@@ -423,6 +478,7 @@ def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=Fa
     registry_tests = h4tests() if h4 else []
     module_tests = h5tests() if h5 else []
     class_tests = h6tests() if h6 else []
+    report_tests = h7tests() if h7 else []
     usb = session(overlay(work / "mouse.qcow2", raw, "raw"), output, "usb", [
         IDENTITY,
         ("bind -a '#u' /dev && mkdir -p -m 700 '#σc/usb' && nusb/usbd && sleep 3; cat /dev/usb/ctl", []),
@@ -436,9 +492,18 @@ def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=Fa
         ("sleep 3; cat /dev/usb/ctl; ps | grep h2", []),
         ("sleep 4; cat /dev/usb/ctl", [], "reconnect"),
         ("./h2usb qemu-mouse 4", ["H2_USB_READY", "H2_USB_EVENT buttons=0 dx=-7 dy=6", "H2_USB_CLOSED"], (-7, 6)),
-        idle] + (h3tests() if h3 else []) + registry_tests + module_tests + class_tests)
+        idle] + (h3tests() if h3 else []) + registry_tests + module_tests + class_tests + report_tests)
     more = {}
-    classes = []
+    all_usb = usb
+    if h7:
+        reports = usb[-len(report_tests):]
+        if (len(re.findall(rb"^enabled interrupt r .* idle$", reports[-1], re.M)) != 2 or
+                re.search(rb"\bh[234567](?:lab|usb|pkg|worker)\b", reports[-1])):
+            raise ValueError("H7 endpoint or worker still active")
+        more.update(usb_h7usb=file_hash(reports[0], "h7usb"), usb_h7worker=file_hash(reports[0], "h7worker"),
+                    native_h7lab=file_hash(normal[-2], "h7lab"), native_h7worker=file_hash(normal[-2], "h7worker"),
+                    h7_report_stages=len(reports), h7_report_protocol=True)
+        usb = usb[:-len(report_tests)]
     if h6:
         classes = usb[-len(class_tests):]
         if b"QEMU USB Tablet" not in classes[-3] or b"ep5.0 " not in classes[-3]:
@@ -454,7 +519,7 @@ def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=Fa
         if (len(re.findall(rb"^enabled interrupt r .* idle$", modules[-1], re.M)) != 2 or
                 re.search(rb"\bh[2345](?:lab|usb|pkg|worker)\b", modules[-1])):
             raise ValueError("H5 endpoint or worker still active")
-        checked = normal[-4 if h6 else -3]
+        checked = normal[13]
         more.update(native_h5lab=file_hash(checked, "h5lab"), native_h5worker=file_hash(checked, "h5worker"),
                     usb_h5usb=file_hash(modules[0], "h5usb"), usb_h5worker=file_hash(modules[0], "h5worker"),
                     h5_module_stages=len(modules), h5_emulated_usb_workers=2)
@@ -481,7 +546,7 @@ def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=Fa
     if (b"QEMU USB Keyboard" not in usb[12] or b"QEMU USB Mouse" in usb[12] or
             b"ep4.1" in usb[12] or b"QEMU USB Mouse" not in usb[13]):
         raise ValueError("guest USB enumeration mismatch across unplug")
-    if any(re.search(rb"^warning:|^.*: suicide:", stage, re.M) for stage in normal + usb + classes):
+    if any(re.search(rb"^warning:|^.*: suicide:", stage, re.M) for stage in normal + all_usb):
         raise ValueError("native compiler warning or process crash")
     return {**more, "image_sha256": PIN, "source_kernel_tgz": hashes[0], "source_h2_tgz": hashes[1],
             "kernel_sha256": kernel_sha, "native_h2lab": file_hash(normal[4], "h2lab"),
@@ -498,6 +563,7 @@ def main():
     parser.add_argument("--h4", action="store_true", help="include H3 and package registry checks")
     parser.add_argument("--h5", action="store_true", help="include H3, H4 and restricted module checks")
     parser.add_argument("--h6", action="store_true", help="include H3–H5 and descriptor class checks")
+    parser.add_argument("--h7", action="store_true", help="include H3–H6 and HID report protocol checks")
     parser.add_argument("image", type=Path, help="pinned 9front-11952.amd64.qcow2.gz")
     parser.add_argument("output", type=Path, help="fresh directory for evidence")
     args = parser.parse_args()
@@ -508,19 +574,21 @@ def main():
         work = Path(folder)
         web = work / "web"
         web.mkdir()
-        inputs = prepare(web, args.h3, args.h4, args.h5, args.h6)
+        inputs = prepare(web, args.h3, args.h4, args.h5, args.h6, args.h7)
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(web))
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
                 result = verify(args.image, args.output, work, f"http://10.0.2.2:{server.server_port}",
-                                inputs, args.h3, args.h4, args.h5, args.h6)
+                                inputs, args.h3, args.h4, args.h5, args.h6, args.h7)
             finally:
                 server.shutdown()
     summary = json.dumps(result, indent=2) + "\n"
     (args.output / "summary.json").write_text(summary)
     suites = "H2/H3/H4/H5" if args.h5 else "H2/H3/H4" if args.h4 else "H2/H3" if args.h3 else "H2"
-    if args.h6:
+    if args.h7:
+        suites = "H2/H3/H4/H5/H6/H7"
+    elif args.h6:
         suites = "H2/H3/H4/H5/H6"
     print(summary, "PASS", suites, "native and QEMU USB tests")
 

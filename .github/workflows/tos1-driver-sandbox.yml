@@ -32,7 +32,7 @@ jobs:
           persist-credentials: false
       - name: Exercise driver isolation, approval and failure recovery
         run: |
-          for suite in . h2 h3 h4 h5 h6; do
+          for suite in . h2 h3 h4 h5 h6 h7; do
             sh "examples/driver-sandbox/$suite/run.sh"
           done
       - name: Install QEMU and FAT utilities
@@ -43,13 +43,13 @@ jobs:
         with:
           path: 9front.qcow2.gz
           key: ryzova-9front-11952-amd64-qcow2-gz-3c1b57c4b609525e76cb0abac48bc657f71187fd3506674dba4e49b42141729c
-      - name: Build pc64 and exercise H2 through H6 with emulated USB
+      - name: Build pc64 and exercise H2 through H7 with emulated USB
         run: |
           if ! test -f 9front.qcow2.gz; then
             curl --fail --location --retry 3 --max-time 600 https://build.9front.org/release/9front-11952.amd64.qcow2.gz -o 9front.qcow2.gz
           fi
           echo '3c1b57c4b609525e76cb0abac48bc657f71187fd3506674dba4e49b42141729c  9front.qcow2.gz' | sha256sum -c -
-          python3 examples/driver-sandbox/h2/qemu_guest.py --h6 9front.qcow2.gz artifacts/hid
+          python3 examples/driver-sandbox/h2/qemu_guest.py --h7 9front.qcow2.gz artifacts/hid
       - uses: actions/upload-artifact@v4
         if: always()
         with:
