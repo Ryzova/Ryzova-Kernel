@@ -3,6 +3,8 @@
 #ifndef RYZ_LINUX_DEMAND_TASKS_H
 #define RYZ_LINUX_DEMAND_TASKS_H
 #include "demand_memory.h"
+#include "demand_files.h"
+#include "demand_threads.h"
 
 static int64_t
 dm_fork(DmTask *t)
@@ -12,6 +14,7 @@ dm_fork(DmTask *t)
     RyzCpu *cpu=&t->cpu;
     unsigned i,j;
     uint64_t action;
+    if(t->owner || dm_workers(t))return -95;
     memcpy(&action,RYZ_ACTION(&t->proc,16),8);
     if(action>1)return -95; /* Caught SIGCHLD is outside this profile. */
     for(i=1;i<DM_TASKS && g->task[i];i++);
@@ -22,6 +25,7 @@ dm_fork(DmTask *t)
     *child=*t;
     if(!dm_snapshot(t,&child->space)){free(child);return -12;}
     for(j=0;j<child->nshared;j++)child->shared[j]->refs++;
+    for(j=3;j<DM_FDS;j++)if(child->files[j])child->files[j]->refs++;
     child->proc.parent_pid=t->proc.ns.pid;
     child->proc.ns.pid=++g->nextpid;
     child->proc.generated_signals=0;
@@ -44,6 +48,7 @@ dm_fork(DmTask *t)
 static void
 dm_reap(DmGroup *g,unsigned i)
 {
+    dm_unqueue(g->task[i],0);
     free(g->task[i]);
     g->task[i]=NULL;
     g->live--;
@@ -61,7 +66,7 @@ dm_exit(DmGroup *g,unsigned i)
     if(!t->status)t->status=(unsigned)t->proc.exit_status<<8;
     for(j=0;j<DM_TASKS;j++){
         other=g->task[j];
-        if(!other)continue;
+        if(!other || other->owner)continue;
         if(other->proc.parent_pid==t->proc.ns.pid){
             other->proc.parent_pid=1;
             if(other->proc.exited)dm_reap(g,j);
@@ -71,6 +76,11 @@ dm_exit(DmGroup *g,unsigned i)
             if(other->waiting==-1 || other->waiting==(int)t->proc.ns.pid)
                 other->waiting=0;
         }
+    }
+    for(j=1;j<DM_TASKS;j++){
+        other=g->task[j];
+        if(other && other->owner && other->owner->proc.ns.pid==t->proc.parent_pid &&
+           (other->waiting==-1 || other->waiting==(int)t->proc.ns.pid))other->waiting=0;
     }
     if(!keep)dm_reap(g,i);
 }
@@ -85,7 +95,7 @@ dm_wait(DmTask *t,const RyzLinuxRegs *r,int64_t *answer)
     if((pid<=0 && pid!=-1) || r->r10){*answer=-95;return RYZ_VM_OK;}
     for(i=1;i<DM_TASKS;i++){
         child=t->group->task[i];
-        if(!child || child->proc.parent_pid!=t->proc.ns.pid ||
+        if(!child || child->owner || child->proc.parent_pid!=dm_mm(t)->proc.ns.pid ||
            (pid!=-1 && child->proc.ns.pid!=(unsigned)pid))continue;
         found=1;
         if(!child->proc.exited)continue;
@@ -107,85 +117,39 @@ dm_wait(DmTask *t,const RyzLinuxRegs *r,int64_t *answer)
     return RYZ_VM_OK;
 }
 
-/* A waiter's own mapping keeps its key alive. A private futex never
- * matches another task, even at the same address in an inherited map. */
-static void *
-dm_key(DmTask *t,uint64_t word,unsigned op)
-{
-    DmObject *o;
-    if(!(op&128) && (o=dm_object(t,word))!=NULL)return o;
-    return t;
-}
-
-static DmTask *
-dm_first(DmGroup *g,void *key,uint64_t word,unsigned mask)
-{
-    DmTask *first=NULL,*t;
-    unsigned i;
-    for(i=0;i<DM_TASKS;i++){
-        t=g->task[i];
-        if(t && t->key==key && t->word==word && (t->mask&mask) &&
-           (!first || t->ticket<first->ticket))first=t;
-    }
-    return first;
-}
-
-/* WAIT, WAKE, WAIT_BITSET, WAKE_BITSET and same-object CMP_REQUEUE.
- * A blocked syscall retains its registers. Resume it exactly once without
- * reading the possibly changed futex value a second time. */
+/* SYS_exit retires a single task. Keep a retired leader as the mm
+ * owner until its last worker exits. Fatal signals and exit_group retire
+ * the whole thread group, including blocked workers. */
 static int
-dm_futex(DmTask *t,const RyzLinuxRegs *r,int64_t *answer)
+dm_finish(DmGroup *g,unsigned index,RyzVmResult *result)
 {
-    unsigned op=(unsigned)r->rsi,cmd=op&~128U,mask=~0U;
-    unsigned value,wake=(unsigned)r->rdx,moved=0,done=0;
-    DmGroup *g=t->group;
-    DmTask *waiter;
-    void *key;
-    if(t->woken){t->woken=0;*answer=0;return RYZ_VM_OK;}
-    *answer=-95;
-    if(r->rsi!=op || (cmd!=0 && cmd!=1 && cmd!=4 && cmd!=9 && cmd!=10))return RYZ_VM_OK;
-    if((cmd==0 || cmd==9) && r->r10)return RYZ_VM_OK;
-    if(cmd==9 || cmd==10)mask=(unsigned)r->r9;
-    *answer=-22;
-    if(!mask || (r->rdi&3) || (cmd==4 && ((r->r8&3) || r->r8==r->rdi)))return RYZ_VM_OK;
-    *answer=-14;
-    if(!dm_transfer(t,r->rdi,NULL,4,PgR))return RYZ_VM_OK;
-    key=dm_key(t,r->rdi,op);
-    if(cmd==4){
-        if(!dm_transfer(t,r->r8,NULL,4,PgR))return RYZ_VM_OK;
-        if(dm_key(t,r->r8,op)!=key){*answer=-95;return RYZ_VM_OK;}
-        if((int32_t)r->r10<0 || (int32_t)wake<0){*answer=-22;return RYZ_VM_OK;}
-    }
-    if(cmd==0 || cmd==9 || cmd==4){
-        if(!dm_transfer(t,r->rdi,(unsigned char *)&value,4,PgR))return RYZ_VM_OK;
-        if(value!=(cmd==4?(unsigned)r->r9:(unsigned)r->rdx)){
-            *answer=-11;
-            return RYZ_VM_OK;
+    DmTask *t=g->task[index],*leader=dm_mm(t);
+    unsigned j,slot=0;
+    int all=t->cpu.paged_exit_group || t->cpu.paged_exit_signal;
+    if(!all){
+        dm_clear_tid(t);
+        if(t!=leader)dm_reap(g,index);
+        else leader->retired=1;
+        if(!leader->retired || dm_workers(leader)){
+            leader->proc.exited=0;
+            return 0;
         }
-        if(cmd!=4){
-            t->key=key;
-            t->word=r->rdi;
-            t->mask=mask;
-            t->ticket=++g->ticket;
-            g->waits++;
-            t->cpu.result->blocked_syscalls++;
-            return RYZ_CPU_BLOCKED;
-        }
+    }else{
+        leader->proc.exit_status=t->proc.exit_status;
+        leader->cpu.paged_exit_signal=t->cpu.paged_exit_signal;
+        dm_unqueue(leader,0);
+        for(j=1;j<DM_TASKS;j++)
+            if(g->task[j] && g->task[j]->owner==leader)dm_reap(g,j);
     }
-    if(cmd!=4 && (int32_t)wake<=0)wake=1;
-    while(done<wake && (waiter=dm_first(g,key,r->rdi,mask))!=NULL){
-        waiter->key=NULL;
-        waiter->woken=1;
-        done++;
+    leader->proc.exited=1;
+    if(leader==g->task[0]){
+        result->exited=1;
+        result->exit_status=leader->proc.exit_status;
+        return 1;
     }
-    g->wakes+=done;
-    while(cmd==4 && moved<(unsigned)r->r10 && (waiter=dm_first(g,key,r->rdi,mask))!=NULL){
-        waiter->word=r->r8;
-        waiter->ticket=++g->ticket;
-        moved++;
-    }
-    *answer=done+moved;
-    return RYZ_VM_OK;
+    while(g->task[slot]!=leader)slot++;
+    dm_exit(g,slot);
+    return 0;
 }
 
 static int
@@ -193,16 +157,19 @@ dm_call(void *context,void *cpu,const RyzLinuxRegs *r,int64_t *answer)
 {
     DmTask *t=context;
     switch(r->rax){
+    case 3:case 17:case 18:case 77:case 319:*answer=dm_file(t,r);break;
+    case 10:*answer=dm_stack(dm_mm(t),r);break;
+    case 228:*answer=dm_clock(t,r);break;
     case 9:case 11:*answer=dm_mapping(t,r);break;
     case 24:*answer=0;break;
     case 28:*answer=dm_discard(t,r);break;
     case 56: /* fork-compatible clone(SIGCHLD, NULL) */
-        if(r->rdi!=17 || r->rsi){*answer=-22;break;}
+        if(r->rdi!=17 || r->rsi){*answer=dm_thread(t,r);break;}
         *answer=dm_fork(t);break;
     case 57:*answer=dm_fork(t);break;
     case 61:return dm_wait(t,r,answer);
     case 202:return dm_futex(t,r,answer);
-    default:return pg_process_call(&t->space,cpu,r,answer);
+    default:return pg_process_call(&dm_mm(t)->space,cpu,r,answer);
     }
     return RYZ_VM_OK;
 }
@@ -212,7 +179,7 @@ dm_run(PgSpace *space,RyzLinuxMemory *mem,RyzLinuxProcess *proc,
        uint64_t entry,uint64_t sp,RyzVmResult *result,DmGroup *g)
 {
     DmTask *t;
-    uint64_t clock=0,output=0;
+    uint64_t clock=0,output=0,now,next;
     unsigned index=0,i,quantum;
     int rv;
     t=malloc(sizeof *t);
@@ -235,27 +202,30 @@ dm_run(PgSpace *space,RyzLinuxMemory *mem,RyzLinuxProcess *proc,
     g->task[0]=t;
     ryz_cpu_init(&t->cpu,&t->proc,&t->mem,entry,sp,result);
     for(;;){
+        now=dm_now(g->task[0]);
+        next=dm_expire(g,now);
         for(i=0;i<DM_TASKS;i++){
             t=g->task[index];
-            if(t && !t->proc.exited && !t->waiting && !t->key)break;
+            if(t && !t->retired && !t->proc.exited && !t->waiting && !t->key)break;
             index=(index+1)%DM_TASKS;
         }
-        if(i==DM_TASKS){rv=RYZ_JOB_DEADLOCK;break;}
+        if(i==DM_TASKS){
+            if(!next){rv=RYZ_JOB_DEADLOCK;break;}
+            g->idle+=next-now;
+            continue;
+        }
         quantum=0;
         t->proc.output_bytes=output;
         rv=ryz_cpu_slice(&t->cpu,&quantum,&clock);
         output=t->proc.output_bytes;
         if(rv!=RYZ_VM_OK && rv!=RYZ_CPU_BLOCKED)break;
-        if(t->proc.exited){
-            if(!index){
-                result->exited=1;
-                result->exit_status=t->proc.exit_status;
-                break;
-            }
-            dm_exit(g,index);
-        }
+        if(t->proc.exited && dm_finish(g,index,result))break;
         index=(index+1)%DM_TASKS;
     }
+    /* Retire all borrowers before freeing their leaders, including on
+     * deadlock, interpreter errors and root exit with live descendants. */
+    for(i=1;i<DM_TASKS;i++)
+        if(g->task[i] && g->task[i]->owner)dm_reap(g,i);
     for(i=0;i<DM_TASKS;i++)if(g->task[i]){
         dm_drop(g->task[i]);
         dm_reap(g,i);

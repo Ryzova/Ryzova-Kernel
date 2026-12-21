@@ -40,13 +40,17 @@ def integration_checks(files, url, out):
                     'tests/fixtures/core_process.S', '-o', files / 'k4-io'], check=True)
     (files / 'k4.rc').write_bytes(Path('tests/tos1_k4_guest.rc').read_bytes())
     (files / 'k5.rc').write_bytes(Path('tests/tos1_k5_guest.rc').read_bytes())
-    for name, fixture in [('fork7', 'l7_fork'), ('memory8', 'l8_memory'), ('ipc9', 'l9_ipc')]:
+    for name, fixture in [('fork7', 'l7_fork'), ('memory8', 'l8_memory'),
+                          ('ipc9', 'l9_ipc'), ('vm10', 'l10_vm')]:
         subprocess.run(['cc', *LINUX_FLAGS, '-s', 'tests/fixtures/compact_process_start.S',
                         f'tests/fixtures/tos1_{fixture}.c', '-o', files / name],
                        check=True)
-    subprocess.run(['artifacts/musl-fixtures/install/bin/musl-gcc', '-O2', '-static',
-                    '-no-pie', '-Wl,--build-id=none', '-s', 'tests/fixtures/tos1_l9_channel.c',
-                    '-o', files / 'channel9'], check=True)
+    musl = ['artifacts/musl-fixtures/install/bin/musl-gcc', '-O2', '-static', '-no-pie',
+            '-Wl,--build-id=none', '-s']
+    subprocess.run([*musl, 'tests/fixtures/tos1_l9_channel.c', '-o', files / 'channel9'],
+                   check=True)
+    subprocess.run([*musl, '-pthread', 'tests/fixtures/tos1_l10_threads.c',
+                    '-o', files / 'threads10'], check=True)
     return integration_script(url)
 
 
@@ -123,7 +127,7 @@ def integration_script(url):
         'echo K5_PAGING_OK',
         'if(ryz open k5-fault >result >[2]receipt) exit k5fault',
         "grep -s 'unsupported-opcode' receipt && ryz open k5-win && echo K5_RETURN_OK || exit k5recovery",
-        'for(app in fork7 memory8 ipc9 channel9 k5.rc){',
+        'for(app in fork7 memory8 ipc9 channel9 vm10 threads10 k5.rc){',
         f'    hget {url}/$app >$app || exit k5fixture',
         '}',
         '. ./k5.rc || exit k5team',

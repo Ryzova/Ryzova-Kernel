@@ -466,6 +466,7 @@ static int paged_call(Cpu *c)
     int status;
     int64_t answer=0;
     if(c->r[0]==60 || c->r[0]==231){
+        c->paged_exit_group=c->r[0]==231;
         c->p->exited=1;
         c->p->exit_status=(uint8_t)c->r[7];
     }else if(c->r[0]==1 || c->r[0]==20){

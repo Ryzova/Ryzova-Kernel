@@ -1,0 +1,286 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Decode a bounded leaf once. Every iteration interprets the same checked
+ * operations with a private register file. No guest calls or host jumps. */
+enum {
+    McOps = 96, McZero = 31,
+    McAdd = 1, McSub, McMul, McAnd, McOr, McXor,
+    McLoad, McStore, McFetchAdd, McSwap, McIncrement
+};
+
+typedef struct McOp McOp;
+struct McOp {
+    unsigned int kind, width, dst, left, right, shift, value;
+    Word imm;
+};
+
+typedef struct McCode McCode;
+struct McCode {
+    McOp ops[McOps];
+    unsigned int count, cost, context, index;
+};
+
+static McOp *
+mc_op(McCode *code, unsigned int width)
+{
+    McOp *op = &code->ops[code->count++];
+    op->width = width;
+    op->left = op->right = op->value = op->dst = McZero;
+    code->cost++;
+    return op;
+}
+
+/* Intel memory operands use a base, optional scaled index and displacement.
+ * No implicit frame accesses, absolute addresses or segment overrides. */
+static unsigned int
+mc_address(McOp *op, const unsigned char *p, unsigned int n, unsigned int rex, unsigned int modrm)
+{
+    unsigned int base = modrm&7, mode = modrm>>6, used = 0, sib, index, bytes;
+    if(base==4){
+        if(!n)
+            return 0;
+        sib = p[used++];
+        index = ((sib>>3)&7)+((rex&2)<<2);
+        if(index!=4){
+            op->right = index;
+            op->shift = sib>>6;
+        }
+        base = sib&7;
+    }
+    if(!mode && base==5)
+        return 0;
+    op->left = base+((rex&1)<<3);
+    bytes = mode==1 ? 1 : mode==2 ? 4 : 0;
+    if(bytes>n-used)
+        return 0;
+    if(bytes)
+        op->imm = sign_extend(read_le(p+used, bytes), bytes*8);
+    return 1+used+bytes; /* include the ModR/M byte */
+}
+
+static int
+mc_intel(McCode *code, const unsigned char *p, unsigned int n)
+{
+    unsigned int at = 0, rex, ins, modrm, reg, rm, k, size, group, used;
+    int frame = n>=4 && !memcmp(p, "\x55\x48\x89\xe5", 4), locked;
+    McOp *op;
+    code->context = 7;
+    code->index = 6;
+    if(frame){
+        at = 4;
+        code->cost = 2;
+    }
+    while(at<n && code->count<McOps){
+        if(frame && p[at]==0x5d && n-at>=2 && p[at+1]==0xc3){
+            code->cost += 2;
+            return 1;
+        }
+        if(!frame && p[at]==0xc3){
+            code->cost++;
+            return 1;
+        }
+        locked = p[at]==0xf0;
+        if(locked && ++at==n)
+            return 0;
+        rex = 0;
+        if((p[at]&0xf0)==0x40){
+            rex = p[at++];
+            if(at==n)
+                return 0;
+        }
+        ins = p[at++];
+        if(ins==0x0f){
+            if(at==n)
+                return 0;
+            ins = 0x100+p[at++];
+        }
+        op = mc_op(code, (rex&8) ? 8 : 4);
+        if(!locked && ins>=0xb8 && ins<=0xbf){
+            if(n-at<op->width)
+                return 0;
+            op->kind = McAdd;
+            op->dst = (ins&7)+((rex&1)<<3);
+            op->imm = read_le(p+at, op->width);
+            at += op->width;
+            continue;
+        }
+        if(at==n)
+            return 0;
+        modrm = p[at++];
+        group = (modrm>>3)&7;
+        reg = group+((rex&4)<<1);
+        rm = (modrm&7)+((rex&1)<<3);
+        if(modrm<0xc0){
+            used = mc_address(op, p+at, n-at, rex, modrm);
+            if(!used)
+                return 0;
+            at += used-1;
+            if(!locked && (ins==0x8d || ins==0x8b)){
+                op->kind = ins==0x8d ? McAdd : McLoad;
+                op->dst = reg;
+            }else if(!locked && ins==0x89){
+                op->kind = McStore;
+                op->value = reg;
+            }else if(ins==0x87 || (locked && (ins==0x1c1 || ins==1))){
+                op->kind = ins==0x87 ? McSwap : McFetchAdd;
+                op->value = reg;
+                if(ins!=1)
+                    op->dst = reg;
+            }else if(locked && ins==0xff && group==0)
+                op->kind = McIncrement;
+            else
+                return 0;
+            continue;
+        }
+        if(locked)
+            return 0;
+        op->dst = rm;
+        op->left = rm;
+        if(ins==0x89 || ins==0x8b){
+            op->kind = McAdd;
+            op->dst = ins==0x89 ? rm : reg;
+            op->left = ins==0x89 ? reg : rm;
+        }else if(ins==0xff && group<2){
+            op->kind = group ? McSub : McAdd;
+            op->imm = 1;
+        }else if(ins==0x1af){
+            op->kind = McMul;
+            op->dst = op->left = reg;
+            op->right = rm;
+        }else if(ins==0x6b || ins==0x69 || ins==0x83 || ins==0x81){
+            size = (ins==0x6b || ins==0x83) ? 1 : 4;
+            if(n-at<size)
+                return 0;
+            op->imm = sign_extend(read_le(p+at, size), size*8);
+            at += size;
+            if(ins==0x6b || ins==0x69){
+                op->kind = McMul;
+                op->dst = reg;
+            }else if(group==0 || group==1 || group==4 || group==5 || group==6)
+                op->kind = group==0 ? McAdd : group==1 ? McOr : group==4 ? McAnd :
+                           group==5 ? McSub : McXor;
+            else
+                return 0;
+        }else if(ins<0x38 && ((ins&7)==1 || (ins&7)==3)){
+            k = ins>>3;
+            if(k==2 || k==3)
+                return 0;
+            op->kind = k==0 ? McAdd : k==1 ? McOr : k==4 ? McAnd : k==5 ? McSub : McXor;
+            op->dst = op->left = (ins&2) ? reg : rm;
+            op->right = (ins&2) ? rm : reg;
+            if(k==6 && reg==rm)
+                op->left = op->right = McZero;
+        }else
+            return 0;
+    }
+    return 0;
+}
+
+static int
+mc_arm(McCode *code, const unsigned char *p, unsigned int n)
+{
+    unsigned int ins, rd, rn, rm, width, kind;
+    McOp *op;
+    code->context = 0;
+    code->index = 1;
+    while(n>=4 && code->count<McOps){
+        ins = read_le(p, 4);
+        p += 4;
+        n -= 4;
+        if(ins==0xd65f03c0U){ /* RET X30 */
+            code->cost++;
+            return 1;
+        }
+        rd = ins&31;
+        rn = (ins>>5)&31;
+        rm = (ins>>16)&31;
+        width = ins>>31 ? 8 : 4;
+        op = mc_op(code, width);
+        op->dst = rd;
+        op->left = rn;
+        if((ins&0x7f800000U)==0x52800000U){ /* MOVZ */
+            op->kind = McAdd;
+            op->left = McZero;
+            op->shift = ((ins>>21)&3)*16;
+            op->imm = (ins>>5)&65535;
+            if(op->shift>=8*width)
+                return 0;
+            op->imm <<= op->shift;
+            op->shift = 0;
+        }else if((ins&0x3f800000U)==0x11000000U){ /* ADD/SUB immediate */
+            if(rn==31 || rd==31)
+                return 0;
+            op->kind = (ins&(1U<<30)) ? McSub : McAdd;
+            op->imm = ((ins>>10)&4095)<<((ins&(1U<<22)) ? 12 : 0);
+        }else if((ins&0x3fe00000U)==0x0b000000U ||
+                 (ins&0x1fe00000U)==0x0a000000U){
+            op->right = rm;
+            op->shift = (ins>>10)&63;
+            if(op->shift>=8*width)
+                return 0;
+            if(ins&(1U<<24))
+                op->kind = (ins&(1U<<30)) ? McSub : McAdd;
+            else{
+                kind = (ins>>29)&3;
+                if(kind==3)
+                    return 0;
+                op->kind = kind==0 ? McAnd : kind==1 ? McOr : McXor;
+            }
+        }else if((ins&0x7fe0fc00U)==0x1b007c00U){
+            op->kind = McMul;
+            op->right = rm;
+        }else{
+            if(!(ins>>31) || rn==31)
+                return 0;
+            op->width = (ins&(1U<<30)) ? 8 : 4;
+            if((ins&0x3f20fc00U)==0x38200000U || (ins&0x3f20fc00U)==0x38208000U){
+                op->kind = (ins&0x8000) ? McSwap : McFetchAdd; /* SWP / LDADD */
+                op->value = rm;
+                continue;
+            }
+            if((ins&0x3f800000U)==0x39000000U)
+                op->imm = ((ins>>10)&4095)*op->width;
+            else if((ins&0x3fa0ec00U)==0x38206800U){
+                op->right = rm;
+                op->shift = (ins&4096) ? ins>>30 : 0;
+            }else if((ins&0x3fbffc00U)!=0x089ffc00U) /* LDAR / STLR */
+                return 0;
+            if(ins&(1U<<22))
+                op->kind = McLoad;
+            else{
+                op->kind = McStore;
+                op->value = rd;
+                op->dst = McZero;
+            }
+        }
+    }
+    return 0;
+}
+
+/* Only ABI arguments, zero and registers defined earlier may be read.
+ * Register arithmetic cannot affect a branch or consume stale flags. */
+static int
+mc_decode(const Mac8Image *plan, const unsigned char *arena, Word pc, McCode *code)
+{
+    const Mac8Segment *text = &plan->segments[1];
+    unsigned int i, n, valid[32] = {0};
+    const unsigned char *p;
+    McOp *op;
+    if(!ds_code(plan, pc) || pc<MAC8_BASE+text->offset ||
+       pc-(MAC8_BASE+text->offset)>=text->bytes)
+        return 0;
+    p = arena+(pc-MAC8_BASE);
+    n = text->bytes-(pc-MAC8_BASE-text->offset);
+    if(!(plan->cpu==Intel64 ? mc_intel(code, p, n) : mc_arm(code, p, n)))
+        return 0;
+    valid[code->context] = valid[code->index] = valid[McZero] = 1;
+    for(i=0; i<code->count; i++){
+        op = &code->ops[i];
+        if(!valid[op->left] || !valid[op->right] || !valid[op->value])
+            return 0;
+        if((plan->cpu==Intel64 && (op->dst==4 || op->dst==5)) ||
+           (plan->cpu==Arm64 && op->dst==30))
+            return 0;
+        valid[op->dst] = 1;
+    }
+    return 1;
+}

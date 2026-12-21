@@ -31,6 +31,22 @@ echo 'L9 pages=2048 rounds=256 sum=32896 private=ok shared=ok' >expected
 ryz proc out $id >result && cmp expected result && ryz proc forget $id || exit l9channel
 echo K5_L9_OK
 
+echo TOS1-L10 OK >expected
+for(probe in clock busy jump file alias reclaim deny private pin retire cancel reuse){
+    ryz open --demand 1 vm10 $probe >result >[2]receipt || exit l10run
+    cmp expected result && grep -s 'remaining=0' receipt || exit l10leak
+}
+for(probe in eof guard){
+    if(ryz open --demand 1 vm10 $probe >result >[2]receipt) exit l10access
+    grep -s 'WORK_PAGED status=2 ' receipt && grep -s 'remaining=0' receipt || exit l10fault
+}
+echo 'L10 pthreads=2 pages=2048 sum=2098176 TLS=ok aliases=ok' >expected
+id=`{ryz proc start --memory 1 --demand 1 threads10}
+~ $#id 1 && ryz proc wait $id && ryz proc err $id >receipt || exit l10job
+grep -s 'remaining=0' receipt && grep -s 'remaining_objects=0' receipt && grep -s 'remaining_pins=0' receipt || exit l10release
+ryz proc out $id >result && cmp expected result && ryz proc forget $id || exit l10threads
+echo K5_L10_OK
+
 echo '{"key":"සිංහල 東京🚀"}' >input
 echo 'සිංහල 東京🚀' >expected
 opts=(-console -stream 4194304 -P trace -b 16777216 -a 0x9fff881b -A 0xfffffffe -g 2:0xffffffff -g 3:0x4d1fffff)

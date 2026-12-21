@@ -147,7 +147,7 @@ def probe_checks(commands, markers, output, url, key, probes):
     path = f'/tmp/{tag}-input'
     (output/f'{tag}-input').write_bytes(payload)
     commands.append(f'hget {url}/{tag}-input >{path} && sha1sum -2 256 {path}')
-    if key=='scheduler_probe':
+    if key in ('scheduler_probe', 'multicore_probe'):
         (output/f'{tag}-batch').write_bytes(BATCH)
         commands.append(f'hget {url}/{tag}-batch >/tmp/{tag}-batch && sha1sum -2 256 /tmp/{tag}-batch')
     for arch in probes:
@@ -160,7 +160,7 @@ def probe_checks(commands, markers, output, url, key, probes):
             launch = f'$m --{mode} {image} -- {name} <{path} >{prefix}.out >[2]{prefix}.err'
             commands.append(f'if({launch}) echo {marker}; if not cat {prefix}.err')
             commands.append(f'sha1sum -2 256 {prefix}.out {prefix}.err')
-        if key=='scheduler_probe':
+        if key in ('scheduler_probe', 'multicore_probe'):
             prefix = f'{image}-batch'
             marker = f'{label}_OK_{arch}_batch'
             markers[len(commands)] = marker
@@ -185,10 +185,10 @@ def probe_receipt(run, key, probes):
                 if digest_line(run, f'{image}-{mode}.{stream}')!=digest:
                     raise ValueError(f'{arch}: {key} {mode}.{stream} differs')
     result = dict(architectures=probes, modes=['stdin', 'stream'], input_hex=payload.hex())
-    if key=='scheduler_probe':
+    if key in ('scheduler_probe', 'multicore_probe'):
         digest = hashlib.sha256(BATCH).hexdigest()
         if digest_line(run, f'/tmp/{tag}-batch')!=digest:
-            raise ValueError('native scheduler batch input differs')
+            raise ValueError(f'native {key} batch input differs')
         for arch in probes:
             prefix = f'/tmp/{tag}-{arch}-batch'
             if (run.splitlines().count(f'{label}_OK_{arch}_batch'.encode())!=1 or

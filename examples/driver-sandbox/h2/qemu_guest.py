@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Build pc64 and verify H2 through H5 in disposable AMD64 guests."""
+"""Build pc64 and verify H2 through H6 in disposable AMD64 guests."""
 import argparse
 import functools
 import gzip
@@ -42,7 +42,8 @@ def archive(dest, paths):
     return sha(dest)
 
 
-def prepare(web, h3=False, h4=False, h5=False):
+def prepare(web, h3=False, h4=False, h5=False, h6=False):
+    h5 = h5 or h6
     h4 = h4 or h5
     h3 = h3 or h4
     kernel = archive(web / "kernel.tgz", ["sys/src/9", "sys/include", "amd64/include",
@@ -59,6 +60,9 @@ def prepare(web, h3=False, h4=False, h5=False):
     if h5:
         for pattern in [LAB + "/h5/*.[ch]", LAB + "/h5/modules/*.rzmod"]:
             inputs.extend(str(p.relative_to(ROOT)) for p in ROOT.glob(pattern))
+    if h6:
+        for name in ("class.c", "usb.c", "h6.h", "presence.rzmod"):
+            inputs.append(LAB + "/h6/" + name)
     return kernel, archive(web / "h2.tgz", sorted(inputs))
 
 
@@ -143,9 +147,14 @@ def session(disk, output, label, stages, timeout=180):
                 guest.stdin.write(b"glenda\r")
                 wait(rb"term% ")
                 sections = []
+                devices = {}
                 for i, (command, markers, *actions) in enumerate(stages):
+                    for key, token in devices.items():
+                        command = command.replace(key, token)
                     print(label, i, command[:68], flush=True)
                     action = actions[0] if actions else None
+                    if action == "tablet":
+                        request(qmp, "device_add", driver="usb-tablet", id="h6tablet", bus="h2usb.0")
                     if action == "reconnect":
                         reconnect(qmp)
                     start = len(data)
@@ -154,7 +163,16 @@ def session(disk, output, label, stages, timeout=180):
                     for off in range(0, len(line), 8):
                         guest.stdin.write(line[off:off + 8])
                         time.sleep(0.03)
-                    if action in ("pair", "registry-pair", "module-pair"):
+                    if action in ("h6-motion", "h6-keys"):
+                        wait(rb"^(?:H6_READY workers=1|" + marker + rb")\r?\n", start)
+                        if b"H6_READY workers=1" not in data[start:].splitlines():
+                            raise RuntimeError("H6 did not acquire the selected interface")
+                        if action == "h6-motion":
+                            move(qmp, -6, 4)
+                        else:
+                            print("QMP send-key shift (emulated modifier only)", flush=True)
+                            request(qmp, "send-key", keys=[{"type": "qcode", "data": "shift"}])
+                    elif action in ("pair", "registry-pair", "module-pair"):
                         wait(rb"^(?:H3_PAIR_READY workers=2|" + marker + rb")\r?\n", start)
                         if b"H3_PAIR_READY workers=2" not in data[start:].splitlines():
                             raise RuntimeError("H3 did not acquire both interfaces")
@@ -162,7 +180,7 @@ def session(disk, output, label, stages, timeout=180):
                         request(qmp, "send-key", keys=[{"type": "qcode", "data": "shift"}])
                         dx, dy = {"pair": (12, -4), "registry-pair": (-9, 3), "module-pair": (7, -3)}[action]
                         move(qmp, dx, dy)
-                    elif action and action != "reconnect":
+                    elif action and action not in ("reconnect", "tablet"):
                         wait(rb"^(?:H2_USB_READY|" + marker + rb")\r?\n", start)
                         if b"H2_USB_READY" not in data[start:].splitlines():
                             raise RuntimeError("USB broker did not acquire mouse")
@@ -176,6 +194,14 @@ def session(disk, output, label, stages, timeout=180):
                     for expected in markers:
                         if section.splitlines().count(expected.encode()) != 1:
                             raise ValueError((label, i, expected, section[-1200:]))
+                    if command.startswith("./h6usb scan "):
+                        token, = re.findall(rb"^H6_DEVICE ([a-f0-9]{106})$", section, re.M)
+                        devices["@id" + command.split()[2] + "@"] = token.decode()
+                    if command.startswith(("! ./h6usb", "./h6usb scan ")):
+                        if b"H6_READY" in section and "H2_USB_TIMEOUT" not in markers:
+                            raise ValueError("unexpected H6 input session")
+                        if b"H6_POINTER" in section or b"H6_KEYBOARD" in section:
+                            raise ValueError("H6 produced an event without a successful sample")
                     if command.startswith(("! ./h4usb", "./h4usb scan", "! ./h5usb")) and (
                             b"H3_PAIR_READY" in section or b"H4_APPROVED" in section):
                         raise ValueError("USB discovery or denial started a session")
@@ -299,7 +325,32 @@ def h5tests():
         ("cat /dev/usb/ep3.1/ctl /dev/usb/ep4.1/ctl; ps | grep h[2345]", [])]
 
 
-def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False):
+def h6tests():
+    mouse = "./h6usb run 4 @id4@ motion.1.pointer.any ../h5/modules/rotate.rzmod 01020403020405"
+    keys = "./h6usb run 3 @id3@ keys.1.keyboard.any ../h6/presence.rzmod 010102010d"
+    denied = ["H6_DENIED device, package or profile", "H6_REJECTED"]
+    clean = "H3 NATIVE PASS workers=0 auto-bind=no"
+    return [
+        ("mk h6usb && echo H6_BUILT; sha1sum -2 256 h6usb", ["H6_BUILT"]),
+        ("./h6usb scan 4", ["H6_SCAN id=4 capability=pointer-events package=motion.1.pointer.any workers=0", clean]),
+        ("./h6usb scan 3", ["H6_SCAN id=3 capability=key-counts package=keys.1.keyboard.any workers=0", clean]),
+        ("! " + mouse.replace("@id4@", "@id3@") + " && echo H6_REJECTED", denied),
+        ("! " + mouse.replace("motion.1.pointer.any", "qmouse.1.pointer.0627-0001") + " && echo H6_REJECTED", denied),
+        ("! " + mouse.replace("rotate.rzmod 01020403020405", "private.rzmod 010104020d0c") +
+         " && echo H6_REJECTED", denied),
+        ("! " + mouse[:-1] + "6 && echo H6_BAD_MODULE", ["H6_DENIED module", "H6_BAD_MODULE"]),
+        ("! " + mouse + " && echo H6_NO_INPUT", ["H6_READY workers=1", "H2_USB_TIMEOUT", "H6_NO_INPUT"]),
+        (mouse + " && echo H6_MOTION_OK",
+         ["H6_READY workers=1", "H6_POINTER buttons=0 dx=8 dy=6", clean, "H6_MOTION_OK"], "h6-motion"),
+        (keys + " && echo H6_KEYS_OK",
+         ["H6_READY workers=1", "H6_KEYBOARD keys=0 modifiers=1 released=yes", clean, "H6_KEYS_OK"], "h6-keys"),
+        ("sleep 4; cat /dev/usb/ctl", [], "tablet"),
+        ("! ./h6usb scan 5 && echo H6_TABLET_DENIED", ["H6_UNSUPPORTED descriptor", "H6_TABLET_DENIED"]),
+        ("cat /dev/usb/ep3.1/ctl /dev/usb/ep4.1/ctl; ps | grep h[23456]", [])]
+
+
+def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=False):
+    h5 = h5 or h6
     h4 = h4 or h5
     h3 = h3 or h4
     def fetch(name, digest):
@@ -356,6 +407,9 @@ def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False):
              ["H5_WRONG_TOKEN"]),
             ("! " + H5_PAIR + " && echo H5_NORMAL_DENIED",
              ["H3 requires a dedicated USB test guest", "H5_NORMAL_DENIED"])])
+    if h6:
+        extra.append(("mk h6usb && ! ./h6usb scan 4 && echo H6_NORMAL_DENIED",
+                      ["H6_DENIED dedicated USB guest and numeric address required", "H6_NORMAL_DENIED"]))
     normal = session(overlay(work / "normal.qcow2", kernel), output, "native", [
         IDENTITY, *setup,
         ("mk clean && mk check && echo H2_CHECK_OK; sha1sum -2 256 h2lab",
@@ -368,6 +422,7 @@ def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False):
     idle = ("cat /dev/usb/ep4.1/ctl; ps | grep h2", [])
     registry_tests = h4tests() if h4 else []
     module_tests = h5tests() if h5 else []
+    class_tests = h6tests() if h6 else []
     usb = session(overlay(work / "mouse.qcow2", raw, "raw"), output, "usb", [
         IDENTITY,
         ("bind -a '#u' /dev && mkdir -p -m 700 '#σc/usb' && nusb/usbd && sleep 3; cat /dev/usb/ctl", []),
@@ -381,14 +436,26 @@ def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False):
         ("sleep 3; cat /dev/usb/ctl; ps | grep h2", []),
         ("sleep 4; cat /dev/usb/ctl", [], "reconnect"),
         ("./h2usb qemu-mouse 4", ["H2_USB_READY", "H2_USB_EVENT buttons=0 dx=-7 dy=6", "H2_USB_CLOSED"], (-7, 6)),
-        idle] + (h3tests() if h3 else []) + registry_tests + module_tests)
+        idle] + (h3tests() if h3 else []) + registry_tests + module_tests + class_tests)
     more = {}
+    classes = []
+    if h6:
+        classes = usb[-len(class_tests):]
+        if b"QEMU USB Tablet" not in classes[-3] or b"ep5.0 " not in classes[-3]:
+            raise ValueError("H6 negative control missing")
+        if (len(re.findall(rb"^enabled interrupt r .* idle$", classes[-1], re.M)) != 2 or
+                re.search(rb"\bh[23456](?:lab|usb|pkg|worker)\b", classes[-1])):
+            raise ValueError("H6 endpoint or worker still active")
+        more.update(usb_h6usb=file_hash(classes[0], "h6usb"), h6_class_stages=len(classes),
+                    h6_nonboot_tablet_rejected=True)
+        usb = usb[:-len(class_tests)]
     if h5:
         modules = usb[-len(module_tests):]
         if (len(re.findall(rb"^enabled interrupt r .* idle$", modules[-1], re.M)) != 2 or
                 re.search(rb"\bh[2345](?:lab|usb|pkg|worker)\b", modules[-1])):
             raise ValueError("H5 endpoint or worker still active")
-        more.update(native_h5lab=file_hash(normal[-3], "h5lab"), native_h5worker=file_hash(normal[-3], "h5worker"),
+        checked = normal[-4 if h6 else -3]
+        more.update(native_h5lab=file_hash(checked, "h5lab"), native_h5worker=file_hash(checked, "h5worker"),
                     usb_h5usb=file_hash(modules[0], "h5usb"), usb_h5worker=file_hash(modules[0], "h5worker"),
                     h5_module_stages=len(modules), h5_emulated_usb_workers=2)
     if h4:
@@ -414,7 +481,7 @@ def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False):
     if (b"QEMU USB Keyboard" not in usb[12] or b"QEMU USB Mouse" in usb[12] or
             b"ep4.1" in usb[12] or b"QEMU USB Mouse" not in usb[13]):
         raise ValueError("guest USB enumeration mismatch across unplug")
-    if any(re.search(rb"^warning:|^.*: suicide:", stage, re.M) for stage in normal + usb):
+    if any(re.search(rb"^warning:|^.*: suicide:", stage, re.M) for stage in normal + usb + classes):
         raise ValueError("native compiler warning or process crash")
     return {**more, "image_sha256": PIN, "source_kernel_tgz": hashes[0], "source_h2_tgz": hashes[1],
             "kernel_sha256": kernel_sha, "native_h2lab": file_hash(normal[4], "h2lab"),
@@ -430,6 +497,7 @@ def main():
     parser.add_argument("--h3", action="store_true", help="include multi-worker and dual USB checks")
     parser.add_argument("--h4", action="store_true", help="include H3 and package registry checks")
     parser.add_argument("--h5", action="store_true", help="include H3, H4 and restricted module checks")
+    parser.add_argument("--h6", action="store_true", help="include H3–H5 and descriptor class checks")
     parser.add_argument("image", type=Path, help="pinned 9front-11952.amd64.qcow2.gz")
     parser.add_argument("output", type=Path, help="fresh directory for evidence")
     args = parser.parse_args()
@@ -440,18 +508,20 @@ def main():
         work = Path(folder)
         web = work / "web"
         web.mkdir()
-        inputs = prepare(web, args.h3, args.h4, args.h5)
+        inputs = prepare(web, args.h3, args.h4, args.h5, args.h6)
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(web))
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
                 result = verify(args.image, args.output, work, f"http://10.0.2.2:{server.server_port}",
-                                inputs, args.h3, args.h4, args.h5)
+                                inputs, args.h3, args.h4, args.h5, args.h6)
             finally:
                 server.shutdown()
     summary = json.dumps(result, indent=2) + "\n"
     (args.output / "summary.json").write_text(summary)
     suites = "H2/H3/H4/H5" if args.h5 else "H2/H3/H4" if args.h4 else "H2/H3" if args.h3 else "H2"
+    if args.h6:
+        suites = "H2/H3/H4/H5/H6"
     print(summary, "PASS", suites, "native and QEMU USB tests")
 
 
