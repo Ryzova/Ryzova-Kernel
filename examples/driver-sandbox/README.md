@@ -14,6 +14,8 @@ The [H6 USB broker](h6/README.md) selects a boot HID profile by descriptor
 and checks device, package and module approvals for one emulated device.
 The [H7 report engine](h7/README.md) interprets supported HID layouts in a
 separate worker and tests report-mode input on that same guest.
+The [H8 composite broker](h8/README.md) runs approved interfaces of a
+single emulated USB device in separate H7 workers.
 
 This example tests whether two device models can share one decoder, while
 separate workers limit the effect of a bad report or a failed decoder. It

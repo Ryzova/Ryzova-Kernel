@@ -1,0 +1,263 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* A batch has one device approval and one independent approval per route. */
+#ifdef H8_NATIVE
+#include <u.h>
+#include <libc.h>
+#else
+#include <string.h>
+#include <stdio.h>
+#define print printf
+#endif
+#include "h8.h"
+
+typedef struct Route Route;
+struct Route {
+	H8Interface *iface;
+	unsigned char report[H7Descriptor+1];
+	H5Program program;
+	char *approval;
+	H7Session worker;
+	H2Event result;
+	int fd, restore;
+};
+
+static H4Registry registry;
+static H8Device dev;
+static Route routes[H8Max];
+
+static void
+binding(char *out, H8Interface *f, unsigned char *report)
+{
+	unsigned char id;
+
+	id = f->port.number;
+	h7hex(out, &id, 1);
+	h7hex(out+2, report, f->report);
+}
+
+static int
+inspect(void)
+{
+	H7Session worker;
+	H5Program pass = {{1, Pointer, 2, 1, H5Pass}};
+	unsigned char report[H7Descriptor+1];
+	char token[H5Token], bind[H8Binding];
+	H8Interface *f;
+	int i, kind;
+
+	print("H8_DEVICE %s\n", dev.token);
+	for(i = 0; i < dev.count; i++){
+		f = &dev.iface[i];
+		if(!f->report){
+			print("H8_SKIP interface=%d class=%d\n", i, (int)f->port.key.classcode);
+			continue;
+		}
+		kind = f->port.key.protocol;
+		pass.bytes[1] = kind;
+		h5token(&pass, token);
+		memset(&worker, 0, sizeof worker);
+		if(!h8descriptor(f, report) ||
+		   !h7open(&worker, kind, report, f->report, f->port.maximum, &pass, token) ||
+		   !h7close(&worker))
+			return 0;
+		binding(bind, f, report);
+		print("H8_SCAN interface=%d endpoint=%d bytes=%d id=%d package=%s\n",
+			i, (int)f->port.endpoint&15, worker.length, worker.id,
+			h4choice(h4pick(&registry, &f->port.key)));
+		print("H8_BIND %s\n", bind);
+	}
+	return 1;
+}
+
+/* No worker or interrupt endpoint until the entire request is approved. */
+static int
+approve(int count, char **args)
+{
+	int i, id, used;
+	Route *r;
+	H8Interface *f;
+	H4Package *package;
+	char bind[H8Binding];
+
+	used = 0;
+	for(i = 0; i < count; i++, args += 4){
+		if(args[0][0] != '0' || args[0][1] < '0' || args[0][1] > '9')
+			return 0;
+		id = args[0][1]-'0';
+		if(id >= dev.count || (used & (1<<id)))
+			return 0;
+		used |= 1<<id;
+		r = &routes[i];
+		r->fd = -1;
+		r->iface = f = &dev.iface[id];
+		if(!f->report || !h8descriptor(f, r->report))
+			return 0;
+		binding(bind, f, r->report);
+		package = h4pick(&registry, &f->port.key);
+		r->approval = args[3];
+		if(strcmp(bind, args[0]) || !package || strcmp(package->token, args[1]) ||
+		   !h5load(&r->program, args[2], r->approval) ||
+		   !h5valid(&r->program, f->port.key.protocol) ||
+		   (f->port.key.protocol == Keyboard && r->program.bytes[2] < 2))
+			return 0;
+	}
+	return 1;
+}
+
+static int
+unchanged(int count, int checkmode)
+{
+	H8Device current;
+	unsigned char desc[H7Descriptor+1];
+	Route *r;
+	int i;
+
+	if(!h8snapshot(&current) || strcmp(current.token, dev.token))
+		return 0;
+	for(i = 0; i < count; i++){
+		r = &routes[i];
+		if(!h8descriptor(r->iface, desc) || memcmp(desc, r->report, r->iface->report) ||
+		   (checkmode && h8protocol(r->iface->port.number) != 1))
+			return 0;
+	}
+	return 1;
+}
+
+static int
+acquire(int count)
+{
+	Route *r;
+	H2Port *p;
+	int i, mode;
+
+	if(count < 1 || count > H8Max)
+		return 0;
+	for(i = 0; i < count; i++){
+		r = &routes[i];
+		p = &r->iface->port;
+		if(!h7open(&r->worker, p->key.protocol, r->report, r->iface->report,
+		   p->maximum, &r->program, r->approval))
+			return 0;
+	}
+	for(i = 0; i < count; i++){
+		r = &routes[i];
+		r->fd = h8open(r->iface);
+		if(r->fd < 0)
+			return 0;
+	}
+	if(!unchanged(count, 0))
+		return 0;
+	for(i = 0; i < count; i++){
+		r = &routes[i];
+		p = &r->iface->port;
+		mode = h8protocol(p->number);
+		if(mode == 0){
+			r->restore = 1;
+			if(!h8select(p->number, 1))
+				return 0;
+		}else if(mode != 1)
+			return 0;
+	}
+	return unchanged(count, 1);
+}
+
+static int
+sample(int count)
+{
+	Route *r;
+	H2Event release;
+	unsigned char data[H7Packet+1];
+	int i, n;
+
+	if(!acquire(count))
+		return 0;
+	print("H8_READY workers=%d protocol=report\n", count);
+	for(i = 0; i < count; i++){
+		r = &routes[i];
+		n = h8read(r->fd, data);
+		if(!h7read(&r->worker, data, n, &r->result))
+			return 0;
+		if(r->result.profile == Keyboard){
+			n = h8read(r->fd, data);
+			if(!h7read(&r->worker, data, n, &release))
+				return 0;
+		}
+	}
+	return unchanged(count, 1);
+}
+
+/* Failure on one route must not skip cleanup of its siblings. */
+static int
+releaseall(int count)
+{
+	Route *r;
+	int i, ok;
+
+	ok = 1;
+	for(i = count-1; i >= 0; i--){
+		r = &routes[i];
+		if(r->worker.pid && !h7close(&r->worker))
+			ok = 0;
+		if(r->restore && !h8select(r->iface->port.number, 0))
+			ok = 0;
+		if(r->fd >= 0 && !h8close(r->fd))
+			ok = 0;
+	}
+	return ok;
+}
+
+static void
+publish(int count)
+{
+	H2Event *e;
+	int i, id;
+
+	for(i = 0; i < count; i++){
+		id = routes[i].iface->port.number;
+		e = &routes[i].result;
+		if(e->profile == Pointer)
+			print("H8_POINTER interface=%d buttons=%d dx=%d dy=%d\n", id, e->a, e->b, e->c);
+		else
+			print("H8_KEYBOARD interface=%d keys=%d modifiers=%d released=yes\n", id, e->a, e->b);
+	}
+}
+
+int
+h3main(int argc, char **argv)
+{
+	int scan, count, id, ok;
+
+	scan = argc == 3 && !strcmp(argv[1], "scan");
+	if(!scan && (argc < 8 || argc > 4+4*H8Max || (argc-4)%4 || strcmp(argv[1], "run"))){
+		print("usage: h8usb scan ID | run ID DEVICE BIND PACKAGE MODULE APPROVAL [...]\n");
+		return 0;
+	}
+	count = scan ? 0 : (argc-4)/4;
+	id = h6address(argv[2]);
+	if(!id || !h8dedicated()){
+		print("H8_DENIED dedicated USB guest and numeric address required\n");
+		return 0;
+	}
+	if(!h4lock(&registry)){
+		print("H8_DENIED registry\n");
+		return 0;
+	}
+	ok = 0;
+	if(!h8connect(id) || !h8snapshot(&dev))
+		print("H8_DENIED composite configuration\n");
+	else if(scan)
+		ok = inspect();
+	else if(strcmp(dev.token, argv[3]) || !approve(count, argv+4))
+		print("H8_DENIED approval\n");
+	else{
+		ok = sample(count);
+		if(!releaseall(count))
+			ok = 0;
+	}
+	h8disconnect();
+	if(!h4unlock() || !ok)
+		return 0;
+	if(!scan)
+		publish(count);
+	return 1;
+}

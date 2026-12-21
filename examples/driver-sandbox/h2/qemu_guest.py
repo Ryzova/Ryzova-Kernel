@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Build pc64 and verify H2 through H7 in disposable AMD64 guests."""
+"""Build pc64 and verify H2 through H8 in disposable AMD64 guests."""
 import argparse
 import functools
 import gzip
@@ -14,6 +14,7 @@ import select
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -42,7 +43,8 @@ def archive(dest, paths):
     return sha(dest)
 
 
-def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False):
+def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False):
+    h7 = h7 or h8
     h6 = h6 or h7
     h5 = h5 or h6
     h4 = h4 or h5
@@ -66,6 +68,8 @@ def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False):
             inputs.append(LAB + "/h6/" + name)
     if h7:
         inputs.extend(str(p.relative_to(ROOT)) for p in ROOT.glob(LAB + "/h7/*.[ch]"))
+    if h8:
+        inputs.extend(str(p.relative_to(ROOT)) for p in ROOT.glob(LAB + "/h8/*.[ch]"))
     return kernel, archive(web / "h2.tgz", sorted(inputs))
 
 
@@ -99,26 +103,29 @@ def reconnect(stream):
     request(stream, "human-monitor-command", **{"command-line": "mouse_set %d" % index})
 
 
-def session(disk, output, label, stages, timeout=180):
+def session(disk, output, label, stages, timeout=180, composite=None):
     """Use serial stdio and a host-loopback monitor for generated motion."""
     with socket.socket() as listener, (output / (label + ".log")).open("wb") as trace, \
             (output / (label + "-qemu.log")).open("wb") as log:
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
         listener.settimeout(15)
+        # Give H8 a fresh port after H2 unplugs the original mouse.
+        controller = "qemu-xhci,id=h2usb" + (",p2=5" if composite else "")
         cmd = ["qemu-system-x86_64", "-machine", "pc,accel=tcg", "-cpu", "qemu64",
                "-m", "2048", "-smp", "2", "-device", "virtio-scsi-pci,id=scsi",
                "-drive", f"if=none,id=vd0,file={disk},format=qcow2",
                "-device", "scsi-hd,drive=vd0,scsi-id=0", "-device", "virtio-net-pci,netdev=n0",
                "-netdev", "user,id=n0", "-vga", "std", "-display", "none",
                "-serial", "stdio", "-monitor", "none", "-no-reboot", "-no-shutdown",
-               "-device", "qemu-xhci,id=h2usb", "-device", "usb-kbd,bus=h2usb.0",
+               "-device", controller, "-device", "usb-kbd,bus=h2usb.0",
                "-device", "usb-mouse,id=h2mouse,bus=h2usb.0",
                "-qmp", f"tcp:127.0.0.1:{listener.getsockname()[1]}"]
         log.write((json.dumps(cmd) + "\n").encode())
         log.flush()
         guest = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
                                  bufsize=0)
+        fixture = None
         end = time.monotonic() + timeout
         data = bytearray()
 
@@ -156,6 +163,11 @@ def session(disk, output, label, stages, timeout=180):
                         command = command.replace(key, token)
                     print(label, i, command[:68], flush=True)
                     action = actions[0] if actions else None
+                    if action == "h8-attach":
+                        fixture = composite.Composite()
+                        composite.attach(request, qmp, fixture)
+                    if fixture:
+                        fixture.change = action == "h8-change"
                     if action == "tablet":
                         request(qmp, "device_add", driver="usb-tablet", id="h6tablet", bus="h2usb.0")
                     if action == "reconnect":
@@ -166,7 +178,12 @@ def session(disk, output, label, stages, timeout=180):
                     for off in range(0, len(line), 8):
                         guest.stdin.write(line[off:off + 8])
                         time.sleep(0.03)
-                    if action in ("h7-motion", "h7-keys"):
+                    if action in ("h8-solo", "h8-pair", "h8-held", "h8-reverse"):
+                        wait(rb"^(?:H8_READY workers=[12] protocol=report|" + marker + rb")\r?\n", start)
+                        if b"H8_READY workers=" not in data[start:]:
+                            raise RuntimeError("H8 acquisition failed")
+                        fixture.inject(action)
+                    elif action in ("h7-motion", "h7-keys"):
                         wait(rb"^(?:H7_READY protocol=report|" + marker + rb")\r?\n", start)
                         if b"H7_READY protocol=report" not in data[start:].splitlines():
                             raise RuntimeError("H7 did not confirm report mode")
@@ -194,7 +211,7 @@ def session(disk, output, label, stages, timeout=180):
                         request(qmp, "send-key", keys=[{"type": "qcode", "data": "shift"}])
                         dx, dy = {"pair": (12, -4), "registry-pair": (-9, 3), "module-pair": (7, -3)}[action]
                         move(qmp, dx, dy)
-                    elif action and action not in ("reconnect", "tablet"):
+                    elif action and action not in ("reconnect", "tablet", "h8-attach", "h8-change"):
                         wait(rb"^(?:H2_USB_READY|" + marker + rb")\r?\n", start)
                         if b"H2_USB_READY" not in data[start:].splitlines():
                             raise RuntimeError("USB broker did not acquire mouse")
@@ -237,6 +254,8 @@ def session(disk, output, label, stages, timeout=180):
                         raise ValueError("H2 process still running")
                     sections.append(section)
                     wait(rb"^(?:term%|ryz\[[^\]]+\]>) ", done)
+                if fixture:
+                    composite.verify(fixture, sections[-len(composite.stages()):])
                 return sections
         finally:
             guest.terminate()
@@ -247,6 +266,8 @@ def session(disk, output, label, stages, timeout=180):
                 guest.wait()
             guest.stdin.close()
             guest.stdout.close()
+            if fixture:
+                fixture.close()
 
 
 def overlay(path, base, fmt="qcow2"):
@@ -395,7 +416,8 @@ def h7tests():
         ("cat /dev/usb/ep3.1/ctl /dev/usb/ep4.1/ctl; ps | grep h[234567]", [])]
 
 
-def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=False, h7=False):
+def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False):
+    h7 = h7 or h8
     h6 = h6 or h7
     h5 = h5 or h6
     h4 = h4 or h5
@@ -465,6 +487,12 @@ def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=Fa
               "PASS H7 wrong ID, length, exit, timeout and corrupt replies", "H7_CHECK_OK"]),
             ("! ./h7usb scan 4 && echo H7_NORMAL_DENIED",
              ["H7_DENIED dedicated USB guest and numeric address required", "H7_NORMAL_DENIED"])])
+    composite = None
+    if h8:
+        sys.path.insert(0, str(ROOT / LAB / "h8"))
+        import peripheral as composite
+        extra.append(("mk h8usb && ! ./h8usb scan 6 && echo H8_NORMAL_DENIED; sha1sum -2 256 h8usb",
+                      ["H8_DENIED dedicated USB guest and numeric address required", "H8_NORMAL_DENIED"]))
     normal = session(overlay(work / "normal.qcow2", kernel), output, "native", [
         IDENTITY, *setup,
         ("mk clean && mk check && echo H2_CHECK_OK; sha1sum -2 256 h2lab",
@@ -479,6 +507,7 @@ def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=Fa
     module_tests = h5tests() if h5 else []
     class_tests = h6tests() if h6 else []
     report_tests = h7tests() if h7 else []
+    composite_tests = composite.stages() if h8 else []
     usb = session(overlay(work / "mouse.qcow2", raw, "raw"), output, "usb", [
         IDENTITY,
         ("bind -a '#u' /dev && mkdir -p -m 700 '#σc/usb' && nusb/usbd && sleep 3; cat /dev/usb/ctl", []),
@@ -492,9 +521,19 @@ def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=Fa
         ("sleep 3; cat /dev/usb/ctl; ps | grep h2", []),
         ("sleep 4; cat /dev/usb/ctl", [], "reconnect"),
         ("./h2usb qemu-mouse 4", ["H2_USB_READY", "H2_USB_EVENT buttons=0 dx=-7 dy=6", "H2_USB_CLOSED"], (-7, 6)),
-        idle] + (h3tests() if h3 else []) + registry_tests + module_tests + class_tests + report_tests)
+        idle] + (h3tests() if h3 else []) + registry_tests + module_tests + class_tests + report_tests +
+        composite_tests, timeout=300 if h8 else 180, composite=composite)
     more = {}
     all_usb = usb
+    if h8:
+        built = usb[-len(composite_tests)]
+        if (file_hash(built, "h8usb") != file_hash(normal[-1], "h8usb") or
+                file_hash(built, "h7worker") != file_hash(normal[-3], "h7worker")):
+            raise ValueError("H8 native/USB binaries disagree")
+        more.update(usb_h8usb=file_hash(built, "h8usb"), h8_composite_stages=len(composite_tests),
+                    h8_emulated_interfaces=3, h8_selected_interfaces=2, h8_vendor_endpoint_used=False)
+        normal = normal[:-1]
+        usb = usb[:-len(composite_tests)]
     if h7:
         reports = usb[-len(report_tests):]
         if (len(re.findall(rb"^enabled interrupt r .* idle$", reports[-1], re.M)) != 2 or
@@ -564,6 +603,7 @@ def main():
     parser.add_argument("--h5", action="store_true", help="include H3, H4 and restricted module checks")
     parser.add_argument("--h6", action="store_true", help="include H3–H5 and descriptor class checks")
     parser.add_argument("--h7", action="store_true", help="include H3–H6 and HID report protocol checks")
+    parser.add_argument("--h8", action="store_true", help="include H3–H7 and a synthetic USB composite via usb-redir")
     parser.add_argument("image", type=Path, help="pinned 9front-11952.amd64.qcow2.gz")
     parser.add_argument("output", type=Path, help="fresh directory for evidence")
     args = parser.parse_args()
@@ -574,19 +614,21 @@ def main():
         work = Path(folder)
         web = work / "web"
         web.mkdir()
-        inputs = prepare(web, args.h3, args.h4, args.h5, args.h6, args.h7)
+        inputs = prepare(web, args.h3, args.h4, args.h5, args.h6, args.h7, args.h8)
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(web))
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
                 result = verify(args.image, args.output, work, f"http://10.0.2.2:{server.server_port}",
-                                inputs, args.h3, args.h4, args.h5, args.h6, args.h7)
+                                inputs, args.h3, args.h4, args.h5, args.h6, args.h7, args.h8)
             finally:
                 server.shutdown()
     summary = json.dumps(result, indent=2) + "\n"
     (args.output / "summary.json").write_text(summary)
     suites = "H2/H3/H4/H5" if args.h5 else "H2/H3/H4" if args.h4 else "H2/H3" if args.h3 else "H2"
-    if args.h7:
+    if args.h8:
+        suites = "H2/H3/H4/H5/H6/H7/H8"
+    elif args.h7:
         suites = "H2/H3/H4/H5/H6/H7"
     elif args.h6:
         suites = "H2/H3/H4/H5/H6"

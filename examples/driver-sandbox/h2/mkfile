@@ -30,6 +30,7 @@ check:V: h2lab
 	./h2lab keyboard 0200040500000000
 
 clean:V:
+	rm -f h8usb h8usb.$O h8config.$O h8broker.$O
 	rm -f h7lab h7worker h7usb h7main.$O h7lab.$O h7child.$O h7worker.$O h7layout.$O h7session.$O h7usbmain.$O h7usb.$O
 	rm -f h6usb h6class.$O h6usb.$O
 	rm -f h5lab h5worker h5usb h5main.$O h5worker.$O h5usbmain.$O h5pair.$O h5usb.$O
@@ -237,3 +238,21 @@ h7usb.$O: $H7/usb.c $H7HEADERS qemu.h $USB/usb.h
 H7USB=h7usbmain.$O h7usb.$O h7session.$O h6class.$O qemumouse.$O dev.$O dump.$O parse.$O
 h7usb: h7worker $H7USB $H5COMMON
 	$LD -o $target $H7USB $H5COMMON
+
+# H8 owns only the explicitly selected interfaces of a composite lab device.
+H8=../h8
+H8FLAGS=$H7FLAGS -DH8_NATIVE
+H8HEADERS=$H8/h8.h $H7HEADERS
+H8USB=h7usbmain.$O h8broker.$O h8config.$O h8usb.$O h7session.$O h6class.$O qemumouse.$O dev.$O dump.$O parse.$O
+
+h8config.$O: $H8/config.c $H8HEADERS
+	$CC $H8FLAGS -o $target $H8/config.c
+
+h8broker.$O: $H8/broker.c $H8HEADERS
+	$CC $H8FLAGS -o $target $H8/broker.c
+
+h8usb.$O: $H8/usb.c $H8HEADERS qemu.h $USB/usb.h
+	$CC $H8FLAGS -o $target $H8/usb.c
+
+h8usb: h7worker $H8USB $H5COMMON
+	$LD -o $target $H8USB $H5COMMON

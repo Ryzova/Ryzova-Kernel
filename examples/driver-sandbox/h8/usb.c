@@ -1,0 +1,93 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+#include <u.h>
+#include <libc.h>
+#include <thread.h>
+#include "usb.h"
+#include "h8.h"
+#include "qemu.h"
+
+static Dev *device;
+
+int
+h8dedicated(void)
+{
+	return h2dedicated();
+}
+
+int
+h8connect(int address)
+{
+	char path[48];
+
+	snprint(path, sizeof path, "/dev/usb/ep%d.0", address);
+	device = opendev(path);
+	return device && device->id == address && opendevdata(device, ORDWR) >= 0;
+}
+
+void
+h8disconnect(void)
+{
+	if(device)
+		closedev(device);
+	device = nil;
+}
+
+int
+h8snapshot(H8Device *dev)
+{
+	uchar info[H6Device+1], config[H8Config+1], active;
+	int type, n;
+
+	type = Rd2h|Rstd|Rdev;
+	if(usbcmd(device, type, Rgetdesc, Ddev<<8, 0, info, sizeof info) != H6Device)
+		return 0;
+	n = usbcmd(device, type, Rgetdesc, Dconf<<8, 0, config, sizeof config);
+	return n > 0 && usbcmd(device, type, Rgetconf, 0, 0, &active, 1) == 1 &&
+		h8parse(dev, device->id, info, H6Device, config, n, active);
+}
+
+int
+h8descriptor(H8Interface *f, uchar *out)
+{
+	return usbcmd(device, Rd2h|Rstd|Riface, Rgetdesc, Dreport<<8,
+		f->port.number, out, f->report+1) == f->report;
+}
+
+/* HID protocol requests use the interface number, never the endpoint. */
+int
+h8protocol(int number)
+{
+	uchar mode;
+
+	if(usbcmd(device, Rd2h|Rclass|Riface, 3, 0, number, &mode, 1) != 1)
+		return -1;
+	return mode;
+}
+
+int
+h8select(int number, int mode)
+{
+	return usbcmd(device, Rh2d|Rclass|Riface, 11, mode, number, nil, 0) == 0 &&
+		h8protocol(number) == mode;
+}
+
+int
+h8open(H8Interface *f)
+{
+	char path[48];
+
+	snprint(path, sizeof path, "/dev/usb/ep%d.%d/data", device->id, f->port.endpoint&15);
+	return open(path, OREAD|OCEXEC);
+}
+
+int
+h8read(int fd, uchar *buf)
+{
+	return h2readusb(fd, buf, H7Packet+1);
+}
+
+int
+h8close(int fd)
+{
+	return close(fd) == 0;
+}
