@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Private bounded Darwin pthread profile. Threads share the guest image,
  * descriptor table and heap. Host pointers and register saves stay outside
- * the guest mapping. Only the current thread enters the CPU interpreter. */
+ * the guest mapping. Only the current thread enters the service interpreter. */
 enum {
     PtFixed = 4, PtSlots = 8, PtStack = 8192, PtMainLow = 32768, PtConditions = 16,
     PtRwLimit = 16, PtRwBytes = 200, PtAttrBytes = 64,
@@ -47,7 +47,7 @@ struct PtPool {
     unsigned int until;
     PtSlot slots[PtSlots];
     Word conditions[PtConditions];
-    unsigned int current, serial, ticket;
+    unsigned int current, serial, ticket, parallel_attempts;
 };
 
 static Word
@@ -521,13 +521,33 @@ pt_service(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
     return 1;
 }
 
+/* The serial scheduler publishes results only after a worker can no
+ * longer use guest memory. A compute-only leaf has no TLS destructors. */
+static void
+pt_complete(PtPool *p, PtSlot *s)
+{
+    PtSlot *joiner;
+    if(s->stack){
+        mac8_free(p->heap, s->stack-HEAP_BASE);
+        s->stack = 0;
+    }
+    joiner = pt_waiter(p, PtJoin, s->id);
+    if(joiner){
+        if(joiner->delivery)
+            write_le(joiner->delivery, 8, s->value);
+        joiner->delivery = 0;
+        joiner->state = PtRun;
+    }
+    s->state = joiner || s->detached ? PtFree : PtDone;
+}
+
 /* Run up to four destructor passes on the worker's own guest stack. A
  * destructor can repopulate its key. Release the joiner only after teardown. */
 static int
 pt_finish(Thread *t, Word value)
 {
     PtPool *p = t->pool;
-    PtSlot *s = &p->slots[p->current], *joiner;
+    PtSlot *s = &p->slots[p->current];
     unsigned int i;
     if(!s->finishing){
         s->value = value;
@@ -546,18 +566,7 @@ pt_finish(Thread *t, Word value)
         s->key = 0;
         s->pass++;
     }
-    if(s->stack){
-        mac8_free(p->heap, s->stack-HEAP_BASE);
-        s->stack = 0;
-    }
-    joiner = pt_waiter(p, PtJoin, s->id);
-    if(joiner){
-        if(joiner->delivery)
-            write_le(joiner->delivery, 8, s->value);
-        joiner->delivery = 0;
-        joiner->state = PtRun;
-    }
-    s->state = joiner || s->detached ? PtFree : PtDone;
+    pt_complete(p, s);
     return 0;
 }
 

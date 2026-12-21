@@ -402,6 +402,7 @@ write_stream(Thread *thread, Mac8Stop *out, Word stream, const unsigned char *by
 #include "m8_thread.h"
 #include "m8_map.h"
 #include "m8_apply.h"
+#include "m8_smp.h"
 
 /* Return 1 for a supported call, 0 for an unknown contract, and -1 for
  * a guest memory or allocation-ownership fault. Return 2 for guest exit,
@@ -427,6 +428,8 @@ service_call(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
             handled = fd_service(plan, arena, stack, thread, out, name, a0, a1, a2, a3, a4, a5, varargs, result);
         if(!handled && (name[1]=='p' || name[1]=='s'))
             handled = pt_service(plan, arena, stack, thread, heap, name, a0, a1, a2, a3, result);
+        if(handled==PtSwitch && !strcmp(name, "_pthread_join"))
+            return pt_parallel(thread, heap, arena, stack, out);
         if(handled)
             return handled;
     }
