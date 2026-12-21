@@ -80,6 +80,14 @@ typedef struct RyzCpu {
 #define RYZ_JOB_DEADLOCK 8
 #define RYZ_CPU_EXECUTED 9
 #define RYZ_CPU_MOVED 10
+/* Detached state for a register-only K5 burst. No guest memory pointers. */
+typedef struct RyzBurst RyzBurst;
+struct RyzBurst {
+    uint64_t r[16],flags,ip,base,last;
+    unsigned char code[256];
+    unsigned span,count;
+};
+unsigned ryz_cpu_burst(RyzBurst *,unsigned);
 void ryz_cpu_init(RyzCpu *,RyzLinuxProcess *,RyzLinuxMemory *,uint64_t,uint64_t,RyzVmResult *);
 int ryz_cpu_tick(RyzCpu *);
 int ryz_cpu_paged_child(RyzCpu *,unsigned,unsigned,int *,int *);
