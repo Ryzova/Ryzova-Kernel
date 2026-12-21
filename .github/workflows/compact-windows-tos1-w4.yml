@@ -22,6 +22,8 @@ on:
       - 'tests/fixtures/windows_w1_tos1_guest.py'
       - 'scripts/compact_windows_w6_native.py'
       - 'tests/test_compact_windows_w11_tos1_records.py'
+      - 'tests/fixtures/windows_w12_tos1_*'
+      - 'tests/test_compact_windows_w12_tos1_inputs.py'
       - 'tests/fixtures/windows_w3_tos1_echo.py'
       - 'tests/test_compact_windows_w4_tos1_stdin.py'
       - 'scripts/compact_windows_w7_jq.py'
@@ -87,6 +89,11 @@ jobs:
         run: python -m unittest discover -s tests -p test_compact_windows_w11_tos1_records.py -v
       - name: Compare TOS1-W11 Windows jq at the full 4 MiB input and output limits
         run: python tests/fixtures/windows_w11_tos1_records.py --pinned
+      - name: Exercise TOS1-W12 named input admission, descriptor ownership and MOVDDUP
+        if: runner.os == 'Linux'
+        run: python -m unittest discover -s tests -p test_compact_windows_w12_tos1_inputs.py -v
+      - name: Compare TOS1-W12 jq filter files, module imports, file arguments and live pipes
+        run: python tests/fixtures/windows_w12_tos1_inputs.py --pinned
 
   w11-qemu:
     runs-on: ubuntu-24.04
@@ -120,4 +127,13 @@ jobs:
         with:
           name: tos1-w11-serial
           path: ${{ runner.temp }}/w11-guest/*.log
+          if-no-files-found: warn
+      - name: Rebuild pc64 and check W12 snapshots, live input and module filters
+        run: |
+          CW_JQ_EXE="$PWD/jq.exe" python3 -B tests/fixtures/windows_w12_tos1_guest.py 9front.qcow2.gz 9front.qcow2 "$RUNNER_TEMP/w12-guest"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tos1-w12-serial
+          path: ${{ runner.temp }}/w12-guest/*.log
           if-no-files-found: warn

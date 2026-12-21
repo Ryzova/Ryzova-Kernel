@@ -12,7 +12,8 @@
 #define ERR_ADDRESS 487U
 #define ERR_NOACCESS 998U
 static const char *const names[]={"GetStdHandle","WriteFile","ExitProcess","GetLastError","SetLastError","GetCommandLineW","GetEnvironmentVariableW","VirtualAlloc","VirtualFree","CreateFileW","ReadFile","CloseHandle","SetFilePointerEx","GetFileSizeEx","FlushFileBuffers","memcpy","memmove","memset","memcmp","strlen","strcmp","strncmp","wcslen","malloc","calloc","realloc","free","_errno","AreFileApisANSI","SetFileApisToANSI","SetFileApisToOEM","TlsAlloc","TlsFree","TlsGetValue","TlsSetValue","CreateEventA","SetEvent","ResetEvent","CreateSemaphoreA","ReleaseSemaphore","WaitForSingleObject","WaitForMultipleObjects","InitializeCriticalSection","DeleteCriticalSection","EnterCriticalSection","LeaveCriticalSection","TryEnterCriticalSection","GetCurrentProcess","GetCurrentProcessId","GetCurrentThread","GetCurrentThreadId","DuplicateHandle","SetUnhandledExceptionFilter","_set_invalid_parameter_handler","_set_app_type","__p__fmode","__p__commode","_initterm","_initterm_e","_initialize_wide_environment","_configure_wide_argv","__p___argc","__p___wargv","__p__wenviron","_set_new_mode","_crt_atexit","_cexit","exit","_exit","GetModuleHandleA","GetProcAddress","rand_s","WideCharToMultiByte","setlocale","__acrt_iob_func","_fileno","_setmode","_isatty","_get_osfhandle","_wfopen","getc","fread","fgets","feof","ferror","clearerr","fclose","fflush","fputc","fputs","fwrite","putchar","puts","_write","GetConsoleMode","isalpha","isalnum","isspace","strchr","strrchr","memchr","strnlen","wcsnlen","_strdup","strcpy","strncpy","getenv","___lc_codepage_func","MultiByteToWideChar","IsDBCSLeadByteEx","_fullpath","PathIsRelativeA","GetThreadPriority","SetThreadPriority","strerror","_lock_file","_unlock_file","_initialize_narrow_environment","_configure_narrow_argv","__p___argv","__p__environ",
-    "ReadConsoleW","WriteConsoleW","SetConsoleMode","GetConsoleCP","GetConsoleOutputCP","abort"};
+    "ReadConsoleW","WriteConsoleW","SetConsoleMode","GetConsoleCP","GetConsoleOutputCP","abort",
+    "_open","_close","_fdopen","_fstat64","_stat64","_read"};
 typedef char CwApiRegistryCount[(sizeof(names)/sizeof(names[0])==CW_API_COUNT)?1:-1];
 int cw_api_id(const char *name) {
     unsigned int i;for(i=0;i<CW_API_COUNT;i++)if(names[i] && !strcmp(name,names[i]))return (int)i;
@@ -67,7 +68,9 @@ static const CwModule modules[]={
     {"api-ms-win-core-file-l1-1-0.dll",2,{CW_READ_FILE,CW_WRITE_FILE}},
     {"api-ms-win-core-string-l1-1-0.dll",2,{CW_WIDE_TO_MULTI,CW_MULTI_TO_WIDE}},
     {"api-ms-win-core-errorhandling-l1-1-0.dll",2,{CW_GET_LAST_ERROR,CW_SET_LAST_ERROR}},
-    {"api-ms-win-core-processthreads-l1-1-0.dll",1,{CW_EXIT_PROCESS}}
+    {"api-ms-win-core-processthreads-l1-1-0.dll",1,{CW_EXIT_PROCESS}},
+    /* The pinned AMD64 jq imports this one function from the math contract. */
+    {"api-ms-win-crt-math-l1-1-0.dll",1,{CW_CRT_FDOPEN}}
 };
 int cw_api_module_id(const char *name) {
     unsigned int i;
