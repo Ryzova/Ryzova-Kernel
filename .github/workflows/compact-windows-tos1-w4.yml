@@ -18,6 +18,10 @@ on:
       - 'tests/test_compact_windows_w9_tos1_pool.py'
       - 'tests/fixtures/windows_w10_tos1_*'
       - 'tests/test_compact_windows_w10_tos1_console.py'
+      - 'tests/fixtures/windows_w11_tos1_*'
+      - 'tests/fixtures/windows_w1_tos1_guest.py'
+      - 'scripts/compact_windows_w6_native.py'
+      - 'tests/test_compact_windows_w11_tos1_records.py'
       - 'tests/fixtures/windows_w3_tos1_echo.py'
       - 'tests/test_compact_windows_w4_tos1_stdin.py'
       - 'scripts/compact_windows_w7_jq.py'
@@ -78,3 +82,42 @@ jobs:
         run: python -m unittest discover -s tests -p test_compact_windows_w10_tos1_console.py -v
       - name: Compare TOS1-W10 console output with Windows jq on redirected pipes
         run: python tests/fixtures/windows_w10_tos1_terminal.py --pinned
+      - name: Exercise TOS1-W11 input progress, quota rejection and CRT growth
+        if: runner.os == 'Linux'
+        run: python -m unittest discover -s tests -p test_compact_windows_w11_tos1_records.py -v
+      - name: Compare TOS1-W11 Windows jq at the full 4 MiB input and output limits
+        run: python tests/fixtures/windows_w11_tos1_records.py --pinned
+
+  w11-qemu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install QEMU and FAT utilities
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends qemu-system-x86 qemu-utils mtools
+      - uses: actions/cache/restore@v4
+        with:
+          path: 9front.qcow2.gz
+          key: ryzova-9front-11952-amd64-qcow2-gz-3c1b57c4b609525e76cb0abac48bc657f71187fd3506674dba4e49b42141729c
+      - name: Verify the boot image and Windows jq
+        run: |
+          if ! test -f 9front.qcow2.gz; then
+            curl --fail --location --retry 3 --max-time 600 https://build.9front.org/release/9front-11952.amd64.qcow2.gz -o 9front.qcow2.gz
+          fi
+          echo '3c1b57c4b609525e76cb0abac48bc657f71187fd3506674dba4e49b42141729c  9front.qcow2.gz' | sha256sum -c -
+          gzip -dc 9front.qcow2.gz > 9front.qcow2
+          curl --fail --location --retry 3 --max-time 120 https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-windows-amd64.exe -o jq.exe
+          echo '23cb60a1354eed6bcc8d9b9735e8c7b388cd1fdcb75726b93bc299ef22dd9334  jq.exe' | sha256sum -c -
+      - name: Build pc64, reboot and test live replies, 4 MiB records and quota recovery
+        run: |
+          CW_JQ_EXE="$PWD/jq.exe" python3 -B tests/fixtures/windows_w11_tos1_guest.py 9front.qcow2.gz 9front.qcow2 "$RUNNER_TEMP/w11-guest"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tos1-w11-serial
+          path: ${{ runner.temp }}/w11-guest/*.log
+          if-no-files-found: warn

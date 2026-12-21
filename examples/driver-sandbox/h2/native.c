@@ -110,7 +110,11 @@ h2start(unsigned kind, int *fd)
 			_exits("pipe");
 		/* Only a fixed lab binary in the trusted build directory. */
 #ifdef H5_RUNTIME
+#ifdef H7_RUNTIME
+		execl("./h7worker", "h7worker", "worker", mode, nil);
+#else
 		execl("./h5worker", "h5worker", "worker", mode, nil);
+#endif
 #else
 		execl("./h2lab", "h2lab", "worker", mode, nil);
 #endif

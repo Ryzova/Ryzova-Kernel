@@ -4,6 +4,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include <time.h>
+#include <pthread.h>
 #endif
 #include "../windows/runtime.h"
 #include "m8_start.h"
@@ -70,11 +71,14 @@ stack_span(Word addr, unsigned int count)
     return count <= StackBytes && addr >= StackBase && addr-StackBase <= StackBytes-count;
 }
 
+#include "m8_shared.h"
+
 static const unsigned char *
 guest_read(const Mac8Image *plan, const unsigned char *arena, const unsigned char *stack,
            Word at, unsigned int bytes, int services)
 {
-    if(mac8_access(plan, at, bytes, Mac8Read))
+    if(mac8_access(plan, at, bytes, Mac8Read) ||
+       (services && mm_access(plan, at, bytes, Mac8Read)))
         return arena+(at-MAC8_BASE);
     if(stack_span(at, bytes))
         return stack+(at-StackBase);
@@ -91,7 +95,8 @@ static unsigned char *
 guest_write(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
             Word at, unsigned int bytes, int services)
 {
-    if(mac8_access(plan, at, bytes, Mac8Write))
+    if(mac8_access(plan, at, bytes, Mac8Write) ||
+       (services && mm_access(plan, at, bytes, Mac8Write)))
         return arena+(at-MAC8_BASE);
     if(stack_span(at, bytes))
         return stack+(at-StackBase);
@@ -298,6 +303,8 @@ typedef struct MacFdTable MacFdTable;
 typedef struct PtPool PtPool;
 typedef struct Thread Thread;
 struct Thread {
+    MmSpace *space;
+    unsigned int limit, apply_calls;
     Mac9Database *database;
     MacStreamReader *live;
     MacFdTable *fds;
@@ -395,6 +402,8 @@ write_stream(Thread *thread, Mac8Stop *out, Word stream, const unsigned char *by
 
 #include "m8_fd.h"
 #include "m8_thread.h"
+#include "m8_map.h"
+#include "m8_apply.h"
 
 /* Return 1 for a supported call, 0 for an unknown contract, and -1 for
  * a guest memory or allocation-ownership fault. Return 2 for guest exit,
@@ -411,7 +420,13 @@ service_call(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
     int count, zero = !strcmp(name, "_calloc");
     *result = 0;
     if(thread->redirected){
-        int handled = fd_service(plan, arena, stack, thread, out, name, a0, a1, a2, a3, a4, a5, varargs, result);
+        int handled = 0;
+        if(name[1]=='m' || name[1]=='g')
+            handled = mm_service(thread->space, arena, name, a0, a1, a2, a3, a4, a5, result);
+        if(!handled && !strncmp(name, "_dispatch_", 10))
+            handled = mc_service(thread, heap, arena, stack, out, name+10, a0, a1, a2, a3, result);
+        if(!handled)
+            handled = fd_service(plan, arena, stack, thread, out, name, a0, a1, a2, a3, a4, a5, varargs, result);
         if(!handled && (name[1]=='p' || name[1]=='s'))
             handled = pt_service(plan, arena, stack, thread, heap, name, a0, a1, a2, a3, result);
         if(handled)
@@ -1496,6 +1511,7 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
             }else
                 handled = service_call(plan, arena, stack, heap, name,
                                        out->arg0, out->arg1, machine.r[2], machine.r[1], machine.r[8], machine.r[9], 0, &result, thread, out);
+            mm_sections(thread->space, &machine);
             if(handled==PtSwitch || handled==PtExit){
                 machine.r[4] += 8;
                 machine.ip = link;
@@ -2594,6 +2610,7 @@ run_image(const unsigned char *image, unsigned int length, unsigned char *arena,
          unsigned int input_bytes, Mac9Database *database, int redirected, MacStreamReader *live, Mac8Stop *out)
 {
     Mac8Image plan;
+    MmSpace space = {0};
     unsigned char *stack;
     unsigned int image_capacity, i, start = Args, size;
     Mac8Heap *heap;
@@ -2655,6 +2672,9 @@ run_image(const unsigned char *image, unsigned int length, unsigned char *arena,
     if(!heap)
         return 0;
     heap->count = 0;
+    space.image = plan;
+    thread.space = &space;
+    thread.limit = budget;
     thread.journal_fd = -1;
     thread.database = database;
     if(live){
@@ -2667,9 +2687,9 @@ run_image(const unsigned char *image, unsigned int length, unsigned char *arena,
     thread.input_name = input_name;
     thread.input_bytes = input_bytes;
     if(plan.cpu==Intel64)
-        status = intel_start(&plan, image, arena, stack, guard!=0, argc, budget, heap, &thread, out);
+        status = intel_start(&space.image, image, arena, stack, guard!=0, argc, budget, heap, &thread, out);
     else if(plan.cpu==Arm64)
-        status = arm_start(&plan, image, arena, stack, guard!=0, argc, budget, heap, &thread, out);
+        status = arm_start(&space.image, image, arena, stack, guard!=0, argc, budget, heap, &thread, out);
     if(thread.journal_fd>=0)
         database->journal->close(thread.journal_fd);
     free(thread.pool);

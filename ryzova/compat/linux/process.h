@@ -69,7 +69,7 @@ typedef struct RyzCpu {
     int repeat,operand16;
     uint64_t paged_frames[8],paged_thread_signals;
     unsigned int paged_depth,paged_bytes;
-    unsigned int paged_exit_signal,paged_child_pid,paged_child_status;
+    unsigned int paged_exit_signal,paged_exit_group,paged_child_pid,paged_child_status;
     unsigned int rex,rex_present,size;
     int fault;
     RyzLinuxMemory *m;
