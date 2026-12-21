@@ -18,6 +18,8 @@ struct DmGroup {
     DmTask *task[DM_TASKS];
     unsigned nextpid,live,objects,peak,waits,wakes,shared_faults,packed_copies;
     unsigned threads,files,timeouts,reclaimed,pins;
+    unsigned mtforks,deaths,walks,ownerwakes,requeues,wakeops;
+    unsigned sweeps,relieved,hand,retry;
     uint64_t ticket,idle;
 };
 struct DmTask {
@@ -33,7 +35,7 @@ struct DmTask {
     RyzCpu cpu;
     unsigned status;
     int waiting;
-    uint64_t ticket,word,deadline;
+    uint64_t ticket,word,deadline,robust;
     void *key;
     DmObject *pin;
     unsigned mask;
@@ -281,6 +283,19 @@ dm_code(void *context,uint64_t ip,unsigned char *buf,unsigned n)
     return pg_code(&t->space,ip,buf,n);
 }
 
+#include "demand_pressure.h"
+
+/* Only private map slots carry inheritance policy. Shared views use
+ * their own cache and are filtered when building the child view table. */
+static unsigned
+dm_policy(PgSpace *s,uint64_t page)
+{
+    unsigned i;
+    for(i=s->heap+1;i<s->count;i++)
+        if(page>=s->ranges[i].address && page<s->ranges[i].map_end)return s->advice[i];
+    return 0;
+}
+
 /* Packed records are mutable, single-owner Core objects. Charge a separate
  * compact copy for the child. Leave room for a stack COW fault and one
  * instruction page. Reclaim only clean or exactly representable pages. */
@@ -294,7 +309,7 @@ dm_fits(PgPool *pool,unsigned records)
 static int
 dm_prepare(DmTask *t)
 {
-    PgSpace *s=&t->space;
+    PgSpace *s=&dm_mm(t)->space;
     PgPool *pool=s->pool;
     PgPacked *p;
     PgSlot **q,*slot;
@@ -303,7 +318,7 @@ dm_prepare(DmTask *t)
     for(i=0;i<s->packed_buckets;i++)
         for(p=s->packed[i];p;p=p->next){
             if(!pg_charge(&t->cpu,1))return 0;
-            records++;
+            if(!dm_policy(s,p->address))records++;
         }
     for(i=0;i<s->buckets;i++){
         q=&s->table[i];
@@ -313,19 +328,22 @@ dm_prepare(DmTask *t)
             if(dm_fits(pool,records))
                 return 1;
             if(slot->frame->refs==1 && (!slot->frame->dirty || pg_pack(s,slot))){
-                if(slot->frame->dirty)records++;
+                if(slot->frame->dirty && !dm_policy(s,slot->address))records++;
                 pg_remove(s,q);
                 pool->evictions++;
             }else q=&slot->next;
         }
     }
+    /* Another process or a file cache may hold the only victims. Do
+     * not evict more of the caller here, its record count is fixed. */
+    if(!dm_fits(pool,records))dm_sweep(t,s,records);
     return dm_fits(pool,records);
 }
 
 static int
 dm_snapshot(DmTask *parent,PgSpace *dst)
 {
-    PgSpace *src=&parent->space;
+    PgSpace *src=&dm_mm(parent)->space;
     PgPool *pool=src->pool;
     PgSlot *slot,*copy;
     PgPacked *p,*record;
@@ -341,6 +359,7 @@ dm_snapshot(DmTask *parent,PgSpace *dst)
         if(!dst->packed)goto fail;
         memset(dst->packed,0,src->packed_buckets*sizeof *dst->packed);
         for(i=0;i<src->packed_buckets;i++)for(p=src->packed[i];p;p=p->next){
+            if(dm_policy(src,p->address))continue;
             record=malloc(sizeof *record);
             if(!record)goto fail;
             *record=*p;
@@ -355,7 +374,7 @@ dm_snapshot(DmTask *parent,PgSpace *dst)
      * Only dirty resident frames need a reference. First write uses pg_fault. */
     for(i=0;i<src->buckets;i++)for(slot=src->table[i];slot;slot=slot->next){
         if(!pg_charge(&parent->cpu,1))goto fail;
-        if(!slot->frame->dirty)continue;
+        if(!slot->frame->dirty || dm_policy(src,slot->address))continue;
         copy=malloc(sizeof *copy);
         if(!copy)goto fail;
         *copy=*slot;

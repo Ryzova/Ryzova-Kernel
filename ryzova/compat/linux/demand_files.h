@@ -139,4 +139,14 @@ dm_discard(DmTask *caller,const RyzLinuxRegs *r)
     }
     return 0;
 }
+static int64_t
+dm_advice(DmTask *t,const RyzLinuxRegs *r)
+{
+    DmTask *mm=dm_mm(t);
+    if(r->rdx==10 || r->rdx==11 || r->rdx==18 || r->rdx==19){
+        if(r->rdx>=18 && dm_view(mm,r->rdi)!=mm->nshared)return -22;
+        return pg_advise(&mm->space,&t->cpu,r);
+    }
+    return dm_discard(t,r);
+}
 #endif

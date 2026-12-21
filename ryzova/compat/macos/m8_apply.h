@@ -18,6 +18,7 @@ typedef pthread_mutex_t McLock;
 #define mc_unlock(l) pthread_mutex_unlock(l)
 #endif
 
+typedef struct McTask McTask;
 typedef struct McJob McJob;
 typedef struct McLane McLane;
 struct McLane {
@@ -29,11 +30,15 @@ struct McLane {
     pthread_t thread;
 #endif
 };
-struct McJob {
+struct McTask {
     McCode code;
     unsigned char *data;
-    Word context;
-    unsigned int bytes, iterations, width, started;
+    Word context, value;
+    unsigned int bytes;
+};
+struct McJob {
+    McTask *tasks; /* one shared dispatch function, or one per guest pthread */
+    unsigned int iterations, width, started;
     McLane lanes[McLanes];
     McLock locks[McLocks+1]; /* the last lock gates team startup */
 #ifndef CW_PLAN9
@@ -42,26 +47,40 @@ struct McJob {
 #endif
 };
 
+/* Keep both the native worker team and the decoded entries in shared
+ * storage for rfork. Callers bound the allocation by PtSlots-1. */
+static McJob *
+mc_job(unsigned int count)
+{
+    unsigned int size = sizeof(McJob)+count*sizeof(McTask);
+    McJob *job = malloc(size);
+    if(job){
+        memset(job, 0, size);
+        job->tasks = (McTask *)(job+1);
+    }
+    return job;
+}
+
 /* The context is an upper-bounded view into one writable object. Check
  * offsets with subtraction before forming any host pointer. */
 static int
-mc_region(McJob *job, Thread *t, const Mac8Heap *heap,
+mc_region(McTask *task, Thread *t, const Mac8Heap *heap,
           unsigned char *arena, unsigned char *stack)
 {
-    Word addr = job->context, base, top;
+    Word addr = task->context, base, top;
     unsigned int i;
     const Mac8Image *plan = &t->space->image;
     const Mac8Segment *s;
     const Mac8Block *block;
     if(!addr)
         return 1; /* a register-only callback may take a null context */
-    job->data = guest_write(plan, arena, stack, addr, 1, 1);
-    if(!job->data)
+    task->data = guest_write(plan, arena, stack, addr, 1, 1);
+    if(!task->data)
         return 0;
     for(i=0; i<MmCount; i++){
         base = mm_base(i);
         if(addr>=base && addr-base<t->space->views[i].size){
-            job->bytes = t->space->views[i].size-(addr-base);
+            task->bytes = t->space->views[i].size-(addr-base);
             return 1;
         }
     }
@@ -69,7 +88,7 @@ mc_region(McJob *job, Thread *t, const Mac8Heap *heap,
         s = &plan->segments[i];
         base = MAC8_BASE+s->offset;
         if(addr>=base && addr-base<s->bytes){
-            job->bytes = s->bytes-(addr-base);
+            task->bytes = s->bytes-(addr-base);
             return 1;
         }
     }
@@ -78,14 +97,14 @@ mc_region(McJob *job, Thread *t, const Mac8Heap *heap,
             block = &heap->blocks[i];
             base = HEAP_BASE+block->offset;
             if(addr>=base && addr-base<block->requested){
-                job->bytes = block->requested-(addr-base);
+                task->bytes = block->requested-(addr-base);
                 return 1;
             }
         }
     }
     top = t->pool ? pt_top(t->pool, t->pool->current) : StackBase+StackBytes;
     if(addr>=pt_bottom(t) && addr<top){
-        job->bytes = top-addr;
+        task->bytes = top-addr;
         return 1;
     }
     return 0;
@@ -95,17 +114,18 @@ mc_region(McJob *job, Thread *t, const Mac8Heap *heap,
  * guest loads and stores participate, avoiding a host-language data race.
  * RMW operations hold it across both the read and the write. */
 static int
-mc_iteration(McJob *job, unsigned int index)
+mc_iteration(McJob *team, McTask *task, unsigned int index)
 {
     Word r[32] = {0}, a, b, v, addr;
-    unsigned int i;
+    unsigned int i, remaining = task->code.trips;
     const McOp *op;
     McLock *guard;
     unsigned char *ptr;
-    r[job->code.context] = job->context;
-    r[job->code.index] = index;
-    for(i=0; i<job->code.count; i++){
-        op = &job->code.ops[i];
+    r[task->code.context] = task->context;
+    if(!task->code.worker)
+        r[task->code.index] = index;
+    for(i=0; i<task->code.count; ){
+        op = &task->code.ops[i];
         a = r[op->left];
         b = (r[op->right]<<op->shift)+op->imm;
         switch(op->kind){
@@ -117,11 +137,11 @@ mc_iteration(McJob *job, unsigned int index)
         case McXor: v = a^b; break;
         default:
             addr = a+b;
-            if(addr%op->width || addr<job->context || op->width>job->bytes ||
-               addr-job->context>job->bytes-op->width)
+            if(addr%op->width || addr<task->context || op->width>task->bytes ||
+               addr-task->context>task->bytes-op->width)
                 return 0;
-            ptr = job->data+(addr-job->context);
-            guard = &job->locks[(addr>>3)%McLocks];
+            ptr = task->data+(addr-task->context);
+            guard = &team->locks[(addr>>3)%McLocks];
             mc_lock(guard);
             v = read_le(ptr, op->width);
             if(op->kind==McStore || op->kind==McSwap)
@@ -133,7 +153,12 @@ mc_iteration(McJob *job, unsigned int index)
         }
         if(op->dst!=McZero)
             r[op->dst] = op->width==4 ? (unsigned int)v : v;
+        i++;
+        if(i==task->code.end && --remaining)
+            i = task->code.begin;
     }
+    if(task->code.worker)
+        task->value = r[0];
     return 1;
 }
 
@@ -141,14 +166,14 @@ static void
 mc_run(McLane *lane)
 {
     McJob *job = lane->job;
-    unsigned int i, start;
+    unsigned int i, start, per_thread = job->tasks[0].code.worker;
     mc_lock(&job->locks[McLocks]);
     start = job->started;
     mc_unlock(&job->locks[McLocks]);
     if(!start)
         return;
     for(i=lane->number; i<job->iterations; i+=job->width){
-        if(!mc_iteration(job, i))
+        if(!mc_iteration(job, &job->tasks[per_thread ? i : 0], i))
             return;
         lane->finished++;
     }
@@ -273,6 +298,7 @@ mc_service(Thread *t, Mac8Heap *heap, unsigned char *arena, unsigned char *stack
            Word function, Word *result)
 {
     McJob *job;
+    McTask *task;
     int ok = 0;
     if(!strcmp(name, "get_global_queue")){
         if(count || queue)
@@ -287,18 +313,18 @@ mc_service(Thread *t, Mac8Heap *heap, unsigned char *arena, unsigned char *stack
         return -1;
     if(!count)
         return 1;
-    job = malloc(sizeof(*job));
+    job = mc_job(1);
     if(!job)
         return -1;
-    memset(job, 0, sizeof(*job));
-    job->context = context;
+    task = job->tasks;
+    task->context = context;
     job->iterations = count;
     job->width = count<McLanes ? count : McLanes;
-    if(mc_decode(&t->space->image, arena, function, &job->code) &&
-       out->steps<t->limit && count<=(t->limit-out->steps-1)/job->code.cost &&
-       mc_region(job, t, heap, arena, stack)){
+    if(mc_decode(&t->space->image, arena, function, &task->code) &&
+       out->steps<t->limit && count<=(t->limit-out->steps-1)/task->code.cost &&
+       mc_region(task, t, heap, arena, stack)){
         t->apply_calls++;
-        out->steps += count*job->code.cost;
+        out->steps += count*task->code.cost;
         ok = mc_team(job);
     }
     free(job);

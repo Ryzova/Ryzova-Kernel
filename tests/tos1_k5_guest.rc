@@ -47,6 +47,25 @@ grep -s 'remaining=0' receipt && grep -s 'remaining_objects=0' receipt && grep -
 ryz proc out $id >result && cmp expected result && ryz proc forget $id || exit l10threads
 echo K5_L10_OK
 
+echo TOS1-L11 OK >expected
+for(probe in badlist cycle invalid foreign inherit resident ops badop owner pending requeue opwake false retired worker blocked abandon){
+    ryz open --demand 1 sync11 $probe >result >[2]receipt || exit l11run
+    cmp expected result && grep -s 'remaining=0' receipt || exit l11leak
+    if(~ $probe owner pending){
+        grep -s 'ownerwakes=1 ' receipt || exit l11wake
+    }
+}
+echo 'L11 worker-fork owner-death recovered pages=1024 sum=524800' >expected
+ryz open --demand 16 team11 >result >[2]receipt && cmp expected result || exit l11team
+grep -s 'mtforks=1 deaths=1 walked=1 ' receipt || exit l11recovery
+id=`{ryz proc start --memory 1 --demand 1 team11}
+~ $#id 1 && ryz proc wait $id && ryz proc err $id >receipt || exit l11job
+grep -s 'charged_peak=256 ' receipt && grep -s 'mtforks=1 deaths=1 walked=1 ' receipt || exit l11fork
+grep -s 'sweeps=[1-9]' receipt && grep -s 'relieved=[1-9]' receipt || exit l11pressure
+grep -s 'remaining=0' receipt && grep -s 'remaining_objects=0' receipt && grep -s 'remaining_pins=0' receipt || exit l11release
+ryz proc out $id >result && cmp expected result && ryz proc forget $id || exit l11output
+echo K5_L11_OK
+
 echo '{"key":"සිංහල 東京🚀"}' >input
 echo 'සිංහල 東京🚀' >expected
 opts=(-console -stream 4194304 -P trace -b 16777216 -a 0x9fff881b -A 0xfffffffe -g 2:0xffffffff -g 3:0x4d1fffff)

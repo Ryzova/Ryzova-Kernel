@@ -489,7 +489,8 @@ def main():
         # admission audit and native verifier independently require all current probes.
         for key, field in [('fd_probe', 'descriptors'), ('event_probe', 'events'),
                            ('dispatch_probe', 'dispatch'), ('thread_probe', 'threads'),
-                           ('scheduler_probe', 'scheduler'), ('multicore_probe', 'multicore')]:
+                           ('scheduler_probe', 'scheduler'), ('multicore_probe', 'multicore'),
+                           ('smp_probe', 'smp')]:
             if key in receipt:
                 report[arch][field] = check_probe(lib, arch, reference, key)
                 print(f'{arch}: {key} matched two launches in one arena.')

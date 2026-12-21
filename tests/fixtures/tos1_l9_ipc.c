@@ -211,7 +211,7 @@ long app_main(long argc,char **argv)
         q=SHARED(1);
         CHECK(GOOD(p) && GOOD(q));
         CHECK(UNMAP(p,1)==-EINVAL && DISCARD(p,3)==-ENOMEM);
-        CHECK(FUTEX(p,FUTEX_CMP_REQUEUE,1,1,q,0)==-EOPNOTSUPP);
+        CHECK(FUTEX(p,FUTEX_CMP_REQUEUE,1,1,q,0)==0);
         CHECK(FUTEX(p,FUTEX_WAIT,0,ts,0,0)==-ETIMEDOUT);
         for(i=2;i<16;i++)CHECK(GOOD(SHARED(1)));
         CHECK((long)SHARED(1)==-ENOMEM && !UNMAP(q,1) && GOOD(SHARED(1)));
