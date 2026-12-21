@@ -65,7 +65,11 @@ h2isolate(void)
 	   access("#u/usb", AEXIST) == 0 || access("/dev/usb", AEXIST) == 0 ||
 	   access("/bin/rc", AEXIST) == 0 ||
 #ifdef H5_RUNTIME
+#ifdef H7_RUNTIME
+	   access("./h7worker", AEXIST) == 0 ||
+#else
 	   access("./h5worker", AEXIST) == 0 ||
+#endif
 #else
 	   access("./h2lab", AEXIST) == 0 ||
 #endif

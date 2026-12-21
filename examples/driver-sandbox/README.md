@@ -12,6 +12,8 @@ The [H5 runtime](h5/README.md) runs bounded event transformations in isolated
 workers and tests explicit restart and emulated USB input.
 The [H6 USB broker](h6/README.md) selects a boot HID profile by descriptor
 and checks device, package and module approvals for one emulated device.
+The [H7 report engine](h7/README.md) interprets supported HID layouts in a
+separate worker and tests report-mode input on that same guest.
 
 This example tests whether two device models can share one decoder, while
 separate workers limit the effect of a bad report or a failed decoder. It
