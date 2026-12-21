@@ -80,6 +80,9 @@ class Composite:
     def connect(self):
         # usbredir version, endpoint sizes, stream fields and wide IDs/lengths.
         self.send(0, struct.pack("<64sI", b"Ryzova H8 fixture", 0x73))
+        self.announce()
+
+    def announce(self):
         self.send(4, struct.pack("<I32s32s32s32s", 3, bytes([0, 1, 2]), bytes([255, 3, 3]),
                                  bytes([0, 1, 1]), bytes([0, 1, 2])))
         types = bytearray([255] * 32)
@@ -191,11 +194,11 @@ def stages():
         ("cat /dev/usb/ep6.1/ctl /dev/usb/ep6.2/ctl /dev/usb/ep6.3/ctl; ps | grep h[2345678]", [])]
 
 
-def attach(request, qmp, fixture):
+def attach(request, qmp, fixture, name="h8", port="5"):
     addr = {"type": "inet", "data": {"host": "127.0.0.1", "port": str(fixture.port)}}
-    request(qmp, "chardev-add", id="h8char",
+    request(qmp, "chardev-add", id=name+"char",
             backend={"type": "socket", "data": {"addr": addr, "server": False}})
-    request(qmp, "device_add", driver="usb-redir", id="h8dev", chardev="h8char", bus="h2usb.0", port="5")
+    request(qmp, "device_add", driver="usb-redir", id=name+"dev", chardev=name+"char", bus="h2usb.0", port=port)
 
 
 def verify(fixture, sections):

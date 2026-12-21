@@ -30,6 +30,7 @@ check:V: h2lab
 	./h2lab keyboard 0200040500000000
 
 clean:V:
+	rm -f h9usb h9main.$O h9native.$O h9watch.$O h9port.$O h9broker.$O h9usb.$O
 	rm -f h8usb h8usb.$O h8config.$O h8broker.$O
 	rm -f h7lab h7worker h7usb h7main.$O h7lab.$O h7child.$O h7worker.$O h7layout.$O h7session.$O h7usbmain.$O h7usb.$O
 	rm -f h6usb h6class.$O h6usb.$O
@@ -256,3 +257,30 @@ h8usb.$O: $H8/usb.c $H8HEADERS qemu.h $USB/usb.h
 
 h8usb: h7worker $H8USB $H5COMMON
 	$LD -o $target $H8USB $H5COMMON
+
+# H9 holds one control channel across terminal requests. Same H7 child.
+H9=../h9
+H9FLAGS=$H8FLAGS -DH9_RUNTIME -DH9_NATIVE
+H9HEADERS=$H9/h9.h $H8HEADERS
+H9USB=h9main.$O h9watch.$O h9port.$O h9native.$O h9broker.$O h9usb.$O h8config.$O h7session.$O h6class.$O qemumouse.$O dev.$O dump.$O parse.$O
+
+h9main.$O: native.c $H9HEADERS
+	$CC $H9FLAGS -DH2_QEMU -o $target native.c
+
+h9watch.$O: $H9/watch.c $H9HEADERS
+	$CC $H9FLAGS -o $target $H9/watch.c
+
+h9port.$O: $H9/port.c $H9HEADERS
+	$CC $H9FLAGS -o $target $H9/port.c
+
+h9native.$O: $H9/native.c $H9HEADERS
+	$CC $H9FLAGS -o $target $H9/native.c
+
+h9broker.$O: $H8/broker.c $H9HEADERS
+	$CC $H9FLAGS -o $target $H8/broker.c
+
+h9usb.$O: $H8/usb.c $H9HEADERS qemu.h $USB/usb.h
+	$CC $H9FLAGS -o $target $H8/usb.c
+
+h9usb: h7worker $H9USB $H5COMMON
+	$LD -o $target $H9USB $H5COMMON

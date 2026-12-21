@@ -5,6 +5,9 @@
 #include "usb.h"
 #include "h8.h"
 #include "qemu.h"
+#ifdef H9_RUNTIME
+#include "../h9/h9.h"
+#endif
 
 static Dev *device;
 
@@ -42,8 +45,13 @@ h8snapshot(H8Device *dev)
 	if(usbcmd(device, type, Rgetdesc, Ddev<<8, 0, info, sizeof info) != H6Device)
 		return 0;
 	n = usbcmd(device, type, Rgetdesc, Dconf<<8, 0, config, sizeof config);
-	return n > 0 && usbcmd(device, type, Rgetconf, 0, 0, &active, 1) == 1 &&
-		h8parse(dev, device->id, info, H6Device, config, n, active);
+	if(n <= 0 || usbcmd(device, type, Rgetconf, 0, 0, &active, 1) != 1)
+		return 0;
+#ifdef H9_RUNTIME
+	return h9parse(dev, device->id, info, H6Device, config, n, active);
+#else
+	return h8parse(dev, device->id, info, H6Device, config, n, active);
+#endif
 }
 
 int

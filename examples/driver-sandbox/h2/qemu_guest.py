@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Build pc64 and verify H2 through H8 in disposable AMD64 guests."""
+"""Build pc64 and verify H2 through H9 in disposable AMD64 guests."""
 import argparse
 import functools
 import gzip
@@ -43,7 +43,8 @@ def archive(dest, paths):
     return sha(dest)
 
 
-def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False):
+def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=False):
+    h8 = h8 or h9
     h7 = h7 or h8
     h6 = h6 or h7
     h5 = h5 or h6
@@ -70,6 +71,8 @@ def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False):
         inputs.extend(str(p.relative_to(ROOT)) for p in ROOT.glob(LAB + "/h7/*.[ch]"))
     if h8:
         inputs.extend(str(p.relative_to(ROOT)) for p in ROOT.glob(LAB + "/h8/*.[ch]"))
+    if h9:
+        inputs.extend(str(p.relative_to(ROOT)) for p in ROOT.glob(LAB + "/h9/*.[ch]"))
     return kernel, archive(web / "h2.tgz", sorted(inputs))
 
 
@@ -103,7 +106,7 @@ def reconnect(stream):
     request(stream, "human-monitor-command", **{"command-line": "mouse_set %d" % index})
 
 
-def session(disk, output, label, stages, timeout=180, composite=None):
+def session(disk, output, label, stages, timeout=180, composite=None, manager=None):
     """Use serial stdio and a host-loopback monitor for generated motion."""
     with socket.socket() as listener, (output / (label + ".log")).open("wb") as trace, \
             (output / (label + "-qemu.log")).open("wb") as log:
@@ -125,7 +128,7 @@ def session(disk, output, label, stages, timeout=180, composite=None):
         log.flush()
         guest = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
                                  bufsize=0)
-        fixture = None
+        fixture = managed = None
         end = time.monotonic() + timeout
         data = bytearray()
 
@@ -178,7 +181,11 @@ def session(disk, output, label, stages, timeout=180, composite=None):
                     for off in range(0, len(line), 8):
                         guest.stdin.write(line[off:off + 8])
                         time.sleep(0.03)
-                    if action in ("h8-solo", "h8-pair", "h8-held", "h8-reverse"):
+                    if action in ("h9-watch", "h9-single"):
+                        if action == "h9-watch":
+                            managed = manager.Device()
+                        manager.exercise(action, request, qmp, wait, data, guest.stdin, start, marker, move, managed)
+                    elif action in ("h8-solo", "h8-pair", "h8-held", "h8-reverse"):
                         wait(rb"^(?:H8_READY workers=[12] protocol=report|" + marker + rb")\r?\n", start)
                         if b"H8_READY workers=" not in data[start:]:
                             raise RuntimeError("H8 acquisition failed")
@@ -255,7 +262,8 @@ def session(disk, output, label, stages, timeout=180, composite=None):
                     sections.append(section)
                     wait(rb"^(?:term%|ryz\[[^\]]+\]>) ", done)
                 if fixture:
-                    composite.verify(fixture, sections[-len(composite.stages()):])
+                    prior = sections[:-len(manager.stages())] if manager else sections
+                    composite.verify(fixture, prior[-len(composite.stages()):])
                 return sections
         finally:
             guest.terminate()
@@ -266,8 +274,12 @@ def session(disk, output, label, stages, timeout=180, composite=None):
                 guest.wait()
             guest.stdin.close()
             guest.stdout.close()
-            if fixture:
-                fixture.close()
+            try:
+                if managed:
+                    managed.close()
+            finally:
+                if fixture:
+                    fixture.close()
 
 
 def overlay(path, base, fmt="qcow2"):
@@ -416,7 +428,8 @@ def h7tests():
         ("cat /dev/usb/ep3.1/ctl /dev/usb/ep4.1/ctl; ps | grep h[234567]", [])]
 
 
-def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False):
+def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=False):
+    h8 = h8 or h9
     h7 = h7 or h8
     h6 = h6 or h7
     h5 = h5 or h6
@@ -493,6 +506,12 @@ def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=Fa
         import peripheral as composite
         extra.append(("mk h8usb && ! ./h8usb scan 6 && echo H8_NORMAL_DENIED; sha1sum -2 256 h8usb",
                       ["H8_DENIED dedicated USB guest and numeric address required", "H8_NORMAL_DENIED"]))
+    manager = None
+    if h9:
+        sys.path.insert(0, str(ROOT / LAB / "h9"))
+        import recovery as manager
+        extra.append(("mk h9usb && ! ./h9usb watch 1 2 && echo H9_NORMAL_DENIED; sha1sum -2 256 h9usb",
+                      ["H9_DENIED use watch HUB PORT in dedicated USB guest", "H9_NORMAL_DENIED"]))
     normal = session(overlay(work / "normal.qcow2", kernel), output, "native", [
         IDENTITY, *setup,
         ("mk clean && mk check && echo H2_CHECK_OK; sha1sum -2 256 h2lab",
@@ -508,6 +527,7 @@ def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=Fa
     class_tests = h6tests() if h6 else []
     report_tests = h7tests() if h7 else []
     composite_tests = composite.stages() if h8 else []
+    watch_tests = manager.stages() if h9 else []
     usb = session(overlay(work / "mouse.qcow2", raw, "raw"), output, "usb", [
         IDENTITY,
         ("bind -a '#u' /dev && mkdir -p -m 700 '#σc/usb' && nusb/usbd && sleep 3; cat /dev/usb/ctl", []),
@@ -522,9 +542,18 @@ def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=Fa
         ("sleep 4; cat /dev/usb/ctl", [], "reconnect"),
         ("./h2usb qemu-mouse 4", ["H2_USB_READY", "H2_USB_EVENT buttons=0 dx=-7 dy=6", "H2_USB_CLOSED"], (-7, 6)),
         idle] + (h3tests() if h3 else []) + registry_tests + module_tests + class_tests + report_tests +
-        composite_tests, timeout=300 if h8 else 180, composite=composite)
+        composite_tests + watch_tests, timeout=360 if h9 else 300 if h8 else 180, composite=composite, manager=manager)
     more = {}
     all_usb = usb
+    if h9:
+        watch = usb[-len(watch_tests):]
+        manager.verify(watch)
+        if file_hash(watch[0], "h9usb") != file_hash(normal[-1], "h9usb"):
+            raise ValueError("H9 native/USB binaries disagree")
+        more.update(usb_h9usb=file_hash(watch[0], "h9usb"), h9_port=2, h9_generations=3,
+                    h9_stale_denied=True, h9_interrupt_disconnect=True)
+        normal = normal[:-1]
+        usb = usb[:-len(watch_tests)]
     if h8:
         built = usb[-len(composite_tests)]
         if (file_hash(built, "h8usb") != file_hash(normal[-1], "h8usb") or
@@ -604,6 +633,7 @@ def main():
     parser.add_argument("--h6", action="store_true", help="include H3–H5 and descriptor class checks")
     parser.add_argument("--h7", action="store_true", help="include H3–H6 and HID report protocol checks")
     parser.add_argument("--h8", action="store_true", help="include H3–H7 and a synthetic USB composite via usb-redir")
+    parser.add_argument("--h9", action="store_true", help="include H3–H8 and same-port hotplug recovery")
     parser.add_argument("image", type=Path, help="pinned 9front-11952.amd64.qcow2.gz")
     parser.add_argument("output", type=Path, help="fresh directory for evidence")
     args = parser.parse_args()
@@ -614,19 +644,21 @@ def main():
         work = Path(folder)
         web = work / "web"
         web.mkdir()
-        inputs = prepare(web, args.h3, args.h4, args.h5, args.h6, args.h7, args.h8)
+        inputs = prepare(web, args.h3, args.h4, args.h5, args.h6, args.h7, args.h8, args.h9)
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(web))
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
                 result = verify(args.image, args.output, work, f"http://10.0.2.2:{server.server_port}",
-                                inputs, args.h3, args.h4, args.h5, args.h6, args.h7, args.h8)
+                                inputs, args.h3, args.h4, args.h5, args.h6, args.h7, args.h8, args.h9)
             finally:
                 server.shutdown()
     summary = json.dumps(result, indent=2) + "\n"
     (args.output / "summary.json").write_text(summary)
     suites = "H2/H3/H4/H5" if args.h5 else "H2/H3/H4" if args.h4 else "H2/H3" if args.h3 else "H2"
-    if args.h8:
+    if args.h9:
+        suites = "H2/H3/H4/H5/H6/H7/H8/H9"
+    elif args.h8:
         suites = "H2/H3/H4/H5/H6/H7/H8"
     elif args.h7:
         suites = "H2/H3/H4/H5/H6/H7"

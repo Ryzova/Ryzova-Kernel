@@ -36,7 +36,7 @@ binding(char *out, H8Interface *f, unsigned char *report)
 }
 
 static int
-inspect(void)
+inspect(H8Review *review)
 {
 	H7Session worker;
 	H5Program pass = {{1, Pointer, 2, 1, H5Pass}};
@@ -45,6 +45,8 @@ inspect(void)
 	H8Interface *f;
 	int i, kind;
 
+	if(review)
+		strcpy(review->device, dev.token);
 	print("H8_DEVICE %s\n", dev.token);
 	for(i = 0; i < dev.count; i++){
 		f = &dev.iface[i];
@@ -61,6 +63,8 @@ inspect(void)
 		   !h7close(&worker))
 			return 0;
 		binding(bind, f, report);
+		if(review)
+			strcpy(review->binding[i], bind);
 		print("H8_SCAN interface=%d endpoint=%d bytes=%d id=%d package=%s\n",
 			i, (int)f->port.endpoint&15, worker.length, worker.id,
 			h4choice(h4pick(&registry, &f->port.key)));
@@ -222,10 +226,48 @@ publish(int count)
 	}
 }
 
+/* A nonzero ID opens a one-shot H8 session. Zero uses H9's pinned
+ * control channel. Neither path holds the package lock between requests. */
+int
+h8request(int id, int count, char *token, char **args, H8Review *review)
+{
+	int ok;
+
+	if(count < 0 || count > H8Max || (count && (!token || !args)))
+		return 0;
+	if(review)
+		memset(review, 0, sizeof *review);
+	if(!h4lock(&registry)){
+		print("H8_DENIED registry\n");
+		return 0;
+	}
+	ok = 0;
+	memset(routes, 0, sizeof routes);
+	if((id && !h8connect(id)) || !h8snapshot(&dev))
+		print("H8_DENIED composite configuration\n");
+	else if(!count)
+		ok = inspect(review);
+	else if(strcmp(dev.token, token) || !approve(count, args))
+		print("H8_DENIED approval\n");
+	else{
+		ok = sample(count);
+		if(!releaseall(count))
+			ok = 0;
+	}
+	if(id)
+		h8disconnect();
+	if(!h4unlock() || !ok)
+		return 0;
+	if(count)
+		publish(count);
+	return 1;
+}
+
+#ifndef H9_RUNTIME
 int
 h3main(int argc, char **argv)
 {
-	int scan, count, id, ok;
+	int scan, count, id;
 
 	scan = argc == 3 && !strcmp(argv[1], "scan");
 	if(!scan && (argc < 8 || argc > 4+4*H8Max || (argc-4)%4 || strcmp(argv[1], "run"))){
@@ -238,26 +280,8 @@ h3main(int argc, char **argv)
 		print("H8_DENIED dedicated USB guest and numeric address required\n");
 		return 0;
 	}
-	if(!h4lock(&registry)){
-		print("H8_DENIED registry\n");
-		return 0;
-	}
-	ok = 0;
-	if(!h8connect(id) || !h8snapshot(&dev))
-		print("H8_DENIED composite configuration\n");
-	else if(scan)
-		ok = inspect();
-	else if(strcmp(dev.token, argv[3]) || !approve(count, argv+4))
-		print("H8_DENIED approval\n");
-	else{
-		ok = sample(count);
-		if(!releaseall(count))
-			ok = 0;
-	}
-	h8disconnect();
-	if(!h4unlock() || !ok)
-		return 0;
-	if(!scan)
-		publish(count);
-	return 1;
+	if(scan)
+		return h8request(id, 0, 0, 0, 0);
+	return h8request(id, count, argv[3], argv+4, 0);
 }
+#endif

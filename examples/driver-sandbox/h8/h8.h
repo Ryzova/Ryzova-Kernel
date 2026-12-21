@@ -25,6 +25,14 @@ struct H8Device {
 	char token[H8Token];
 };
 
+/* H9 keeps this snapshot only for the lifetime of an open control channel. */
+typedef struct H8Review H8Review;
+struct H8Review {
+	char device[H8Token];
+	char binding[H8Max][H8Binding];
+};
+
+int h8request(int, int, char*, char**, H8Review*);
 int h8parse(H8Device*, int, unsigned char*, int, unsigned char*, int, int);
 
 /* One control channel per invocation. Only the broker links USB I/O. */
