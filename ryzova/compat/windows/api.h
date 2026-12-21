@@ -21,6 +21,9 @@
 #define CW_MAX_BATCHES 8U
 #define CW_MAX_SLICES 8U
 #define CW_SLICE_IO 65536U
+/* Separate opt-in policy for a single, input-driven record processor. */
+#define CW_RECORD_SLICES 12U
+#define CW_RECORD_PROGRESS (256U*1024U)
 #define CW_STDIN_HANDLE UINT64_C(0x10000)
 #define CW_STDIN_CLOSED 4U
 #define CW_HEAP_LIMIT (1024U*1024U)
@@ -72,14 +75,14 @@ typedef struct CwCrtStream {
     uint32_t mode,start,end,eof,error;
     unsigned char buffer[512];
 } CwCrtStream;
-/* One slot per possible live MiB-sized allocation. Only the bytes behind
+/* Up to eight live pool allocations. Only the bytes behind
    data are guest-accessible. The live stream owns the pool across slices. */
 typedef struct CwCrtSlot {
     CwCrtBlock block;
     unsigned char *data;
 } CwCrtSlot;
 typedef struct CwCrtPool {
-    uint32_t limit,live,charged,count;
+    uint32_t limit,live,charged,count,large_records;
     CwCrtSlot slots[CW_CRT_POOL_MAX_MIB];
 } CwCrtPool;
 /* Private launch state. In live mode data holds only the current read.
@@ -148,6 +151,8 @@ uint32_t cw_stream_limit(const char *);
 const char *cw_stream_stdio(CwMachine *,uint32_t);
 /* Reserve bytes before running. Close on every stop before freeing stdin. */
 int cw_crt_pool_open(CwMachine *,uint32_t);
+uint32_t cw_record_pool_bytes(uint32_t);
+int cw_crt_record_open(CwMachine *);
 void cw_crt_pool_close(CwServices *);
 unsigned char *cw_crt_pool_memory(CwServices *,uint64_t,size_t,unsigned int);
 int cw_stdin_fill(CwStdin *,uint32_t);

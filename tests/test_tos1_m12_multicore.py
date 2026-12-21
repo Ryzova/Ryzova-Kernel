@@ -411,9 +411,10 @@ class Multicore(m1.BundleFixture):
 @unittest.skipUnless(sys.platform.startswith('linux'), 'requires GNU linker wrapping')
 class HostWorkers(m1.BundleFixture):
     xml_flags = ('-lexpat', '-pthread', m1.ROOT/'tests/test_tos1_m12_team.c',
-                 '-Wl,--wrap=pthread_create,--wrap=pthread_join,--wrap=pthread_mutex_lock')
+                 '-Wl,--wrap=pthread_create,--wrap=pthread_join,--wrap=pthread_detach,'
+                 '--wrap=pthread_mutex_lock')
 
-    def run_team(self, fail):
+    def run_team(self, fail, fail_join=0):
         p = Job()
         p.mapping()
         p.apply(32)
@@ -421,7 +422,7 @@ class HostWorkers(m1.BundleFixture):
         p.leaf()
         self.exe.write_bytes(p.image())
         return subprocess.run([self.runner, '--stdin', self.exe, '--', 'team'], input=b'',
-                              env=dict(os.environ, M12_FAIL_CREATE=str(fail)),
+                              env=dict(os.environ, M12_FAIL_CREATE=str(fail), M12_FAIL_JOIN=str(fail_join)),
                               capture_output=True, timeout=10)
 
     def test_four_interpreters_rendezvous_in_shared_memory_path(self):
@@ -434,3 +435,11 @@ class HostWorkers(m1.BundleFixture):
             run = self.run_team(fail)
             self.assertEqual((run.returncode, run.stdout), (125, b''))
             self.assertIn(f'attempts={fail} joined={fail-1} participants=0\n'.encode(), run.stderr)
+
+    def test_failed_join_detaches_only_that_worker_after_all_lanes_finish(self):
+        for position in (1, 2, 3):
+            with self.subTest(position=position):
+                run = self.run_team(0, fail_join=position)
+                self.assertEqual((run.returncode, run.stdout), (125, b''))
+                self.assertTrue(run.stderr.endswith(b'attempts=3 joined=2 participants=4\n'
+                                                    b'finished=4 detached=1\n'), run.stderr)

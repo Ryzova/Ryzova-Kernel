@@ -77,8 +77,9 @@ python3 -B -m unittest discover -s tests -p 'test_tos1_m*.py' -v
 
 The tests generate Intel and ARM64 Mach-O programs. The Linux link-time
 tests make all four participants rendezvous inside the shared-memory path
-and inject failure at each worker creation. They use a test-only wrapper.
-Other hosts skip those two GNU linker tests.
+and inject failure at each worker creation and join. They check that a
+failed join detaches only the affected worker after all lanes finish.
+Other hosts skip these three GNU linker tests.
 
 The existing Compact macOS M8 workflow builds and runs
 `scripts/compact_macos_m8_multicore.c` on both reference Macs. The CLI

@@ -18,6 +18,8 @@ on:
       - 'tests/test_compact_windows_w9_tos1_pool.py'
       - 'tests/fixtures/windows_w10_tos1_*'
       - 'tests/test_compact_windows_w10_tos1_console.py'
+      - 'tests/fixtures/windows_w11_tos1_*'
+      - 'tests/test_compact_windows_w11_tos1_records.py'
       - 'tests/fixtures/windows_w3_tos1_echo.py'
       - 'tests/test_compact_windows_w4_tos1_stdin.py'
       - 'scripts/compact_windows_w7_jq.py'
@@ -78,3 +80,8 @@ jobs:
         run: python -m unittest discover -s tests -p test_compact_windows_w10_tos1_console.py -v
       - name: Compare TOS1-W10 console output with Windows jq on redirected pipes
         run: python tests/fixtures/windows_w10_tos1_terminal.py --pinned
+      - name: Exercise TOS1-W11 input progress, quota rejection and CRT growth
+        if: runner.os == 'Linux'
+        run: python -m unittest discover -s tests -p test_compact_windows_w11_tos1_records.py -v
+      - name: Compare TOS1-W11 Windows jq at the full 4 MiB input and output limits
+        run: python tests/fixtures/windows_w11_tos1_records.py --pinned

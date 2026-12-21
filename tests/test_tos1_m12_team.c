@@ -13,12 +13,14 @@
 static pthread_mutex_t *gate;
 static pthread_barrier_t barrier;
 static _Thread_local int entered;
-static atomic_uint participants;
-static int fail, attempts, joined;
+static atomic_uint participants, finished;
+static int fail, attempts, joined, fail_join, joins, detached;
+static pthread_t missed;
 
 int __real_pthread_mutex_lock(pthread_mutex_t *);
 int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
 int __real_pthread_join(pthread_t, void **);
+int __real_pthread_detach(pthread_t);
 
 int
 __wrap_pthread_mutex_lock(pthread_mutex_t *mutex)
@@ -29,6 +31,8 @@ __wrap_pthread_mutex_lock(pthread_mutex_t *mutex)
         gate = mutex;
         assert(getenv("M12_FAIL_CREATE"));
         fail = atoi(getenv("M12_FAIL_CREATE"));
+        if(getenv("M12_FAIL_JOIN"))
+            fail_join = atoi(getenv("M12_FAIL_JOIN"));
         assert(!pthread_barrier_init(&barrier, 0, 4));
         alarm(6);
     }
@@ -37,6 +41,10 @@ __wrap_pthread_mutex_lock(pthread_mutex_t *mutex)
         atomic_fetch_add(&participants, 1);
         if(!fail)
             pthread_barrier_wait(&barrier);
+    }else if(mutex==gate && entered==1){
+        /* First return to the gate after the last shared-data access. */
+        entered = 2;
+        atomic_fetch_add(&finished, 1);
     }
     return __real_pthread_mutex_lock(mutex);
 }
@@ -52,10 +60,27 @@ __wrap_pthread_create(pthread_t *id, const pthread_attr_t *attr, void *(*fn)(voi
 int
 __wrap_pthread_join(pthread_t id, void **value)
 {
-    int result = __real_pthread_join(id, value);
+    int result;
+    if(fail_join){
+        assert(atomic_load(&finished)==4);
+        if(++joins==fail_join){
+            missed = id;
+            return EINVAL;
+        }
+    }
+    result = __real_pthread_join(id, value);
     if(!result)
         joined++;
     return result;
+}
+
+int
+__wrap_pthread_detach(pthread_t id)
+{
+    assert(fail_join && joins==fail_join && !detached && pthread_equal(id, missed));
+    assert(!__real_pthread_detach(id));
+    detached++;
+    return 0;
 }
 
 __attribute__((destructor)) static void
@@ -66,5 +91,7 @@ receipt(void)
         assert(!pthread_barrier_destroy(&barrier));
         fprintf(stderr, "attempts=%d joined=%d participants=%u\n",
                 attempts, joined, atomic_load(&participants));
+        if(fail_join)
+            fprintf(stderr, "finished=%u detached=%d\n", atomic_load(&finished), detached);
     }
 }
