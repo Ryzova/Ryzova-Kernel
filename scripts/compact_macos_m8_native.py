@@ -139,11 +139,17 @@ def stream_receipt(run, hashes):
                 reply_before_eof=list(TARGETS), recovery=True)
 
 
+BATCH = b'Worker-A\nWorker-B\nWorker-C\n'
+
+
 def probe_checks(commands, markers, output, url, key, probes):
     name, tag, label, payload = PROBES[key]
     path = f'/tmp/{tag}-input'
     (output/f'{tag}-input').write_bytes(payload)
     commands.append(f'hget {url}/{tag}-input >{path} && sha1sum -2 256 {path}')
+    if key=='scheduler_probe':
+        (output/f'{tag}-batch').write_bytes(BATCH)
+        commands.append(f'hget {url}/{tag}-batch >/tmp/{tag}-batch && sha1sum -2 256 /tmp/{tag}-batch')
     for arch in probes:
         image = f'/tmp/{tag}-{arch}'
         commands.append(f'hget {url}/{tag}-{arch} >{image} && sha1sum -2 256 {image}')
@@ -152,6 +158,13 @@ def probe_checks(commands, markers, output, url, key, probes):
             marker = f'{label}_OK_{arch}_{mode}'
             markers[len(commands)] = marker
             launch = f'$m --{mode} {image} -- {name} <{path} >{prefix}.out >[2]{prefix}.err'
+            commands.append(f'if({launch}) echo {marker}; if not cat {prefix}.err')
+            commands.append(f'sha1sum -2 256 {prefix}.out {prefix}.err')
+        if key=='scheduler_probe':
+            prefix = f'{image}-batch'
+            marker = f'{label}_OK_{arch}_batch'
+            markers[len(commands)] = marker
+            launch = f'$m --parallel 2 --stdin {image} -- {name} </tmp/{tag}-batch >{prefix}.out >[2]{prefix}.err'
             commands.append(f'if({launch}) echo {marker}; if not cat {prefix}.err')
             commands.append(f'sha1sum -2 256 {prefix}.out {prefix}.err')
 
@@ -171,7 +184,19 @@ def probe_receipt(run, key, probes):
                 digest = hashlib.sha256(bytes.fromhex(evidence['std'+stream+'_hex'])).hexdigest()
                 if digest_line(run, f'{image}-{mode}.{stream}')!=digest:
                     raise ValueError(f'{arch}: {key} {mode}.{stream} differs')
-    return dict(architectures=probes, modes=['stdin', 'stream'], input_hex=payload.hex())
+    result = dict(architectures=probes, modes=['stdin', 'stream'], input_hex=payload.hex())
+    if key=='scheduler_probe':
+        digest = hashlib.sha256(BATCH).hexdigest()
+        if digest_line(run, f'/tmp/{tag}-batch')!=digest:
+            raise ValueError('native scheduler batch input differs')
+        for arch in probes:
+            prefix = f'/tmp/{tag}-{arch}-batch'
+            if (run.splitlines().count(f'{label}_OK_{arch}_batch'.encode())!=1 or
+                    digest_line(run, prefix+'.out')!=digest or
+                    digest_line(run, prefix+'.err')!=hashlib.sha256(b'').hexdigest()):
+                raise ValueError(f'{arch}: parallel record output or status differs')
+        result['batch'] = dict(workers=2, records=3, sha256=digest)
+    return result
 
 
 def qualify_guest_commit(image, output, binaries, url, setup, program, runner_sha, resource):

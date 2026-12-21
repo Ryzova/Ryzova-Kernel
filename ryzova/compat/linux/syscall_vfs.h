@@ -168,6 +168,7 @@ static int vfs_slot(RyzLinuxWorld *w)
     }
     return -28;
 }
+#include "syscall_memfd.h"
 static int vfs_create(RyzLinuxProcess *p,char *path,int directory,unsigned int mode)
 {
     char *name;int parent,slot;RyzVnode *node;
@@ -179,14 +180,16 @@ static int vfs_create(RyzLinuxProcess *p,char *path,int directory,unsigned int m
     node->permissions=mode & ~p->file_umask & 0777;node->inode=p->world->next_inode++;
     memcpy(node->name,name,strlen(name)+1);return slot;
 }
-static int64_t vfs_write(RyzLinuxProcess *p,uint64_t fd,uint64_t address,uint64_t count)
+static int64_t vfs_write_at(RyzLinuxProcess *p,uint64_t fd,uint64_t address,uint64_t count,uint64_t at,int positioned)
 {
     RyzLinuxFD *f=&p->fds[fd];RyzVnode *node=RYZ_VFS_NODE(p->world,f->vnode);
-    unsigned char *bytes;size_t at=f->append?node->size:f->offset;
+    unsigned char *bytes;
+    if(f->append && positioned!=2)at=node->size;
     if(node->directory)return -21;
     if(f->mode==0)return -9;
     if(count>RYZ_LINUX_IO_MAX)return -22;
     if(!buffer(p,address,(size_t)count,0,&bytes))return -14;
+    if(sealed_write(node,at,count))return -1;
     if(at>RYZ_LINUX_FILE_MAX || count>RYZ_LINUX_FILE_MAX-at)return -28;
     if(count){
         if(at>node->size)memset(node->bytes+node->size,0,at-node->size);
@@ -194,7 +197,12 @@ static int64_t vfs_write(RyzLinuxProcess *p,uint64_t fd,uint64_t address,uint64_
         if(at+count>node->size)node->size=at+(size_t)count;
         vfs_stamp(p,node,1);
     }
-    set_offset(p,fd,at+(size_t)count);return (int64_t)count;
+    if(!positioned)set_offset(p,fd,(size_t)(at+count));
+    return (int64_t)count;
+}
+static int64_t vfs_write(RyzLinuxProcess *p,uint64_t fd,uint64_t address,uint64_t count)
+{
+    return vfs_write_at(p,fd,address,count,p->fds[fd].offset,0);
 }
 static int64_t vfs_stat(RyzLinuxProcess *p,unsigned int index,uint64_t destination)
 {
@@ -260,6 +268,8 @@ static int64_t vfs_dispatch(RyzLinuxProcess *p,const RyzLinuxRegs *r,int *handle
     char path[RYZ_NS_PATH_MAX],other[RYZ_NS_PATH_MAX],*name;int code,index,trailing,parent,target,slot,follow=1;
     unsigned int i,id;RyzLinuxFD *f=NULL;RyzVnode *node;unsigned char *bytes;
     *handled=1;vfs_init(p->world);
+    if(nr==319)return memfd_create_guest(p,r);
+    if(nr==72 && (r->rsi==1033 || r->rsi==1034))return memfd_seal(p,r);
     if(nr==86 || nr==265)return vfs_link(p,r);
     if(nr==228 || nr==229 || nr==201){
         uint64_t now;
@@ -306,19 +316,23 @@ static int64_t vfs_dispatch(RyzLinuxProcess *p,const RyzLinuxRegs *r,int *handle
         memcpy(bytes,path,strlen(path)+1);return (int64_t)strlen(path)+1;
     }
     if(fd<RYZ_LINUX_FD_MAX && p->fds[fd].open && p->fds[fd].node==RYZ_NS_VFS)f=&p->fds[fd];
-    if(nr==0 || nr==1 || nr==5 || nr==8 || nr==74 || nr==75 || nr==77 || nr==81 || nr==91 || nr==217){
+    if(nr==0 || nr==1 || nr==17 || nr==18 || nr==5 || nr==8 || nr==74 || nr==75 || nr==77 || nr==81 || nr==91 || nr==217){
         if(!f){*handled=0;return 0;}
         node=RYZ_VFS_NODE(p->world,f->vnode);
+        if((nr==17 || nr==18) && (r->r10>>63))return -22;
+        if(nr==18)return vfs_write_at(p,fd,r->rsi,r->rdx,r->r10,1);
         if(nr==1)return vfs_write(p,fd,r->rsi,r->rdx);
-        if(nr==0){
+        if(nr==0 || nr==17){
+            uint64_t at=nr==17?r->r10:f->offset;
             size_t n;
             if(node->directory)return -21;
             if(f->mode==1)return -9;
             if(r->rdx>RYZ_LINUX_IO_MAX)return -22;
             if(!buffer(p,r->rsi,(size_t)r->rdx,1,&bytes))return -14;
-            n=f->offset>=node->size?0:node->size-f->offset;if(n>r->rdx)n=(size_t)r->rdx;
-            if(n)memcpy(bytes,node->bytes+f->offset,n);
-            set_offset(p,fd,f->offset+n);return (int64_t)n;
+            n=at>=node->size?0:node->size-(size_t)at;if(n>r->rdx)n=(size_t)r->rdx;
+            if(n)memcpy(bytes,node->bytes+(size_t)at,n);
+            if(nr==0)set_offset(p,fd,f->offset+n);
+            return (int64_t)n;
         }
         if(nr==5)return vfs_stat(p,f->vnode,r->rsi);
         if(nr==217)return vfs_getdents(p,fd,r->rsi,r->rdx);
@@ -328,6 +342,8 @@ static int64_t vfs_dispatch(RyzLinuxProcess *p,const RyzLinuxRegs *r,int *handle
         if(nr==77){
             if(node->directory)return -21;
             if(f->mode==0)return -22;
+            if((r->rsi>node->size && (node->seals&RYZ_SEAL_GROW)) ||
+               (r->rsi<node->size && (node->seals&RYZ_SEAL_SHRINK)))return -1;
             if(r->rsi>RYZ_LINUX_FILE_MAX)return -27;
             if(r->rsi>node->size)memset(node->bytes+node->size,0,(size_t)r->rsi-node->size);
             if(r->rsi<node->size)memset(node->bytes+(size_t)r->rsi,0,RYZ_LINUX_FILE_MAX-(size_t)r->rsi);

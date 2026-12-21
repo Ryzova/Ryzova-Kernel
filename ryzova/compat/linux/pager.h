@@ -30,6 +30,7 @@ ryz_pg_clone(PgSpace *dst,PgSpace *src)
     unsigned i;
     if(dst==src || !src->table || src->demand)return 0;
     *dst=*src;
+    dst->resident=0;
     dst->table=malloc(src->buckets*sizeof *dst->table);
     if(!dst->table)return 0;
     memset(dst->table,0,src->buckets*sizeof *dst->table);
@@ -41,6 +42,7 @@ ryz_pg_clone(PgSpace *dst,PgSpace *src)
             q->frame->refs++;
             q->next=dst->table[i];
             dst->table[i]=q;
+            dst->resident++;
         }
     }
     return 1;

@@ -41,6 +41,9 @@ No changes to shared shell routing, graphics, image admission or file grants.
   actual wake time depends on scheduling. There is no real-time guarantee.
   Native live streams can report buffered bytes and known EOF. Unknown
   external readiness returns ENOTSUP if there is no deliverable event.
+  Aliases share a single sample per scan even on callback failure.
+  The next scan obtains a fresh sample. An interrupted wait returns EINTR
+  without consuming a pending one-shot registration.
 - A zero timespec polls. Up to one second per wait, with two seconds of
   charged sleep per invocation across both queues. Wakeups charge at least
   one millisecond, up to the requested delay. Exhaustion returns EAGAIN.
@@ -72,7 +75,8 @@ done
 ```
 
 The focused suite uses generated AMD64 Mach-O programs, including a live
-handshake before input EOF. Run it alone with
+handshake before input EOF. Callback tests also check consistent readiness
+across aliases, wakeup masks and interrupted waits. Run it alone with
 `python3 -B -m unittest discover -s tests -p test_tos1_m8_kqueue.py -v`.
 
 The Apple Clang [probe](../scripts/compact_macos_m8_event.c) checks all four

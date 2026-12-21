@@ -3,10 +3,11 @@
 #include "api.h"
 #include "files.h"
 #ifndef CW_PLAN9
+#include <stdlib.h>
 #include <string.h>
 #endif
 #define CRT_LIMIT 65536U
-int cw_crt_export(unsigned int id) { return (id>=CW_MEMCPY && id<=CW_ERRNO) || (id>=CW_CRT_INVALID_HANDLER && id<=CW_CRT_QUICK_EXIT) || id==CW_CRT_RAND_S || id==CW_CRT_SETLOCALE || (id>=CW_CRT_IOB && id<=CW_CRT_WRITE) || (id>=CW_CRT_ISALPHA && id<=CW_CRT_STRNCPY) || id==CW_CRT_GETENV || id==CW_CRT_LOCALE_CODEPAGE || id==CW_CRT_FULLPATH || (id>=CW_CRT_STRERROR && id<=CW_CRT_ENV); }
+int cw_crt_export(unsigned int id) { return id==CW_CRT_ABORT || (id>=CW_MEMCPY && id<=CW_ERRNO) || (id>=CW_CRT_INVALID_HANDLER && id<=CW_CRT_QUICK_EXIT) || id==CW_CRT_RAND_S || id==CW_CRT_SETLOCALE || (id>=CW_CRT_IOB && id<=CW_CRT_WRITE) || (id>=CW_CRT_ISALPHA && id<=CW_CRT_STRNCPY) || id==CW_CRT_GETENV || id==CW_CRT_LOCALE_CODEPAGE || id==CW_CRT_FULLPATH || (id>=CW_CRT_STRERROR && id<=CW_CRT_ENV); }
 const char *cw_crt_alias(unsigned int id) {
     if(id==CW_CRT_FULLPATH || id==CW_CRT_LOCK_FILE || id==CW_CRT_UNLOCK_FILE)return "api-ms-win-crt-filesystem-l1-1-0.dll";
     if(id>=CW_CRT_STRCHR && id<=CW_CRT_MEMCHR)return "api-ms-win-crt-private-l1-1-0.dll";
@@ -20,7 +21,7 @@ const char *cw_crt_alias(unsigned int id) {
     if(id==CW_MEMSET || (id>=CW_STRLEN && id<=CW_WCSLEN))return "api-ms-win-crt-string-l1-1-0.dll";
     if(id==CW_CRT_ENV || id==CW_CRT_WENV || id==CW_CRT_GETENV)return "api-ms-win-crt-environment-l1-1-0.dll";
     if(id==CW_CRT_FMODE || id==CW_CRT_COMMODE)return "api-ms-win-crt-stdio-l1-1-0.dll";
-    if((id>=CW_CRT_ENV_INIT && id<=CW_CRT_ARGV) || id==CW_ERRNO || id==CW_CRT_STRERROR || (id>=CW_CRT_INVALID_HANDLER && id<=CW_CRT_APP_TYPE) || id==CW_CRT_INITTERM || (id>=CW_CRT_INITTERM_E && id<=CW_CRT_WARGV) || (id>=CW_CRT_ATEXIT && id<=CW_CRT_QUICK_EXIT))return "api-ms-win-crt-runtime-l1-1-0.dll";
+    if(id==CW_CRT_ABORT || (id>=CW_CRT_ENV_INIT && id<=CW_CRT_ARGV) || id==CW_ERRNO || id==CW_CRT_STRERROR || (id>=CW_CRT_INVALID_HANDLER && id<=CW_CRT_APP_TYPE) || id==CW_CRT_INITTERM || (id>=CW_CRT_INITTERM_E && id<=CW_CRT_WARGV) || (id>=CW_CRT_ATEXIT && id<=CW_CRT_QUICK_EXIT))return "api-ms-win-crt-runtime-l1-1-0.dll";
     return NULL;
 }
 static void error_number(CwServices *s,uint32_t value) { unsigned int i;for(i=0;i<4;i++)s->errno_bytes[i]=(unsigned char)(value>>(8*i)); }
@@ -61,12 +62,29 @@ static uint64_t trace_allocate(CwMachine *m,uint64_t size) {
     }
     at=s->trace_crt_base;
     end=at+s->trace_crt_size;
-    for(i=0;i<s->trace_crt_count;i++){
-        CwCrtBlock *next=&s->trace_crt_blocks[i];
-        if(bytes<=next->base-at)break;
-        at=next->base+next->capacity;
+    /* In live filters, keep page-sized temporary buffers away from
+       small persistent objects. Once a request spans a quarter of the
+       arena, place it low so its successor can reuse the high gaps as
+       prior buffers are freed. Both searches use the entire arena and
+       keep the same sorted block table. No live address ever moves. */
+    if(s->standard_input && s->standard_input->stream_limit &&
+       bytes>=4096 && bytes<s->trace_crt_size/4){
+        at=end;
+        for(i=s->trace_crt_count;i;i--){
+            CwCrtBlock *prev=&s->trace_crt_blocks[i-1];
+            if(bytes<=at-(prev->base+prev->capacity))break;
+            at=prev->base;
+        }
+        if(bytes>at-s->trace_crt_base)return 0;
+        at-=bytes;
+    }else{
+        for(i=0;i<s->trace_crt_count;i++){
+            CwCrtBlock *next=&s->trace_crt_blocks[i];
+            if(bytes<=next->base-at)break;
+            at=next->base+next->capacity;
+        }
+        if(bytes>end-at)return 0;
     }
-    if(bytes>end-at)return 0;
     memmove(&s->trace_crt_blocks[i+1],&s->trace_crt_blocks[i],
             (s->trace_crt_count-i)*sizeof(s->trace_crt_blocks[0]));
     s->trace_crt_blocks[i].base=at;
@@ -76,14 +94,95 @@ static uint64_t trace_allocate(CwMachine *m,uint64_t size) {
     return at;
 }
 
+/* Large live records can require the old and new buffers simultaneously.
+   Keep separate, demand-backed blocks outside the virtual allocation arena.
+   Bound cumulative zeroing work as well as simultaneously live pages. */
+#define POOL_TURNS 4U
+#define POOL_GUARD 65536U
+int cw_crt_pool_open(CwMachine *m,uint32_t bytes) {
+    CwServices *s;
+    CwStdin *in;
+    if(!m || cw_present || m->plan.profile_flags!=CW_PROFILE_TRACE ||
+       !(s=m->services) || s->bound_machine!=m || s->files || m->instructions ||
+       m->status || m->exited || !(in=s->standard_input) || !in->stream_limit ||
+       in->received || in->sent || in->fault || in->eof || in->pool.limit ||
+       !bytes || bytes>CW_CRT_POOL_MAX_MIB*CW_CRT_POOL_UNIT || bytes%CW_CRT_POOL_UNIT ||
+       s->heap_bytes!=CW_TRACE_HEAP_LIMIT ||
+       (uint64_t)m->plan.image_bytes+CW_STACK+4096+s->heap_bytes+bytes>CW_MAX_MEMORY ||
+       s->heap_base>UINT64_MAX-s->heap_bytes-POOL_GUARD-2*POOL_TURNS*bytes)return CW_API;
+    in->pool.limit=bytes;
+    return CW_OK;
+}
+
+void cw_crt_pool_close(CwServices *s) {
+    CwCrtPool *pool;
+    unsigned int i;
+    if(!s || !s->standard_input)return;
+    pool=&s->standard_input->pool;
+    if(!pool->limit)return;
+    for(i=0;i<CW_CRT_POOL_MAX_MIB;i++)free(pool->slots[i].data);
+    memset(pool,0,sizeof(*pool));
+}
+
+static CwCrtSlot *pool_slot(CwServices *s,uint64_t at) {
+    unsigned int i;
+    CwCrtSlot *slot;
+    if(!s->standard_input || !s->standard_input->pool.count ||
+       at<s->heap_base || at-s->heap_base<s->heap_bytes)return NULL;
+    for(i=0;i<CW_CRT_POOL_MAX_MIB;i++){
+        slot=&s->standard_input->pool.slots[i];
+        if(slot->data && at>=slot->block.base && at-slot->block.base<slot->block.size)
+            return slot;
+    }
+    return NULL;
+}
+
+unsigned char *cw_crt_pool_memory(CwServices *s,uint64_t at,size_t n,unsigned int rights) {
+    CwCrtSlot *slot=pool_slot(s,at);
+    uint64_t offset;
+    if(!slot || !n || (rights!=CW_R && rights!=CW_W))return NULL;
+    offset=at-slot->block.base;
+    if(n>slot->block.size-offset)return NULL;
+    return slot->data+(size_t)offset;
+}
+
+static uint64_t pool_allocate(CwServices *s,uint64_t size) {
+    CwCrtPool *pool;
+    CwCrtSlot *slot;
+    uint32_t bytes;
+    unsigned int i;
+    if(!s->standard_input || size<CW_CRT_POOL_UNIT || size>CW_TRACE_HEAP_LIMIT)return 0;
+    pool=&s->standard_input->pool;
+    bytes=((uint32_t)size+4095U)&~4095U;
+    if(bytes>pool->limit-pool->live || bytes>POOL_TURNS*pool->limit-pool->charged)return 0;
+    for(i=0;i<CW_CRT_POOL_MAX_MIB;i++)if(!pool->slots[i].data)break;
+    if(i==CW_CRT_POOL_MAX_MIB)return 0;
+    slot=&pool->slots[i];
+    slot->data=malloc(bytes);
+    if(!slot->data)return 0;
+    memset(slot->data,0,bytes);
+    /* Never recycle a guest address during this launch. Leave an unmapped
+       gap even when one store would cross two consecutive allocations. */
+    slot->block.base=s->heap_base+s->heap_bytes+POOL_GUARD+2*pool->charged;
+    slot->block.size=size;
+    slot->block.capacity=bytes;
+    pool->live+=bytes;
+    pool->charged+=bytes;
+    pool->count++;
+    return slot->block.base;
+}
+
 int cw_crt_owned(CwMachine *m,uint64_t at) {
     unsigned int i;CwServices *s=m->services;
+    if(pool_slot(s,at))return 1;
     if(s->trace_crt_base && at>=s->trace_crt_base && at-s->trace_crt_base<s->trace_crt_size)return 1;
     for(i=0;i<16;i++)if(s->crt_blocks[i].base && at>=s->crt_blocks[i].base && at-s->crt_blocks[i].base<s->crt_blocks[i].capacity)return 1;
     return 0;
 }
 static CwCrtBlock *block(CwServices *s,uint64_t at) {
     unsigned int i;
+    CwCrtSlot *slot=pool_slot(s,at);
+    if(slot)return at==slot->block.base?&slot->block:NULL;
     if(s->trace_crt_base){
         i=trace_block_index(s,at);
         return i && s->trace_crt_blocks[i-1].base==at?&s->trace_crt_blocks[i-1]:NULL;
@@ -95,7 +194,12 @@ static uint64_t allocate(CwMachine *m,uint64_t size) {
     CwServices *s=m->services;unsigned int i;uint64_t at,bytes=size?size:1;
     if(bytes>s->heap_bytes){error_number(s,12);return 0;}
     if(m->plan.profile_flags==CW_PROFILE_TRACE){
+        if(s->standard_input && s->trace_crt_count+s->standard_input->pool.count>=CW_CRT_TRACE_BLOCKS){
+            error_number(s,12);
+            return 0;
+        }
         at=trace_allocate(m,size);
+        if(!at)at=pool_allocate(s,size);
         if(!at)error_number(s,12);
         return at;
     }
@@ -104,7 +208,18 @@ static uint64_t allocate(CwMachine *m,uint64_t size) {
     s->crt_blocks[i].base=at;s->crt_blocks[i].size=size;s->crt_blocks[i].capacity=(bytes+4095)&~UINT64_C(4095);return at;
 }
 static int release(CwMachine *m,uint64_t at) {
+    CwCrtSlot *slot;
     CwCrtBlock *b;if(!at)return CW_OK;
+    slot=pool_slot(m->services,at);
+    if(slot){
+        CwCrtPool *pool=&m->services->standard_input->pool;
+        if(at!=slot->block.base)return CW_CRT;
+        pool->live-=(uint32_t)slot->block.capacity;
+        pool->count--;
+        free(slot->data);
+        memset(slot,0,sizeof(*slot));
+        return CW_OK;
+    }
     b=block(m->services,at);if(!b)return CW_CRT;
     if(m->services->trace_crt_base){
         CwServices *s=m->services;
@@ -358,7 +473,11 @@ static int stdio_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *r
             *result=stream->mode;stream->mode=mode;
             return CW_OK;
         }
-        if(id==CW_CRT_ISATTY)return CW_OK; /* Captured streams and granted files are not terminals. */
+        if(id==CW_CRT_ISATTY){
+            if(s->standard_input && s->standard_input->console && fd<3 &&
+               (!fd || (s->launch.console_mask&(1U<<(fd-1)))))*result=1;
+            return CW_OK;
+        }
         if(id==CW_CRT_OSFHANDLE){
             if(!fd && !cw_stdin_open(s)){*result=UINT64_MAX;error_number(s,9);}
             else *result=fd<3?CW_STDIN_HANDLE+fd:stream->handle;
@@ -584,6 +703,8 @@ int cw_crt_call(CwMachine *m,unsigned int id,const uint64_t *a,uint64_t *result)
         if(!a[0] || !cw_memory(m,a[0],1,CW_X))return CW_CRT;
         if(s->crt_exit_count==32){*result=UINT32_MAX;return CW_OK;}
         s->crt_exit_callbacks[s->crt_exit_count++]=a[0];return CW_OK;
+    /* No signal handler or error reporting service in this profile. */
+    case CW_CRT_ABORT:return terminate(m,3,0,0);
     case CW_CRT_CEXIT:return terminate(m,0,1,1);
     case CW_CRT_EXIT:return terminate(m,(uint32_t)a[0],1,0);
     case CW_CRT_QUICK_EXIT:return terminate(m,(uint32_t)a[0],0,0);

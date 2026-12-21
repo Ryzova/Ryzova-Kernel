@@ -179,7 +179,7 @@ class PagedStartup(unittest.TestCase):
         self.probe(mapping() + 'jmp *%rax\n', status=2)
 
     def test_budgets_rejection_and_recovery(self):
-        for nr in (2, 41, 57, 257):
+        for nr in (2, 41, 56, 58, 257, 435):
             self.probe(call(nr), status=5)
         _, peak, _ = self.probe(mapping(2 << 20) + 'mov %rax,%rdi\nmov $512,%ecx\n'
                                 'again: movb $1,(%rdi)\nadd $4096,%rdi\ndec %ecx\njne again\n', 2)

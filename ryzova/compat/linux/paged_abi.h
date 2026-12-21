@@ -1,9 +1,21 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Single-process static AMD64 startup and private memory. No host resources. */
+/* Static AMD64 startup and private memory. No host resources. */
 #ifndef RYZ_PAGED_ABI_H
 #define RYZ_PAGED_ABI_H
 #include "pager.h"
 #define PG_ID 1000U
+
+static int
+pg_charge(RyzCpu *c,unsigned units)
+{
+    unsigned left=c->result->instruction_limit-c->result->executed_steps;
+    if(c->extra_steps>left || units>left-c->extra_steps){
+        c->extra_steps=left;
+        return 0;
+    }
+    c->extra_steps+=units;
+    return 1;
+}
 
 /* Unmapping drops this space's reference, even for dirty or shared frames.
  * Charge one step per page, including absent pages. Exhausting the budget
@@ -13,12 +25,7 @@ pg_release(PgSpace *s,RyzCpu *c,uint64_t start,uint64_t end)
 {
     uint64_t at;
     PgSlot **p;
-    unsigned left=c->result->instruction_limit-c->result->executed_steps;
-    c->extra_steps=(unsigned)((end-start)/RYZ_PAGE);
-    if(c->extra_steps>left){
-        c->extra_steps=left;
-        return 0;
-    }
+    if(!pg_charge(c,(unsigned)((end-start)/RYZ_PAGE)))return 0;
     for(at=start;at<end;at+=RYZ_PAGE){
         p=&s->table[pg_bucket(s,at,s->buckets)];
         while(*p && (*p)->address!=at)p=&(*p)->next;
@@ -43,6 +50,47 @@ pg_break(PgSpace *s,RyzCpu *c,uint64_t request)
     return (int64_t)request;
 }
 
+static void
+pg_forget_map(PgSpace *s,unsigned i)
+{
+    s->count--;
+    memmove(s->ranges+i,s->ranges+i+1,(s->count-i)*sizeof s->ranges[0]);
+    memmove(s->advice+i,s->advice+i+1,s->count-i);
+}
+
+#define PG_OMIT 1
+#define PG_WIPE 2
+
+/* DONTNEED releases whole pages within one anonymous map or the heap.
+ * Inheritance attributes apply to a whole map, without splitting VMAs. */
+static int64_t
+pg_advise(PgSpace *s,RyzCpu *c,const RyzLinuxRegs *r)
+{
+    uint64_t at=r->rdi,n=r->rsi;
+    unsigned i;
+    RyzElf64Segment *map;
+    if(at%RYZ_PAGE || n>UINT64_MAX-(RYZ_PAGE-1))return -22;
+    n=(n+RYZ_PAGE-1)&~(uint64_t)(RYZ_PAGE-1);
+    if(at>UINT64_MAX-n)return -22;
+    if(r->rdx!=4 && r->rdx!=10 && r->rdx!=11 && r->rdx!=18 && r->rdx!=19)
+        return -22;
+    if(!n)return 0;
+    for(i=s->heap;i<s->count;i++){
+        map=&s->ranges[i];
+        if(at<map->address || at+n>map->map_end)continue;
+        if(r->rdx==4)return pg_release(s,c,at,at+n)?0:-12;
+        if(i==s->heap || at!=map->address || n!=map->memory_bytes)return -22;
+        switch(r->rdx){
+        case 10:s->advice[i]|=PG_OMIT;break;  /* DONTFORK */
+        case 11:s->advice[i]&=~PG_OMIT;break; /* DOFORK */
+        case 18:s->advice[i]|=PG_WIPE;break;  /* WIPEONFORK */
+        case 19:s->advice[i]&=~PG_WIPE;break; /* KEEPONFORK */
+        }
+        return 0;
+    }
+    return -12;
+}
+
 /* Top-down first fit. Ignore address hints. Only whole anonymous mappings
  * may be released. The stack, image and brk cannot be replaced by mmap. */
 static int64_t
@@ -59,8 +107,7 @@ pg_mapping(PgSpace *s,RyzCpu *c,const RyzLinuxRegs *r)
             map=&s->ranges[i];
             if(map->address!=r->rdi || map->memory_bytes!=size)continue;
             if(!pg_release(s,c,map->address,map->map_end))return -12;
-            s->count--;
-            memmove(map,map+1,(s->count-i)*sizeof *map);
+            pg_forget_map(s,i);
             return 0;
         }
         return -22;
@@ -75,6 +122,8 @@ pg_mapping(PgSpace *s,RyzCpu *c,const RyzLinuxRegs *r)
     if(i==s->heap)return -12;
     map=&s->ranges[i];
     memmove(map+1,map,(s->count-i)*sizeof *map);
+    memmove(s->advice+i+1,s->advice+i,s->count-i);
+    s->advice[i]=0;
     memset(map,0,sizeof *map);
     map->address=map->map_start=top-size;
     map->map_end=top;
@@ -108,6 +157,7 @@ pg_process_call(void *context,void *cpu,const RyzLinuxRegs *r,int64_t *answer)
     RyzLinuxProcess *p=c->p;
     switch(r->rax){
     case 9: case 11:*answer=pg_mapping(s,c,r);break;
+    case 28:*answer=pg_advise(s,c,r);break;
     case 12:*answer=pg_break(s,c,r->rdi);break;
     case 14:*answer=pg_sigmask(s,p,r);break;
     case 39: case 186:*answer=p->ns.pid;break;

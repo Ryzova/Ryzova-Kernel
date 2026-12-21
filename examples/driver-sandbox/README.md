@@ -1,0 +1,116 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+# Ryzova driver sandbox experiments
+
+The instructions below cover the H1 Linux host experiment. See
+[H2 native broker and emulated USB](h2/README.md) for the Ryzova build,
+guest tests and opt-in QEMU mouse exercise. See the
+[H3 SDK](h3/README.md) for class discovery, four simultaneous worker
+leases, and a paired QEMU keyboard and mouse test. The
+[H4 package registry](h4/README.md) adds data-only driver profiles,
+automatic class matching and explicit installation and session approvals.
+The [H5 runtime](h5/README.md) runs bounded event transformations in isolated
+workers and tests explicit restart and emulated USB input.
+
+This example tests whether two device models can share one decoder, while
+separate workers limit the effect of a bad report or a failed decoder. It
+operates on hand-built USB interface records and input reports. The H1 runner never opens
+a device, injects input, loads third-party code, modifies the terminal, or
+changes a registry or kernel configuration.
+
+## Reproduce from a Ryzova checkout
+
+Use a trusted checkout, Linux x86-64 with close_range and seccomp filters,
+glibc with close_range, a C11 compiler and Python 3.10+. No root privileges,
+downloads or attached devices are required. From the repository root run
+
+```sh
+sh examples/driver-sandbox/run.sh
+```
+
+The script compiles into a temporary directory, checks every possible
+three-byte mouse input, checks individual keyboard slots, runs the isolation
+tests and prints a short demonstration. The demo shows two different fixture
+IDs using the same pointer decoder. Removing the first device also revokes
+its keyboard interface. The second pointer continues to deliver events.
+
+To instrument the standalone decoder checks with AddressSanitizer and
+UndefinedBehaviorSanitizer, run
+
+```sh
+SANITIZE=1 sh examples/driver-sandbox/run.sh
+```
+
+For hosts where LeakSanitizer cannot inspect processes, add
+`ASAN_OPTIONS=detect_leaks=0` and record that limitation. The worker stays
+uninstrumented because sanitizer runtimes need additional system calls.
+
+## How the experiment works
+
+1. The Python broker consults the repository's M0 CandidateIndex and accepts
+   only the two named HID boot profiles. The trusted fixture producer must
+   confirm boot mode and request an explicit grant. Registry matches stay
+   source candidates with automatic binding and hardware verification false.
+2. One grant owns one interface and interrupt IN endpoint on a simulated
+   bus. At most four workers can be active in a broker. The opaque grant
+   and the original fixture object must both match. Disconnect revokes all
+   grants for the address. Reuse of that address requires a fresh grant.
+3. Each grant starts a fresh, trusted worker binary with an empty environment.
+   Its launcher closes other descriptors, limits address space to 32 MiB
+   and lifetime CPU to three seconds, disables core dumps and sets
+   no_new_privs. An x86-64 seccomp filter permits read and write on the
+   private socket plus exit and exit_group. The worker only signals ready
+   after these steps succeed.
+4. SOCK_SEQPACKET preserves messages. One request carries an eight-byte
+   random correlation tag and exactly one report. The profile is fixed at
+   startup. M1 checks the report size in the worker. The reply contains
+   the tag, one profile byte and three bounded event bytes. The broker
+   rejects unexpected sizes, tags, profiles and fields. An invalid payload,
+   broken channel, bad reply or timeout revokes that grant and reaps the
+   process. A rejected caller or wrong length never reaches the worker.
+5. The single-threaded broker waits up to one second per socket operation.
+   A stalled worker can delay other requests during that wait. Each
+   successful call returns data to the caller only.
+
+The pointer subset accepts exactly three bytes, three buttons, and relative
+axes from -127 through 127. It rejects extensions. The keyboard subset
+accepts eight bytes, a zero reserved byte and up to six distinct usages
+from 0x04 through 0x65. It returns only counts of keys and modifiers. No
+real keyboard data is collected. The report formats follow a narrow subset
+of [USB HID 1.11, Appendix B](https://www.usb.org/sites/default/files/hid1_11.pdf).
+
+## What this boundary covers
+
+The checkout, build, launch path, executable startup and Python caller are
+trusted. Run the supplied script only with trusted source. The executable
+path passed by the script is a build input. Never point it at a downloaded
+driver. The launcher applies restrictions after the executable has started.
+The [Linux syscall filter](https://docs.kernel.org/userspace-api/seccomp_filter.html)
+is one layer. A worker can still fabricate an in-range event or disclose
+information through its replies. A tag correlates messages and does not
+authenticate their meaning. Output is never forwarded to an OS input queue.
+
+H1 excludes native Ryzova execution, USB enumeration, SET_PROTOCOL exchange,
+DMA, MMIO, IRQ, firmware, bus reset, hardware qualification or foreign kernel
+driver ABI in this example. All identifiers are synthetic. Verified physical
+model count is zero.
+
+## Proposed Core review
+
+- Keep a trusted service responsible for enumeration, endpoint ownership,
+  explicit policy and revocation. Trial a private per-interface channel in
+  Ryzova user space. The worker should see only bounded report copies, with
+  no direct device namespace or unrelated handles. Review namespace,
+  descriptor and process isolation before accepting any external code.
+- Reuse the same class adapter wherever the interface contract is shared.
+  Add a reviewed profile, event validator and fixtures for a distinct
+  protocol. Start with QEMU HID attach, unplug, reconnect and worker fault
+  tests, then compare captured results on independent physical machines.
+- Existing Linux or Windows kernel drivers need their own compatible runtime
+  or driver domain. Direct bus mastering is a separate design review covering
+  DMA isolation, interrupt teardown, reset, firmware and power. Keep the
+  existing M0 safety gates closed until evidence is reviewed.
+
+This is original AI-assisted lab code and documentation. Review covered
+the M0 lookup and M1 guard, channel framing, field bounds, worker lifecycle
+and syscall policy. The included tests exercise those boundaries. No
+existing driver source or third-party binary is packaged in this patch.

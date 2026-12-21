@@ -39,7 +39,9 @@ struct PgSpace {
     PgPacked **packed;
     /* Immutable image, stack, heap, then private maps in address order. */
     PgSegment ranges[RyzMemRegions+2+PG_ANON_MAX];
-    unsigned count,buckets,hand,heap;
+    unsigned count,buckets,hand,heap,resident;
+    /* Inheritance flags follow the corresponding anonymous mapping. */
+    unsigned char advice[RyzMemRegions+2+PG_ANON_MAX];
     uint64_t brk,ceiling;
     PgSlot **table;
 };
@@ -97,6 +99,7 @@ pg_remove(PgSpace *s,PgSlot **link)
 {
     PgSlot *slot=*link;
     *link=slot->next;
+    s->resident--;
     if(!--slot->frame->refs){
         free(slot->frame);
         s->pool->live--;
@@ -239,6 +242,7 @@ pg_fault(PgSpace *s,PgSegment *r,uint64_t page,int writing,uint64_t lo,uint64_t 
         slot->address=page;
         slot->next=s->table[i];
         s->table[i]=slot;
+        s->resident++;
         s->pool->faults++;
     }
     slot->frame=f;

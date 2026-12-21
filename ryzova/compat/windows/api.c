@@ -11,7 +11,8 @@
 #define ERR_ENVIRONMENT 203U
 #define ERR_ADDRESS 487U
 #define ERR_NOACCESS 998U
-static const char *const names[]={"GetStdHandle","WriteFile","ExitProcess","GetLastError","SetLastError","GetCommandLineW","GetEnvironmentVariableW","VirtualAlloc","VirtualFree","CreateFileW","ReadFile","CloseHandle","SetFilePointerEx","GetFileSizeEx","FlushFileBuffers","memcpy","memmove","memset","memcmp","strlen","strcmp","strncmp","wcslen","malloc","calloc","realloc","free","_errno","AreFileApisANSI","SetFileApisToANSI","SetFileApisToOEM","TlsAlloc","TlsFree","TlsGetValue","TlsSetValue","CreateEventA","SetEvent","ResetEvent","CreateSemaphoreA","ReleaseSemaphore","WaitForSingleObject","WaitForMultipleObjects","InitializeCriticalSection","DeleteCriticalSection","EnterCriticalSection","LeaveCriticalSection","TryEnterCriticalSection","GetCurrentProcess","GetCurrentProcessId","GetCurrentThread","GetCurrentThreadId","DuplicateHandle","SetUnhandledExceptionFilter","_set_invalid_parameter_handler","_set_app_type","__p__fmode","__p__commode","_initterm","_initterm_e","_initialize_wide_environment","_configure_wide_argv","__p___argc","__p___wargv","__p__wenviron","_set_new_mode","_crt_atexit","_cexit","exit","_exit","GetModuleHandleA","GetProcAddress","rand_s","WideCharToMultiByte","setlocale","__acrt_iob_func","_fileno","_setmode","_isatty","_get_osfhandle","_wfopen","getc","fread","fgets","feof","ferror","clearerr","fclose","fflush","fputc","fputs","fwrite","putchar","puts","_write","GetConsoleMode","isalpha","isalnum","isspace","strchr","strrchr","memchr","strnlen","wcsnlen","_strdup","strcpy","strncpy","getenv","___lc_codepage_func","MultiByteToWideChar","IsDBCSLeadByteEx","_fullpath","PathIsRelativeA","GetThreadPriority","SetThreadPriority","strerror","_lock_file","_unlock_file","_initialize_narrow_environment","_configure_narrow_argv","__p___argv","__p__environ"};
+static const char *const names[]={"GetStdHandle","WriteFile","ExitProcess","GetLastError","SetLastError","GetCommandLineW","GetEnvironmentVariableW","VirtualAlloc","VirtualFree","CreateFileW","ReadFile","CloseHandle","SetFilePointerEx","GetFileSizeEx","FlushFileBuffers","memcpy","memmove","memset","memcmp","strlen","strcmp","strncmp","wcslen","malloc","calloc","realloc","free","_errno","AreFileApisANSI","SetFileApisToANSI","SetFileApisToOEM","TlsAlloc","TlsFree","TlsGetValue","TlsSetValue","CreateEventA","SetEvent","ResetEvent","CreateSemaphoreA","ReleaseSemaphore","WaitForSingleObject","WaitForMultipleObjects","InitializeCriticalSection","DeleteCriticalSection","EnterCriticalSection","LeaveCriticalSection","TryEnterCriticalSection","GetCurrentProcess","GetCurrentProcessId","GetCurrentThread","GetCurrentThreadId","DuplicateHandle","SetUnhandledExceptionFilter","_set_invalid_parameter_handler","_set_app_type","__p__fmode","__p__commode","_initterm","_initterm_e","_initialize_wide_environment","_configure_wide_argv","__p___argc","__p___wargv","__p__wenviron","_set_new_mode","_crt_atexit","_cexit","exit","_exit","GetModuleHandleA","GetProcAddress","rand_s","WideCharToMultiByte","setlocale","__acrt_iob_func","_fileno","_setmode","_isatty","_get_osfhandle","_wfopen","getc","fread","fgets","feof","ferror","clearerr","fclose","fflush","fputc","fputs","fwrite","putchar","puts","_write","GetConsoleMode","isalpha","isalnum","isspace","strchr","strrchr","memchr","strnlen","wcsnlen","_strdup","strcpy","strncpy","getenv","___lc_codepage_func","MultiByteToWideChar","IsDBCSLeadByteEx","_fullpath","PathIsRelativeA","GetThreadPriority","SetThreadPriority","strerror","_lock_file","_unlock_file","_initialize_narrow_environment","_configure_narrow_argv","__p___argv","__p__environ",
+    "ReadConsoleW","WriteConsoleW","SetConsoleMode","GetConsoleCP","GetConsoleOutputCP","abort"};
 typedef char CwApiRegistryCount[(sizeof(names)/sizeof(names[0])==CW_API_COUNT)?1:-1];
 int cw_api_id(const char *name) {
     unsigned int i;for(i=0;i<CW_API_COUNT;i++)if(names[i] && !strcmp(name,names[i]))return (int)i;
@@ -177,7 +178,9 @@ unsigned char *cw_service_memory(CwMachine *m,uint64_t at,size_t n,unsigned int 
         return rights==CW_R?c_locale+(size_t)(at-s->command_base-6144):NULL;
     if(at>=s->command_base+CW_CRT_ERROR_TEXT_OFFSET && span(sizeof(s->crt_error_text),at-s->command_base-CW_CRT_ERROR_TEXT_OFFSET,n))
         return rights==CW_R?s->crt_error_text+(size_t)(at-s->command_base-CW_CRT_ERROR_TEXT_OFFSET):NULL;
-    if(at<s->heap_base || !span(s->heap_bytes,at-s->heap_base,n) || rights==CW_X)return NULL;
+    if(at<s->heap_base)return NULL;
+    if(at-s->heap_base>=s->heap_bytes)return cw_crt_pool_memory(s,at,n,rights);
+    if(!span(s->heap_bytes,at-s->heap_base,n))return NULL;
     if(s->trace_crt_base && (at<=s->trace_crt_base? s->trace_crt_base-at<n :
        at-s->trace_crt_base<s->trace_crt_size) && !cw_crt_trace_span(s,at,n))return NULL;
     off=at-s->heap_base;first=(size_t)(off/4096);last=(size_t)((off+n-1)/4096);
@@ -187,7 +190,14 @@ unsigned char *cw_service_memory(CwMachine *m,uint64_t at,size_t n,unsigned int 
 static uint64_t fail(CwServices *s,uint32_t error) { s->last_error=error;return 0; }
 static uint64_t write_file(CwMachine *m,const uint64_t *a) {
     CwServices *s=m->services;unsigned char *written,*input=NULL;uint32_t n=(uint32_t)a[2];unsigned int stream;
-    written=cw_memory(m,a[3],4,CW_W);if(!written)return fail(s,a[3]?ERR_NOACCESS:ERR_PARAMETER);
+    unsigned char ignored[4];
+    /* Some console clients omit the count for a synchronous raw write.
+       Preserve the original count requirement on redirected handles. */
+    if(!a[3] && s->standard_input && s->standard_input->console)written=ignored;
+    else {
+        written=cw_memory(m,a[3],4,CW_W);
+        if(!written)return fail(s,a[3]?ERR_NOACCESS:ERR_PARAMETER);
+    }
     put32(written,0);
     if(a[0]==UINT64_C(0x10001))stream=0;
     else if(a[0]==UINT64_C(0x10002))stream=1;
@@ -289,9 +299,29 @@ int cw_heap_release(CwMachine *m,uint64_t at) {
     uint64_t args[3]={at,0,0x8000};int result;uint32_t error=m->services->last_error;
     result=(int)virtual_free(m,args);m->services->last_error=error;return result;
 }
+/* Exact byte count or conversion. The caller bounds the input to 32768
+   units, so three bytes per unit and the destination offset fit uint32_t. */
+static uint32_t encode_wide(const unsigned char *input,uint32_t units,unsigned char *output,int strict) {
+    uint32_t at=0,i,c,low;
+    for(i=0;i<units;i++) {
+        c=input[i*2]|(uint32_t)input[i*2+1]<<8;
+        if(c>=0xd800 && c<=0xdbff && i+1<units && (low=input[(i+1)*2]|(uint32_t)input[(i+1)*2+1]<<8)>=0xdc00 && low<=0xdfff) {
+            c=0x10000+((c-0xd800)<<10)+low-0xdc00;i++;
+        }else if(c>=0xd800 && c<=0xdfff){if(strict)return 0;c=0xfffd;}
+        if(!output)at+=c<128?1:c<2048?2:c<65536?3:4;
+        else {
+            if(c<128)output[at++]=(unsigned char)c;
+            else if(c<2048){output[at++]=(unsigned char)(0xc0|(c>>6));output[at++]=(unsigned char)(0x80|(c&63));}
+            else if(c<65536){output[at++]=(unsigned char)(0xe0|(c>>12));output[at++]=(unsigned char)(0x80|((c>>6)&63));output[at++]=(unsigned char)(0x80|(c&63));}
+            else {output[at++]=(unsigned char)(0xf0|(c>>18));output[at++]=(unsigned char)(0x80|((c>>12)&63));output[at++]=(unsigned char)(0x80|((c>>6)&63));output[at++]=(unsigned char)(0x80|(c&63));}
+        }
+    }
+    return at;
+}
+
 /* Bounded UTF-16 -> UTF-8 conversion; CP_UTF8 has no default-character channel. */
 static uint64_t wide_to_multi(CwMachine *m,const uint64_t *a) {
-    CwServices *s=m->services;unsigned char *input,*output;uint32_t units,i,needed=0,at=0,c,low,pass;
+    CwServices *s=m->services;unsigned char *input,*output;uint32_t units,needed;
     int32_t count=(int32_t)a[3],capacity=(int32_t)a[5];
     if((uint32_t)a[0]!=65001 || (a[1]&~UINT64_C(0x80)) || a[6] || a[7] || !a[2] || !count || count< -1 || capacity<0)
         return fail(s,ERR_PARAMETER);
@@ -303,33 +333,17 @@ static uint64_t wide_to_multi(CwMachine *m,const uint64_t *a) {
         if(units==32768)return fail(s,ERR_PARAMETER);
     }else units=(uint32_t)count;
     if(units>32768 || !(input=cw_memory(m,a[2],(size_t)units*2,CW_R)))return fail(s,ERR_NOACCESS);
-    output=NULL;
-    for(pass=0;pass<2;pass++) {
-        for(i=0;i<units;i++) {
-            c=input[i*2]|(uint32_t)input[i*2+1]<<8;
-            if(c>=0xd800 && c<=0xdbff && i+1<units && (low=input[(i+1)*2]|(uint32_t)input[(i+1)*2+1]<<8)>=0xdc00 && low<=0xdfff) {
-                c=0x10000+((c-0xd800)<<10)+low-0xdc00;i++;
-            }else if(c>=0xd800 && c<=0xdfff){if(a[1]&0x80)return fail(s,1113);c=0xfffd;}
-            if(!pass)needed+=c<128?1:c<2048?2:c<65536?3:4;
-            else {
-                if(c<128)output[at++]=(unsigned char)c;
-                else if(c<2048){output[at++]=(unsigned char)(0xc0|(c>>6));output[at++]=(unsigned char)(0x80|(c&63));}
-                else if(c<65536){output[at++]=(unsigned char)(0xe0|(c>>12));output[at++]=(unsigned char)(0x80|((c>>6)&63));output[at++]=(unsigned char)(0x80|(c&63));}
-                else {output[at++]=(unsigned char)(0xf0|(c>>18));output[at++]=(unsigned char)(0x80|((c>>12)&63));output[at++]=(unsigned char)(0x80|((c>>6)&63));output[at++]=(unsigned char)(0x80|(c&63));}
-            }
-        }
-        if(!pass) {
-            if(!capacity)return needed;
-            if((uint32_t)capacity<needed)return fail(s,122);
-            if(!a[4] || !(output=cw_memory(m,a[4],needed,CW_W)))return fail(s,ERR_NOACCESS);
-            if(a[2]<=a[4]?a[4]-a[2]<(uint64_t)units*2:a[2]-a[4]<needed)return fail(s,ERR_PARAMETER);
-        }
-    }
-    return needed;
+    needed=encode_wide(input,units,NULL,(a[1]&0x80)!=0);
+    if(!needed)return fail(s,1113);
+    if(!capacity)return needed;
+    if((uint32_t)capacity<needed)return fail(s,122);
+    if(!a[4] || !(output=cw_memory(m,a[4],needed,CW_W)))return fail(s,ERR_NOACCESS);
+    if(a[2]<=a[4]?a[4]-a[2]<(uint64_t)units*2:a[2]-a[4]<needed)return fail(s,ERR_PARAMETER);
+    return encode_wide(input,units,output,0);
 }
 /* Decode one UTF-8 scalar. A malformed prefix consumes only its valid
  * continuation prefix, leaving the next independent byte for the caller. */
-static uint32_t utf8_scalar(const unsigned char *p,uint32_t n,uint32_t *used) {
+static uint32_t utf8_scalar(const unsigned char *p,uint32_t n,uint32_t *used,int *partial) {
     uint32_t value,need,i,low=0x80,high=0xbf;
     *used=1;
     if(p[0]<0x80)return p[0];
@@ -344,12 +358,102 @@ static uint32_t utf8_scalar(const unsigned char *p,uint32_t n,uint32_t *used) {
         if(p[0]==0xf4)high=0x8f;
     }else return UINT32_MAX;
     for(i=1;i<need;i++){
-        if(i==n || p[i]<low || p[i]>high)return UINT32_MAX;
+        if(i==n){if(partial)*partial=1;return UINT32_MAX;}
+        if(p[i]<low || p[i]>high)return UINT32_MAX;
         *used=i+1;
         value=(value<<6)|(p[i]&63);
         low=0x80;high=0xbf;
     }
     return value;
+}
+
+/* A UTF-8 terminal transport with a single byte cursor for Win32 and the
+   CRT. A raw call may return a short read. Keep partial UTF-8 prefixes in
+   the transport so a later ReadFile sees exactly the remaining bytes. */
+static uint64_t console_read(CwServices *s,unsigned char *dst,uint32_t units,unsigned char *count) {
+    CwStdin *in=s->standard_input;
+    uint32_t pos=0,c,used,high;
+    int partial;
+    while(pos<units){
+        if(in->position==in->size){
+            if(pos && !in->line_mode)break;
+            if(!cw_stdin_fill(in,4096))return fail(s,1117);
+            if(in->position==in->size)break;
+        }
+        partial=0;
+        c=utf8_scalar(in->data+in->position,in->size-in->position,&used,&partial);
+        if(partial && !in->eof){
+            if(pos && !in->line_mode)break;
+            if(!cw_console_refill(in))return fail(s,1117);
+            continue;
+        }
+        if(c==UINT32_MAX)c=0xfffd;
+        if(c>=0x10000){
+            if(units-pos<2){
+                if(!pos)return fail(s,122);
+                break;
+            }
+            c-=0x10000;
+            high=0xd800+(c>>10);
+            dst[2*pos]=(unsigned char)high;
+            dst[2*pos+1]=(unsigned char)(high>>8);
+            pos++;
+            c=0xdc00+(c&1023);
+        }
+        dst[2*pos]=(unsigned char)c;
+        dst[2*pos+1]=(unsigned char)(c>>8);
+        pos++;
+        in->position+=used;
+        if(in->line_mode && c=='\n')break;
+    }
+    put32(count,pos);
+    return 1;
+}
+
+static uint64_t console_call(CwMachine *m,unsigned int id,const uint64_t *a) {
+    CwServices *s=m->services;
+    CwStdin *in=s->standard_input;
+    unsigned char *count=NULL,*buf,*encoded;
+    uint32_t units=(uint32_t)a[2],bytes,fd,mode;
+    if(!in || !in->stream_limit || !in->console)return fail(s,ERR_INVALID_HANDLE);
+    if(id==CW_GET_CONSOLE_CP || id==CW_GET_CONSOLE_OUTPUT_CP)return 65001;
+    if(a[0]<CW_STDIN_HANDLE || a[0]>CW_STDIN_HANDLE+2)return fail(s,ERR_INVALID_HANDLE);
+    fd=(uint32_t)(a[0]-CW_STDIN_HANDLE);
+    if(fd==0){
+        if(!cw_stdin_open(s) || id==CW_WRITE_CONSOLE_W)return fail(s,ERR_INVALID_HANDLE);
+    }else if(id==CW_READ_CONSOLE_W || !(s->launch.console_mask&(1U<<(fd-1))) ||
+             (s->console_closed&(1U<<(fd-1))))return fail(s,ERR_INVALID_HANDLE);
+    if(id==CW_GET_CONSOLE_MODE){
+        count=cw_memory(m,a[1],4,CW_W);
+        if(!count)return fail(s,ERR_NOACCESS);
+        put32(count,fd?0:in->line_mode);
+        return 1;
+    }
+    if(id==CW_SET_CONSOLE_MODE){
+        /* Raw output only. ENABLE_LINE_INPUT selects LF-delimited reads. */
+        mode=(uint32_t)a[1];
+        if(mode && (fd || mode!=2))return fail(s,ERR_PARAMETER);
+        if(!fd)in->line_mode=mode;
+        return 1;
+    }
+    if(a[4])return fail(s,ERR_UNSUPPORTED);
+    if(units>16384 || (!fd && !a[3]))return fail(s,ERR_PARAMETER);
+    if(a[3] && !(count=cw_memory(m,a[3],4,CW_W)))return fail(s,ERR_NOACCESS);
+    buf=units?cw_memory(m,a[1],2*units,fd?CW_R:CW_W):NULL;
+    if(units && !buf)return fail(s,ERR_NOACCESS);
+    if(count && units && overlap(count,4,buf,2*units))return fail(s,ERR_PARAMETER);
+    if(count)put32(count,0);
+    if(!units)return 1;
+    if(!fd)return console_read(s,buf,units,count);
+    /* Both live output buffers are scratch. Encode into the idle buffer,
+       then use the ordinary write path for shared quotas and short writes.
+       At most three UTF-8 bytes per UTF-16 unit fit even in the worst case. */
+    encoded=s->output[2-fd];
+    bytes=encode_wide(buf,units,encoded,1);
+    if(!bytes)return fail(s,1113);
+    if(cw_console_write(s,fd-1,encoded,bytes,0,0))return fail(s,1117);
+    if(count)put32(count,units);
+    return 1;
 }
 
 /* Launch text is strict UTF-8, bounded by the destination in UTF-16
@@ -364,7 +468,7 @@ int cw_launch_text(const char *text,uint16_t *out,size_t capacity) {
     while(size<capacity*3 && p[size])size++;
     if(size==capacity*3)return 0;
     for(i=0;i<size;i+=used){
-        c=utf8_scalar(p+i,size-i,&used);
+        c=utf8_scalar(p+i,size-i,&used,NULL);
         if(c==UINT32_MAX || at+(c>=0x10000?2:1)>=capacity){
             out[0]=0;return 0;
         }
@@ -426,7 +530,7 @@ static uint64_t multi_to_wide(CwMachine *m,const uint64_t *a) {
     if(n>65536 || !(src=cw_memory(m,a[2],n,CW_R)))return fail(s,ERR_NOACCESS);
     for(pass=0;pass<2;pass++){
         for(i=0;i<n;i+=used){
-            c=utf8_scalar(src+i,n-i,&used);
+            c=utf8_scalar(src+i,n-i,&used,NULL);
             if(c==UINT32_MAX){
                 if(a[1]&8)return fail(s,1113);
                 c=0xfffd;
@@ -502,7 +606,7 @@ int cw_api_dispatch(CwMachine *m) {
     if((m->r[4]&15)!=8 || m->r[4]<m->stack_base || m->r[4]-m->stack_base>CW_STACK-40 || !(stack=cw_memory(m,m->r[4],40,CW_R)))return CW_ABI;
     if(!cw_memory(m,m->r[4]+8,32,CW_W))return CW_ABI;
     a[0]=m->r[1];a[1]=m->r[2];a[2]=m->r[8];a[3]=m->r[9];a[4]=a[5]=a[6]=a[7]=0;
-    if(id==CW_WRITE_FILE || id==CW_READ_FILE || id==CW_CREATE_FILE || id==CW_DUPLICATE_HANDLE || id==CW_WIDE_TO_MULTI || id==CW_MULTI_TO_WIDE) {
+    if(id==CW_READ_CONSOLE_W || id==CW_WRITE_CONSOLE_W || id==CW_WRITE_FILE || id==CW_READ_FILE || id==CW_CREATE_FILE || id==CW_DUPLICATE_HANDLE || id==CW_WIDE_TO_MULTI || id==CW_MULTI_TO_WIDE) {
         unsigned int count=id==CW_WIDE_TO_MULTI?4U:id==CW_MULTI_TO_WIDE?2U:(id==CW_CREATE_FILE || id==CW_DUPLICATE_HANDLE)?3U:1U,i;
         unsigned char *extra=cw_memory(m,m->r[4]+40,count*8,CW_R);if(!extra)return CW_ABI;
         for(i=0;i<count;i++)a[4+i]=get64(extra+i*8);
@@ -528,9 +632,10 @@ int cw_api_dispatch(CwMachine *m) {
     case CW_WIDE_TO_MULTI:result=wide_to_multi(m,a);break;
     case CW_MODULE_HANDLE_A:{int status=service_module(m,a[0],&result);if(status)return status;break;}
     case CW_PROC_ADDRESS:{int status=service_address(m,a,&result);if(status)return status;break;}
-    case CW_GET_CONSOLE_MODE:
-        /* These handles capture redirected bytes. No terminal mode exists. */
-        result=fail(s,ERR_INVALID_HANDLE);break;
+    case CW_GET_CONSOLE_MODE:case CW_SET_CONSOLE_MODE:
+    case CW_GET_CONSOLE_CP:case CW_GET_CONSOLE_OUTPUT_CP:
+    case CW_READ_CONSOLE_W:case CW_WRITE_CONSOLE_W:
+        result=console_call(m,id,a);break;
     case CW_GET_STD_HANDLE:
         if((uint32_t)a[0]==UINT32_MAX-10)result=(s->launch.console_mask&1)?0x10001:0;
         else if((uint32_t)a[0]==UINT32_MAX-11)result=(s->launch.console_mask&2)?0x10002:0;
