@@ -648,6 +648,7 @@ pt_intel(Thread *t, unsigned char *arena, unsigned char *stack, CwMachine *m, in
             return 0;
         if(s->started){
             memcpy(m, &s->cpu.intel, sizeof(*m));
+            mm_sections(t->space, m);
             if(s->cancel_exit){
                 s->cancel_exit = 0;
                 m->r[4] = pt_top(p, p->current);
