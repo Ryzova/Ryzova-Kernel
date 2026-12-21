@@ -24,7 +24,7 @@ struct Port {
 	int hub, port, pid, fd, busy;
 };
 static Port ports[H10Ports];
-static int nports, slot;
+static int nports, slot, outputfailed;
 
 int
 h10slot(void)
@@ -44,8 +44,10 @@ h10print(char *fmt, ...)
 	va_start(ap, fmt);
 	m = vsnprint(buf+n, sizeof buf-n, fmt, ap);
 	va_end(ap);
-	if(m > 0 && m < (int)sizeof buf-n)
-		write(1, buf, n+m);
+	/* A retry of a partial line could interleave with another port.
+	 * Remember the failure, but still drain and reap on shutdown. */
+	if(m <= 0 || m >= (int)sizeof buf-n || write(1, buf, n+m) != n+m)
+		outputfailed = 1;
 }
 
 int
@@ -271,7 +273,7 @@ h3main(int argc, char **argv)
 			args[4] = 0;
 			ok = h9watch(4, args);
 			close(input);
-			return ok;
+			return ok && !outputfailed;
 		}
 		close(pair[1]);
 		if(pid < 0){
@@ -295,10 +297,10 @@ h3main(int argc, char **argv)
 	for(i = 0; i < started; i++)
 		if(ports[i].fd >= 0)
 			close(ports[i].fd);
-	if(!h4unlock())
+	if(!h4unlock() || outputfailed)
 		ok = 0;
 	h10print("STOP ports=%d ok=%d\n", started, ok);
-	return ok;
+	return ok && !outputfailed;
 invalid:
 	h10print("DENIED use watch HUB PORT HUB PORT ... in dedicated USB guest\n");
 	return 0;
