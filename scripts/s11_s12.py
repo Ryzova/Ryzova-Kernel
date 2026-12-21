@@ -52,8 +52,12 @@ def scenario(url, cycle):
         ('LAUNCH', 'fn rpc { ryz control request v1 $* }; rpc launch 1 $pin dir && echo $pin >$home/s12-pin'),
         ('WAIT', "fn finished { for(i in 1 2 3 4 5 6 7 8 9 10){if(rpc status $1 | grep -s $2) exit ''; sleep .2}; exit timeout }; @{finished 1 exited} && rpc output 1 | grep -s '^RESTORED$'"),
         ('DIAGNOSE', 'rpc launch 2 $pin file && @{finished 2 launch-failed} && rpc status 2 | grep -s check-package-grant-and-runtime'),
-        ('ACTIVE', 'rpc launch 3 $pin none 77616974 && for(i in 1 2 3 4 5){if(! {rpc output 3 | grep -s ALIVE}) sleep .2}; rpc output 3 | grep -s ALIVE'),
-        ('CANCEL', 'rpc cancel 3 && @{finished 3 cancelled}'),
+        # The guest spin loop has a finite instruction budget. Cancel on the
+        # first readiness record, before another serial command round trip.
+        ('ACTIVE', "fn cancelready { for(i in 1 2 3 4 5 6 7 8 9 10){"
+                   "if(rpc output 3 | grep -s '^ALIVE$'){rpc cancel 3 || exit cancel; exit ''}; "
+                   "sleep .1}; exit timeout }; rpc launch 3 $pin none 77616974 && @{cancelready}"),
+        ('CANCEL', "@{finished 3 '^v1 3 cancelled relaunch$'}"),
         ('RECOVER_APP', 'ryz recovery request v1 recover-app 4 $pin && @{finished 4 exited} && rpc output 4 | grep -s RESTORED'),
         ('DENY', "auth/none /bin/rc -c 'if(! ~ `{cat /dev/user} none) exit principal; if(@{true </srv/ryz-recovery-glenda}) exit exposed; echo restricted' | grep -s restricted"),
         ('TERM_LOSS', "controlpid=`{rpc ping 1 | awk '{print $3}'}; test -e /proc/$controlpid && echo kill >/proc/$controlpid/note && sleep 1 && ! rpc ping 1"),

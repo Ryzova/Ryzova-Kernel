@@ -89,6 +89,38 @@ class WorkspaceShellTests(WorkspaceShellCase):
         p = self.shell('fn guestproof {\n' + body + '\n}\necho parsed')
         self.assertEqual((p.stdout, p.stderr), ('parsed\n', ''))
 
+    def test_recovery_cancels_on_first_ready_record(self):
+        from s11_s12 import scenario
+        stages = dict(scenario('http://10.0.2.2:8080', 'first'))
+        setup = """
+            pin=fixture
+            fn sleep { echo sleep >>trace }
+            fn rpc {
+                echo $1 >>trace
+                switch($1){
+                case launch
+                    ~ $2 3
+                case output
+                    if(test -e polled) echo $ready
+                    if not { echo yes >polled; echo NOT-ALIVE }
+                case cancel
+                    ~ $2 3 && ~ $allow yes
+                }
+            }
+        """
+        for ready, allow, success, expected in [
+            ('ALIVE', 'yes', True, ['launch', 'output', 'sleep', 'output', 'cancel']),
+            ('ALIVE', 'no', False, ['launch', 'output', 'sleep', 'output', 'cancel']),
+            ('NOT-ALIVE', 'yes', False, ['launch'] + ['output', 'sleep'] * 10),
+        ]:
+            with self.subTest(ready=ready, allow=allow):
+                (self.home / 'polled').unlink(missing_ok=True)
+                trace = self.home / 'trace'
+                trace.write_text('')
+                self.env.update(ready=ready, allow=allow)
+                self.shell(setup + stages['ACTIVE'], ok=success)
+                self.assertEqual(trace.read_text().splitlines(), expected)
+
     def test_background_job_dispatch(self):
         result = self.shell("""
             fn /amd64/bin/ryzwork {
