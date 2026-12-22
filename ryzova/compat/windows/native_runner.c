@@ -42,7 +42,9 @@ void main(int argc,char **argv) {
     CwInputFile inputs[CW_INPUT_FILES];
     uint32_t input_count=0;
     int bindings,cert=0;
-    char *dllpath=nil;
+    char *dllpath=nil,*linkpaths[CW_LINK_LIMIT];
+    CwLinks *links=nil;
+    uint32_t linkcount=0;
     CwDll *dll=nil;
     CwInput library;
     unsigned char *dllimage=nil;
@@ -69,6 +71,10 @@ void main(int argc,char **argv) {
                 if(!((*p>='a' && *p<='z') || (*p>='A' && *p<='Z') ||
                      (*p>='0' && *p<='9') || *p=='_'))sysfatal("invalid environment name");
             values[envc++]=argv[++i];
+        }
+        else if(!strcmp(argv[i],"-link")){
+            if(linkcount==CW_LINK_LIMIT || i+1>=argc)sysfatal("expected up to four -link sources");
+            linkpaths[linkcount++]=argv[++i];
         }
         else if(!strcmp(argv[i],"-dll")){
             if(dllpath || i+1>=argc)sysfatal("expected one -dll source");
@@ -123,7 +129,7 @@ void main(int argc,char **argv) {
         else if(!strcmp(argv[i],"-R") && i+1<argc){rights=strtoul(argv[++i],&end,0);if(*end || !rights || rights>31)sysfatal("rights");}
         else if(!strcmp(argv[i],"-a") && i+1<argc){apis=strtoul(argv[++i],&end,0);if(*end || apis>CW_LOW_API_MASK)sysfatal("API mask");}
         else if(!strcmp(argv[i],"-A") && i+1<argc){api_hi=strtoul(argv[++i],&end,0);if(*end || (api_hi&~cw_api_word_mask(1)))sysfatal("high API mask");}
-        else sysfatal("usage: compact-windows [--memory MIB] [-env NAME VALUE] [-stdio] [-stdin | -stream bytes [-input-file name source ...] [-console] [-large-records | -batch lines | [-slices count] [-crt-pool MIB]]] [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c UTF-8-command-line] [-dll source] [PE | [-sections | -cert-table] -argv PE [args...]]");
+        else sysfatal("usage: compact-windows [--memory MIB] [-env NAME VALUE] [-stdio] [-stdin | -stream bytes [-input-file name source ...] [-console] [-large-records | -batch lines | [-slices count] [-crt-pool MIB]]] [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c UTF-8-command-line] [-dll source | -link source ...] [PE | [-sections | -cert-table] -argv PE [args...]]");
         i++;
     }
     heap_limit=CW_HEAP_LIMIT_FOR(profile);
@@ -131,6 +137,8 @@ void main(int argc,char **argv) {
     if(i>=argc || (!useargv && i!=argc-1) || (syncpath && !root))sysfatal("executable or grant arguments");
     if(input_count && (!stream || batch || root))
         sysfatal("-input-file requires -stream without -batch or directory grants");
+    if(linkcount && (!useargv || profile || batch || cw_present || dllpath))
+        sysfatal("-link requires strict -argv without -dll, -batch or -G");
     if((dllpath || cert) && (!useargv || batch || cw_present))
         sysfatal("-dll and -cert-table require -argv without -batch or -G");
     if(cert && mode==CW_INPUT_SECTIONS)sysfatal("-cert-table includes section reads");
@@ -154,7 +162,16 @@ void main(int argc,char **argv) {
     if(useargv && mode==CW_INPUT_LEGACY)mode=CW_INPUT_PREFIX;
     imagearg=i;
     if(rfork(RFNAMEG|RFENVG)<0)sysfatal("private namespace: %r");
-    readimage(argv[i],mode,&input,0);api_words[0]=api_hi;status=cw_plan_app(&input,0,&plan,profile,bindings);
+    readimage(argv[i],mode,&input,0);
+    api_words[0]=api_hi;
+    if(linkcount){
+        links=mallocz(sizeof(*links),1);
+        if(!links)sysfatal("DLL link state");
+        links->count=linkcount;
+        for(j=0;j<linkcount;j++)readimage(linkpaths[j],CW_INPUT_LEGACY,&links->files[j],1);
+        status=cw_plan_linked(&input,&plan,bindings,links);
+        if(!status)dllbytes=links->bytes;
+    }else status=cw_plan_app(&input,0,&plan,profile,bindings);
     if(!status){
         if(plan.api_mask&~apis)status=CW_API;
         for(i=0;i<CW_API_WORDS-1;i++)if(plan.api_mask_high[i]&~api_words[i])status=CW_API;
@@ -175,11 +192,11 @@ void main(int argc,char **argv) {
     if(!ryzmem_charge(&memory,plan.image_bytes) ||
        !ryzmem_charge(&memory,CW_STACK+4096) ||
        !ryzmem_charge(&memory,heap_limit) ||
-       (dll && !ryzmem_charge(&memory,dllbytes)) ||
+       (dllbytes && !ryzmem_charge(&memory,dllbytes)) ||
        (input_count && !ryzmem_charge(&memory,input_count*CW_FILE_LIMIT)) ||
        (pool && !ryzmem_charge(&memory,pool)))sysfatal("guest memory admission");
     m=mallocz(sizeof(*m),1);s=mallocz(sizeof(*s),1);launch=mallocz(sizeof(*launch),1);
-    arena=malloc((size_t)plan.image_bytes+CW_STACK);heap=malloc(heap_limit);
+    arena=malloc((size_t)plan.image_bytes+CW_STACK+(links?dllbytes:0));heap=malloc(heap_limit);
     if(!m || !s || !launch || !arena || !heap)sysfatal("bounded runtime allocation");
     launch->api_mask=apis;launch->profile_flags=profile;for(i=0;i<CW_API_WORDS-1;i++)launch->api_mask_high[i]=api_words[i];launch->console_mask=3;
     if(useargv){
@@ -198,8 +215,14 @@ void main(int argc,char **argv) {
            !cw_launch_text(values[j],launch->environment[j].value,256))
             sysfatal("invalid UTF-8 or Windows environment entry too long");
     }
-    status=cw_load_app(&input,0,arena,(size_t)plan.image_bytes+CW_STACK,m,profile,bindings);
-    if(!status)status=cw_attach_services(m,s,launch,heap,heap_limit);
+    if(links){
+        status=cw_start_linked(&input,bindings,links,arena,(size_t)plan.image_bytes+CW_STACK+dllbytes,
+                               m,s,launch,heap,heap_limit);
+        for(j=0;j<linkcount;j++)free(links->files[j].bytes);
+    }else{
+        status=cw_load_app(&input,0,arena,(size_t)plan.image_bytes+CW_STACK,m,profile,bindings);
+        if(!status)status=cw_attach_services(m,s,launch,heap,heap_limit);
+    }
     if(!status && dll){
         dllimage=malloc(dllbytes);
         status=cw_attach_dll(m,&library,dll,dllimage,dllbytes);
@@ -227,7 +250,7 @@ void main(int argc,char **argv) {
         memset(&grant,0,sizeof grant);strcpy(grant.ref,"work");grant.drive='C';grant.rights=rights;
         status=cw_attach_files(m,ns,&grant,1,cw_file_native_ops(),provider);
     }
-    owned=input.size+dllbytes+(dll?sizeof(*dll):0)+plan.image_bytes+CW_STACK+heap_limit+sizeof(*m)+sizeof(*s)+sizeof(*launch)+(ns?sizeof(*ns):0)
+    owned=input.size+dllbytes+(links?sizeof(*links):0)+(dll?sizeof(*dll):0)+plan.image_bytes+CW_STACK+heap_limit+sizeof(*m)+sizeof(*s)+sizeof(*launch)+(ns?sizeof(*ns):0)
         +(s->standard_input?sizeof(*s->standard_input):0);
     if(!status && profile){randomfd=open("/dev/random",OREAD);if(randomfd>=0){s->random_read=random_bytes;s->random_context=&randomfd;}}
     if(!status){
@@ -266,7 +289,8 @@ void main(int argc,char **argv) {
     print("CW_PROFILE flags=%ud unresolved=%ud stop_import=%ud\n",profile,plan.unresolved_imports,m->stop_import);
     print("CW_OUT ");for(i=0;i<(int)s->output_bytes[0];i++)print("%02ux",s->output[0][i]);print("\nCW_ERR ");for(i=0;i<(int)s->output_bytes[1];i++)print("%02ux",s->output[1][i]);print("\n");
     for(i=0;i<CW_API_COUNT;i++)if(s->calls[i])print("CW_CALL %s %ud\n",cw_api_name(i),s->calls[i]);
-    free(dllimage);free(dll);
+    if(links && links->active)print("CW_LINK modules=%ud bytes=%ud\n",links->count,links->bytes);
+    free(links);free(dllimage);free(dll);
     cw_files_close_all(m);cw_file_native_destroy(provider);free(ns);free(heap);free(arena);free(launch);free(s->standard_input);free(s);free(m);free(input.bytes);
     exits(status?"guest stopped":nil);
 }

@@ -568,50 +568,53 @@ static int import_string(CwMachine *m,uint64_t at,char *out,unsigned int capacit
     }
     return 0;
 }
-/* A guest may name only the immutable snapshot chosen by its launcher.
+static CwDll *find_module(CwServices *s,const char *name,uint64_t handle) {
+    CwDll *d;
+    for(d=s->dll;d;d=d->next)
+        if(name?!strcmp(d->name,name):d->plan.base==handle)return d;
+    return NULL;
+}
+/* A guest may name only the immutable snapshots chosen by its launcher.
    Match ASCII basenames exactly after folding case. Never search a path. */
 static uint64_t load_library(CwMachine *m,unsigned int id,const uint64_t *a) {
     CwServices *s=m->services;
-    CwDll *d=s->dll;
+    CwDll *d;
     char name[64];
     int wide=id==CW_LOAD_LIBRARY_W || id==CW_LOAD_LIBRARY_EX_W;
     if((id==CW_LOAD_LIBRARY_EX_A || id==CW_LOAD_LIBRARY_EX_W) && (a[1] || (uint32_t)a[2]))
         return fail(s,ERR_PARAMETER);
     if(!a[0])return fail(s,ERR_PARAMETER);
-    if(!d || !import_string(m,a[0],name,sizeof(name),1,wide) || strcmp(name,d->name))return fail(s,126);
+    if(!import_string(m,a[0],name,sizeof(name),1,wide))return fail(s,126);
+    d=find_module(s,name,0);
+    if(!d)return fail(s,126);
     if(d->refs==UINT32_MAX)return fail(s,ERR_MEMORY);
     d->refs++;
     return d->plan.base;
 }
 static int service_module(CwMachine *m,uint64_t at,int wide,uint64_t *result) {
-    CwDll *d=m->services->dll;
+    CwDll *d;
     char name[128];int module;
     if(!at){*result=m->plan.base;return CW_OK;}
     if(!import_string(m,at,name,sizeof(name),1,wide))return CW_API;
     module=cw_api_module_id(name);
-    if(d && d->refs && !strcmp(name,d->name))*result=d->plan.base;
+    d=find_module(m->services,name,0);
+    if(d && d->refs)*result=d->plan.base;
     else if(!module)*result=fail(m->services,126);
     else *result=UINT64_C(0x20000)+(unsigned int)module;
     return CW_OK;
 }
 static int dll_address(CwMachine *m,CwDll *d,uint64_t symbol,uint64_t *result) {
-    uint32_t i,index=d->count;
     char name[128];
-    if(symbol<=65535){
-        if(symbol>=d->first)index=(uint32_t)symbol-d->first;
-    }else{
-        if(!import_string(m,symbol,name,sizeof(name),0,0))return CW_API;
-        for(i=0;i<d->named;i++)if(!strcmp(name,d->names[i])){index=d->indexes[i];break;}
-    }
-    if(index>=d->count)*result=fail(m->services,127);
-    else *result=d->plan.base+d->targets[index];
+    if(symbol>65535 && !import_string(m,symbol,name,sizeof(name),0,0))return CW_API;
+    *result=cw_dll_export(d,symbol>65535?name:NULL,(uint32_t)symbol);
+    if(!*result)m->services->last_error=127;
     return CW_OK;
 }
 static int service_address(CwMachine *m,const uint64_t *a,uint64_t *result) {
     CwServices *s=m->services;char name[128];int id;uint64_t module=a[0]-UINT64_C(0x20001);
+    CwDll *d=find_module(s,NULL,a[0]);
     *result=0;
-    if(s->dll && s->dll->refs && a[0]==s->dll->plan.base)
-        return dll_address(m,s->dll,a[1],result);
+    if(d && d->refs)return dll_address(m,d,a[1],result);
     if(module>=sizeof(modules)/sizeof(modules[0])){s->last_error=126;return CW_OK;}
     if(a[1]<=65535){s->last_error=127;return CW_OK;}
     if(!import_string(m,a[1],name,sizeof(name),0,0))return CW_API;
@@ -669,10 +672,13 @@ int cw_api_dispatch(CwMachine *m) {
     case CW_WIDE_TO_MULTI:result=wide_to_multi(m,a);break;
     case CW_LOAD_LIBRARY_A:case CW_LOAD_LIBRARY_W:case CW_LOAD_LIBRARY_EX_A:case CW_LOAD_LIBRARY_EX_W:
         result=load_library(m,id,a);break;
-    case CW_FREE_LIBRARY:
-        if(!s->dll || !s->dll->refs || a[0]!=s->dll->plan.base)result=fail(s,ERR_INVALID_HANDLE);
-        else {s->dll->refs--;result=1;}
+    case CW_FREE_LIBRARY:{
+        CwDll *d=find_module(s,NULL,a[0]);
+        /* An IAT binding owns one process-lifetime reference. */
+        if(!d || d->refs<=d->pinned)result=fail(s,ERR_INVALID_HANDLE);
+        else {d->refs--;result=1;}
         break;
+    }
     case CW_MODULE_HANDLE_A:case CW_MODULE_HANDLE_W:{
         int status=service_module(m,a[0],id==CW_MODULE_HANDLE_W,&result);
         if(status)return status;

@@ -400,7 +400,44 @@ int cw_import_label(const unsigned char *file,const CwPlan *plan,uint32_t slot,c
     for(p=symbol;*p;p++)if(*p<32 || *p==127)*p='?';
     return 1;
 }
-static int import_table(const unsigned char *f,CwPlan *p,uint32_t rva,uint32_t bytes,int bindings) {
+/* Dynamic and startup lookup must agree on both the exact export spelling
+   and the nonzero ordinal base. A zero return always means no code target. */
+uint64_t cw_dll_export(const CwDll *d,const char *name,uint32_t ordinal) {
+    uint32_t i,index;
+    if(name){
+        for(i=0;i<d->named;i++)if(!strcmp(name,d->names[i]))break;
+        if(i==d->named)return 0;
+        index=d->indexes[i];
+    }else{
+        if(ordinal<d->first)return 0;
+        index=ordinal-d->first;
+    }
+    return index<d->count?d->plan.base+d->targets[index]:0;
+}
+/* Each file is a leaf DLL. cw_plan_dll calls the DLL-only validator with
+   linking disabled, so parsing cannot recurse down a dependency chain. */
+static int plan_modules(CwLinks *links,const CwPlan *app) {
+    uint32_t i,j;
+    int status;
+    if(!links->count || links->count>CW_LINK_LIMIT || links->active)return CW_API;
+    links->bytes=links->used=0;
+    memset(links->targets,0,sizeof(links->targets));
+    for(i=0;i<links->count;i++){
+        CwDll *d=&links->modules[i];
+        status=cw_plan_dll(&links->files[i],app,d);
+        if(status)return status;
+        for(j=0;j<i;j++){
+            CwDll *other=&links->modules[j];
+            if(!strcmp(d->name,other->name))return CW_UNSUPPORTED;
+            if(d->plan.base<other->plan.base+other->plan.image_bytes &&
+               other->plan.base<d->plan.base+d->plan.image_bytes)return CW_MAPPING;
+        }
+        links->bytes+=d->plan.image_bytes;
+        if((uint64_t)links->bytes+app->image_bytes+CW_STACK+4096>CW_MAX_MEMORY)return CW_MEMORY;
+    }
+    return CW_OK;
+}
+static int import_table(const unsigned char *f,CwPlan *p,uint32_t rva,uint32_t bytes,int bindings,CwLinks *links) {
     const unsigned char *table;uint32_t modules,mi,total=0,minimum=UINT32_MAX,maximum=0;
     char module_names[16][64];
     uint32_t lookup_rva[16],iat_rva[16],iat_bytes[16],advertised_rva=p->iat_rva,advertised_bytes=p->iat_bytes;
@@ -417,11 +454,18 @@ static int import_table(const unsigned char *f,CwPlan *p,uint32_t rva,uint32_t b
     }
     if(!modules)return CW_HEADER;
     for(mi=0;mi<modules;mi++) {
+        const CwDll *library=NULL;
         const unsigned char *d=table+mi*20;uint32_t oft=u32(d),ft=u32(d+16),n,k,module_id;char module[64],name[128];
         if(u32(d+4) || u32(d+8) || !ft || (ft&7) || (oft&7) || !ascii_name(f,p,u32(d+12),module,sizeof(module)))return CW_UNSUPPORTED;
         for(n=0;module[n];n++)if(module[n]>='A' && module[n]<='Z')module[n]=(char)(module[n]+32);
         module_id=(uint32_t)cw_api_module_id(module);
-        if(!module_id && !(p->profile_flags&CW_PROFILE_DEFER_IMPORTS))return CW_UNSUPPORTED;
+        if(!module_id && links){
+            for(k=0;k<links->count;k++)if(!strcmp(module,links->modules[k].name))break;
+            if(k==links->count)return CW_UNSUPPORTED;
+            library=&links->modules[k];
+            links->used|=1U<<k;
+        }
+        if(!module_id && !library && !(p->profile_flags&CW_PROFILE_DEFER_IMPORTS))return CW_UNSUPPORTED;
         for(k=0;k<mi;k++)if(!strcmp(module_names[k],module))return CW_UNSUPPORTED;
         strcpy(module_names[mi],module);if(!oft)oft=ft;
         for(n=0;n<=CW_MAX_IMPORTS;n++) {
@@ -430,7 +474,25 @@ static int import_table(const unsigned char *f,CwPlan *p,uint32_t rva,uint32_t b
             lookup=backed(f,p,oft+n*8,8);iat=backed(f,p,ft+n*8,8);
             if(!lookup || !iat || u64(lookup)!=u64(iat))return CW_HEADER;
             value=u64(lookup);if(!value)break;
-            if(total==CW_MAX_IMPORTS || value>UINT32_MAX-2 || !backed(f,p,(uint32_t)value,2) || !ascii_name(f,p,(uint32_t)value+2,name,sizeof(name)))return CW_UNSUPPORTED;
+            if(total==CW_MAX_IMPORTS)return CW_UNSUPPORTED;
+            p->imports[total].module_rva=u32(d+12);
+            p->imports[total].iat=ft+n*8;
+            if(value&UINT64_C(0x8000000000000000)){
+                /* PE32+ ordinal thunks reserve every bit between the flag
+                   and the low word. Built-in contracts remain name-only. */
+                if(!library || (value&UINT64_C(0x7fffffffffff0000)))return CW_UNSUPPORTED;
+                links->targets[total]=cw_dll_export(library,NULL,(uint16_t)value);
+            }else{
+                if(value>UINT32_MAX-2 || !backed(f,p,(uint32_t)value,2) ||
+                   !ascii_name(f,p,(uint32_t)value+2,name,sizeof(name)))return CW_UNSUPPORTED;
+                p->imports[total].name_rva=(uint32_t)value+2;
+                if(library)links->targets[total]=cw_dll_export(library,name,0);
+            }
+            if(library){
+                if(!links->targets[total])return CW_UNSUPPORTED;
+                p->imports[total++].api=CW_DLL_IMPORT;
+                continue;
+            }
             api=cw_api_id(name);
             if(!(bindings&CW_BIND_DLL) && api>=CW_LOAD_LIBRARY_A && api<=CW_MODULE_HANDLE_W)api=-1;
             /* Legacy trace masks deliberately leave these slots unresolved.
@@ -446,9 +508,7 @@ static int import_table(const unsigned char *f,CwPlan *p,uint32_t rva,uint32_t b
                 if(cw_plan_has_api(p,(unsigned int)api))return CW_UNSUPPORTED;
                 cw_plan_add_api(p,(unsigned int)api);
             }
-            p->imports[total].module_rva=u32(d+12);
-            p->imports[total].name_rva=(uint32_t)value+2;
-            p->imports[total].iat=ft+n*8;p->imports[total].api=api<0?UINT32_MAX:(uint32_t)api;total++;
+            p->imports[total++].api=api<0?UINT32_MAX:(uint32_t)api;
         }
         if(!n)return CW_HEADER;
         lookup_rva[mi]=oft;iat_rva[mi]=ft;iat_bytes[mi]=(n+1)*8;
@@ -537,7 +597,7 @@ static int unwind_metadata(const unsigned char *f,const CwPlan *p,uint32_t rva,u
     return CW_OK;
 }
 static int plan_image(const unsigned char *f,size_t size,uint64_t base,CwPlan *out,
-                       uint32_t *unsupported_directory,uint32_t profile,uint64_t section_file_size,int bindings,int dll) {
+                       uint32_t *unsupported_directory,uint32_t profile,uint64_t section_file_size,int bindings,int dll,CwLinks *links) {
     uint32_t cert=0,cert_bytes=0;
     RyzMemSpace space;
     CwPlan p;uint32_t pe,opt,table,alignment,file_alignment,dirs,i,entry_ok=0;
@@ -666,7 +726,12 @@ static int plan_image(const unsigned char *f,size_t size,uint64_t base,CwPlan *o
         return CW_UNSUPPORTED;
     }
     i=(uint32_t)tls_metadata(f,&p,table,tls_rva,tls_bytes);if(i)return (int)i;
-    i=(uint32_t)import_table(f,&p,imports_rva,imports_bytes,bindings);if(i)return (int)i;
+    if(links){
+        i=(uint32_t)plan_modules(links,&p);
+        if(i)return (int)i;
+    }
+    i=(uint32_t)import_table(f,&p,imports_rva,imports_bytes,bindings,links);if(i)return (int)i;
+    if(links && links->used!=(1U<<links->count)-1)return CW_UNSUPPORTED;
     /* The aggregate IAT may have been inferred when directory 12 was absent. */
     if(p.tls_present && p.iat_bytes && (uint64_t)p.tls_index<(uint64_t)p.iat_rva+p.iat_bytes &&
        (uint64_t)p.iat_rva<(uint64_t)p.tls_index+4)return CW_MAPPING;
@@ -730,7 +795,7 @@ int cw_plan_dll(const CwInput *in,const CwPlan *app,CwDll *d) {
     int status;
     if(!d || !in || !app || in->section_file_size)return CW_HEADER;
     memset(d,0,sizeof(*d));
-    status=plan_image(in->bytes,in->size,0,&d->plan,NULL,0,0,0,1);
+    status=plan_image(in->bytes,in->size,0,&d->plan,NULL,0,0,0,1,NULL);
     if(status)return status;
     /* Leave the low handle range and a guard below the application free.
        All stack and service mappings live above the main image. */
@@ -769,30 +834,38 @@ int cw_attach_dll(CwMachine *m,const CwInput *in,CwDll *d,unsigned char *image,s
 }
 static unsigned char *dll_memory(CwDll *d,uint64_t at,size_t n,unsigned int rights) {
     int k;
-    if(!d || !d->refs || rights==CW_W || at<d->plan.base ||
-       !span(d->plan.image_bytes,at-d->plan.base,n))return NULL;
-    at-=d->plan.base;
-    if(rights==CW_R && span(d->plan.headers,at,n))return d->image+(size_t)at;
-    k=section_at(&d->plan,(uint32_t)at,(uint32_t)n,0);
-    if(k<0 || !(d->plan.sections[k].permissions&rights))return NULL;
-    return d->image+(size_t)at;
+    if(rights==CW_W)return NULL;
+    for(;d;d=d->next){
+        uint64_t off=at-d->plan.base;
+        if(!d->refs || at<d->plan.base || !span(d->plan.image_bytes,off,n))continue;
+        if(rights==CW_R && span(d->plan.headers,off,n))return d->image+(size_t)off;
+        k=section_at(&d->plan,(uint32_t)off,(uint32_t)n,0);
+        if(k<0 || !(d->plan.sections[k].permissions&rights))return NULL;
+        return d->image+(size_t)off;
+    }
+    return NULL;
+}
+int cw_plan_linked(const CwInput *in,CwPlan *out,int bindings,CwLinks *links) {
+    if(!in || !links)return CW_HEADER;
+    return plan_image(in->bytes,in->size,0,out,NULL,0,in->section_file_size,
+                      bindings|CW_BIND_DLL,0,links);
 }
 
 int cw_plan(const unsigned char *f,size_t size,uint64_t base,CwPlan *out) {
-    return plan_image(f,size,base,out,NULL,0,0,0,0);
+    return plan_image(f,size,base,out,NULL,0,0,0,0,NULL);
 }
 int cw_plan_diagnostic(const unsigned char *f,size_t size,uint64_t base,CwPlan *out,uint32_t *directory) {
-    return plan_image(f,size,base,out,directory,0,0,0,0);
+    return plan_image(f,size,base,out,directory,0,0,0,0,NULL);
 }
 int cw_plan_profile(const unsigned char *f,size_t size,uint64_t base,CwPlan *out,uint32_t profile) {
-    return plan_image(f,size,base,out,NULL,profile,0,0,0);
+    return plan_image(f,size,base,out,NULL,profile,0,0,0,NULL);
 }
 int cw_plan_input(const CwInput *in,uint64_t base,CwPlan *out,uint32_t profile) {
     return cw_plan_app(in,base,out,profile,0);
 }
 int cw_plan_app(const CwInput *in,uint64_t base,CwPlan *out,uint32_t profile,int bindings) {
     if(!in)return CW_HEADER;
-    return plan_image(in->bytes,in->size,base,out,NULL,profile,in->section_file_size,bindings,0);
+    return plan_image(in->bytes,in->size,base,out,NULL,profile,in->section_file_size,bindings,0,NULL);
 }
 static void store64(unsigned char *p,uint64_t value) {
     unsigned int i;for(i=0;i<8;i++)p[i]=(unsigned char)(value>>(8*i));
@@ -862,21 +935,25 @@ int cw_write(CwMachine *m,uint64_t at,const unsigned char *in,size_t n) {
     memcpy(p,in,n);return CW_OK;
 }
 static int load_image(const unsigned char *f,size_t size,uint64_t base,unsigned char *arena,
-                      size_t capacity,CwMachine *m,uint32_t profile,uint64_t section_file_size,int bindings) {
+                      size_t capacity,CwMachine *m,uint32_t profile,uint64_t section_file_size,int bindings,CwLinks *links) {
     CwPlan p;uint32_t i;int status;
     if(!m)return CW_HEADER;
     memset(m,0,sizeof(*m));
-    status=plan_image(f,size,base,&p,NULL,profile,section_file_size,bindings,0);
+    status=plan_image(f,size,base,&p,NULL,profile,section_file_size,bindings,0,links);
     if(status)return m->status=status;
-    if(!arena || capacity<(size_t)p.image_bytes+CW_STACK)return m->status=CW_MEMORY;
+    if(!arena || capacity<(size_t)p.image_bytes+CW_STACK+(links?links->bytes:0))return m->status=CW_MEMORY;
     /* f and arena must not alias. Use uintptr_t to avoid unrelated-pointer UB. */
     if(cw_overlap(arena,capacity,f,size))return m->status=CW_MEMORY;
     memset(arena,0,(size_t)p.image_bytes+CW_STACK);
     copy_sections(arena,f,&p);
     status=relocations(f,&p,arena);if(status)return m->status=status;
     for(i=0;i<p.import_count;i++) {
-        unsigned int n;uint64_t token=p.imports[i].api==UINT32_MAX?CW_MISSING_IMPORT_BASE+16U*i:cw_api_token(p.imports[i].api);
-        for(n=0;n<8;n++)arena[p.imports[i].iat+n]=(unsigned char)(token>>(n*8));
+        uint32_t api=p.imports[i].api;
+        uint64_t token;
+        if(api==CW_DLL_IMPORT)token=links->targets[i];
+        else if(api==UINT32_MAX)token=CW_MISSING_IMPORT_BASE+16U*i;
+        else token=cw_api_token(api);
+        store64(arena+p.imports[i].iat,token);
     }
     m->plan=p;m->image=arena;m->stack=arena+p.image_bytes;
     /* Guard page between image and the non-executable stack; another after it. */
@@ -900,15 +977,74 @@ static int load_image(const unsigned char *f,size_t size,uint64_t base,unsigned 
     bootstrap(m);
     return CW_OK;
 }
+/* Check all writable backing against the launch state and snapshot bytes
+   before clearing the machine, preparing module metadata or copying images. */
+static int link_storage(const CwInput *in,CwLinks *links,unsigned char *arena,size_t capacity,
+                        CwMachine *m,CwServices *s,const CwLaunch *launch,unsigned char *heap,size_t heap_bytes) {
+    const void *objects[6];
+    size_t sizes[6];
+    uint32_t i,j;
+    objects[0]=m;sizes[0]=sizeof(*m);
+    objects[1]=s;sizes[1]=sizeof(*s);
+    objects[2]=links;sizes[2]=sizeof(*links);
+    objects[3]=arena;sizes[3]=capacity;
+    objects[4]=heap;sizes[4]=heap_bytes;
+    objects[5]=launch;sizes[5]=sizeof(*launch);
+    for(i=0;i<6;i++){
+        if(!objects[i] && sizes[i])return 0;
+        for(j=0;j<i;j++)if(cw_overlap(objects[i],sizes[i],objects[j],sizes[j]))return 0;
+        if(cw_overlap(objects[i],sizes[i],in,sizeof(*in)) ||
+           cw_overlap(objects[i],sizes[i],in->bytes,in->size))return 0;
+        for(j=0;j<links->count;j++)
+            if(cw_overlap(objects[i],sizes[i],links->files[j].bytes,links->files[j].size))return 0;
+    }
+    return 1;
+}
+int cw_start_linked(const CwInput *in,int bindings,CwLinks *links,unsigned char *arena,size_t capacity,
+                    CwMachine *m,CwServices *s,const CwLaunch *launch,unsigned char *heap,size_t heap_bytes) {
+    unsigned char *next;
+    uint32_t i;
+    int status;
+    if(!in || !links || !links->count || links->count>CW_LINK_LIMIT || links->active ||
+       !m || !s || !launch || m->services || s->bound_machine)return CW_API;
+    if(!link_storage(in,links,arena,capacity,m,s,launch,heap,heap_bytes))return CW_MEMORY;
+    /* Re-parse the snapshots at load time. Never trust an earlier size,
+       caller-provided target address or stale export table. */
+    status=load_image(in->bytes,in->size,0,arena,capacity,m,0,in->section_file_size,
+                      bindings|CW_BIND_DLL,links);
+    if(status)return status;
+    next=arena+m->plan.image_bytes+CW_STACK;
+    if(heap_bytes>CW_MAX_MEMORY || (uint64_t)m->plan.image_bytes+CW_STACK+4096+
+       links->bytes+heap_bytes>CW_MAX_MEMORY)status=CW_MEMORY;
+    else status=cw_attach_services(m,s,launch,heap,heap_bytes);
+    if(status){
+        memset(m,0,sizeof(*m));
+        return m->status=status;
+    }
+    /* No fallible operations after service attachment. Publish all modules
+       together before the first TLS callback or entry instruction. */
+    for(i=0;i<links->count;i++){
+        CwDll *d=&links->modules[i];
+        memset(next,0,d->plan.image_bytes);
+        copy_sections(next,links->files[i].bytes,&d->plan);
+        d->image=next;
+        d->refs=d->pinned=1;
+        d->next=i+1<links->count?&links->modules[i+1]:NULL;
+        next+=d->plan.image_bytes;
+    }
+    links->active=1;
+    s->dll=links->modules;
+    return CW_OK;
+}
 int cw_load_profile(const unsigned char *f,size_t size,uint64_t base,unsigned char *arena,size_t capacity,CwMachine *m,uint32_t profile) {
-    return load_image(f,size,base,arena,capacity,m,profile,0,0);
+    return load_image(f,size,base,arena,capacity,m,profile,0,0,NULL);
 }
 int cw_load_input(const CwInput *in,uint64_t base,unsigned char *arena,size_t capacity,CwMachine *m,uint32_t profile) {
     return cw_load_app(in,base,arena,capacity,m,profile,0);
 }
 int cw_load_app(const CwInput *in,uint64_t base,unsigned char *arena,size_t capacity,CwMachine *m,uint32_t profile,int bindings) {
     if(!in)return CW_HEADER;
-    return load_image(in->bytes,in->size,base,arena,capacity,m,profile,in->section_file_size,bindings);
+    return load_image(in->bytes,in->size,base,arena,capacity,m,profile,in->section_file_size,bindings,NULL);
 }
 int cw_load(const unsigned char *f,size_t size,uint64_t base,unsigned char *arena,size_t capacity,CwMachine *m) {
     return cw_load_profile(f,size,base,arena,capacity,m,0);

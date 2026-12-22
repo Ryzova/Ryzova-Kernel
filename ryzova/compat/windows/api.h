@@ -107,10 +107,22 @@ typedef struct CwStdin {
 typedef struct CwDll {
     CwPlan plan;
     unsigned char *image;
-    uint32_t refs, first, count, named;
+    struct CwDll *next;
+    uint32_t pinned, refs, first, count, named;
     char name[64], names[CW_DLL_EXPORTS][128];
     uint32_t targets[CW_DLL_EXPORTS], indexes[CW_DLL_EXPORTS];
 } CwDll;
+/* Zero-initialize one per launch. Only count and files come from the trusted launcher.
+   Targets are guest addresses indexed by the original import slot. */
+#define CW_LINK_LIMIT 4U
+#define CW_DLL_IMPORT (UINT32_MAX-1)
+typedef struct CwLinks {
+    uint32_t count;
+    CwInput files[CW_LINK_LIMIT];
+    CwDll modules[CW_LINK_LIMIT];
+    uint64_t targets[CW_MAX_IMPORTS];
+    uint32_t bytes, used, active;
+} CwLinks;
 struct CwServices {
     CwLaunch launch;
     uint32_t last_error, output_bytes[2], calls[CW_API_COUNT];
@@ -181,6 +193,12 @@ int cw_console_refill(CwStdin *);
 int cw_overlap(const void *,size_t,const void *,size_t);
 int cw_plan_dll(const CwInput *,const CwPlan *,CwDll *);
 int cw_attach_dll(CwMachine *,const CwInput *,CwDll *,unsigned char *,size_t);
+uint64_t cw_dll_export(const CwDll *,const char *,uint32_t);
+/* Strict startup imports. Allocate plan.image_bytes + CW_STACK + links.bytes
+   in one private arena. Keep links alive until its machine stops. */
+int cw_plan_linked(const CwInput *,CwPlan *,int,CwLinks *);
+int cw_start_linked(const CwInput *,int,CwLinks *,unsigned char *,size_t,
+                    CwMachine *,CwServices *,const CwLaunch *,unsigned char *,size_t);
 int cw_plan_app(const CwInput *,uint64_t,CwPlan *,uint32_t,int);
 int cw_load_app(const CwInput *,uint64_t,unsigned char *,size_t,CwMachine *,uint32_t,int);
 /* Run independent line groups from one admitted PE and immutable launch. */
