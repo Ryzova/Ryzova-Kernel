@@ -112,11 +112,12 @@ def compiled_library():
         path = Path(tmp)
         (path/'calc.def').write_text(f'LIBRARY {NAME}\nEXPORTS\n Add @7\n Value @8\n', encoding='ascii')
         subprocess.run(['cc', '-O2', '-m64', '-fno-stack-protector', '-fno-asynchronous-unwind-tables',
-                        '-ffreestanding', '-fno-pic', '-fno-ident', '-c', source, '-o', 'calc.o'],
-                       cwd=tmp, check=True)
+                        '-ffreestanding', '-fno-pic', '-fno-ident', '-fcf-protection=none',
+                        '-c', source, '-o', 'calc.o'], cwd=tmp, check=True)
         subprocess.run(['ld', '-mi386pep', '--dll', '--entry', '0', '--image-base', hex(BASE),
                         '--disable-dynamicbase', '--disable-reloc-section', '--no-insert-timestamp',
-                        '--strip-all', '--subsystem', 'console', '-o', NAME, 'calc.o', 'calc.def'],
+                        '--strip-all', '--subsystem', 'console', '-T', source.with_suffix('.ld'),
+                        '-o', NAME, 'calc.o', 'calc.def'],
                        cwd=tmp, check=True)
         return (path/NAME).read_bytes()
 
