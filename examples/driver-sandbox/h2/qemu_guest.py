@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Build pc64 and verify H2 through H11 in disposable AMD64 guests."""
+"""Build pc64 and verify H2 through H12 in disposable AMD64 guests."""
 import argparse
 import functools
 import gzip
@@ -43,7 +43,8 @@ def archive(dest, paths):
     return sha(dest)
 
 
-def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=False, h10=False, h11=False):
+def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=False, h10=False, h11=False, h12=False):
+    h11 = h11 or h12
     h10 = h10 or h11
     h9 = h9 or h10
     h8 = h8 or h9
@@ -80,6 +81,9 @@ def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=
     if h11:
         inputs.append(LAB + "/h11/mkfile")
         inputs.extend(str(p.relative_to(ROOT)) for p in ROOT.glob(LAB + "/h11/*.[ch]"))
+    if h12:
+        inputs.append(LAB + "/h12/mkfile")
+        inputs.extend(str(p.relative_to(ROOT)) for p in ROOT.glob(LAB + "/h12/*.[ch]"))
     return kernel, archive(web / "h2.tgz", sorted(inputs))
 
 
@@ -122,6 +126,8 @@ def session(disk, output, label, stages, timeout=180, composite=None, manager=No
         listener.settimeout(15)
         # Give H8 a fresh port after H2 unplugs the original mouse.
         controller = "qemu-xhci,id=h2usb" + (",p2=5" if composite else "")
+        if label == "blocks2":
+            controller += ",p3=1"
         cmd = ["qemu-system-x86_64", "-machine", "pc,accel=tcg", "-cpu", "qemu64",
                "-m", "2048", "-smp", "2", "-device", "virtio-scsi-pci,id=scsi",
                "-drive", f"if=none,id=vd0,file={disk},format=qcow2",
@@ -197,7 +203,9 @@ def session(disk, output, label, stages, timeout=180, composite=None, manager=No
                     for off in range(0, len(line), 8):
                         guest.stdin.write(line[off:off + 8])
                         time.sleep(0.03)
-                    if action == "h11-motion":
+                    if action == "h12-watch":
+                        storage.exercise(request, qmp, wait, data, guest.stdin, start, marker)
+                    elif action == "h11-motion":
                         wait(rb"^(?:H8_READY workers=1 protocol=report|" + marker + rb")\r?\n", start)
                         if b"H8_READY workers=1" not in data[start:]:
                             raise RuntimeError("H11 did not acquire the pointer")
@@ -457,7 +465,8 @@ def h7tests():
         ("cat /dev/usb/ep3.1/ctl /dev/usb/ep4.1/ctl; ps | grep h[234567]", [])]
 
 
-def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=False, h10=False, h11=False):
+def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=False, h10=False, h11=False, h12=False):
+    h11 = h11 or h12
     h10 = h10 or h11
     h9 = h9 or h10
     h8 = h8 or h9
@@ -554,6 +563,11 @@ def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=Fa
         import guest as classes
         extra.append((classes.BUILD+" && ! ./h11usb scan 4 && echo H11_NORMAL_DENIED; "+classes.HASHES,
                       ["H11_DENIED dedicated USB guest and valid request required", "H11_NORMAL_DENIED"]))
+    if h12:
+        sys.path.insert(0, str(ROOT / LAB / "h12"))
+        import blocks
+        extra.append((blocks.BUILD + " && ! ./h12usb watch 2 3 && echo H12_NORMAL_DENIED; " + blocks.HASHES,
+                      ["H12_DENIED use watch HUB PORT in dedicated USB guest", "H12_NORMAL_DENIED"]))
     normal = session(overlay(work / "normal.qcow2", kernel), output, "native", [
         IDENTITY, *setup,
         ("mk clean && mk check && echo H2_CHECK_OK; sha1sum -2 256 h2lab",
@@ -589,6 +603,9 @@ def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=Fa
         composite=composite, manager=manager, multi=multi)
     more = {}
     all_usb = usb
+    if h12:
+        more.update(blocks.run(session, overlay, raw, output, work, [IDENTITY, *setup], file_hash, normal[-1]))
+        normal = normal[:-1]
     if h11:
         more.update(classes.run(session, overlay(work / "classes.qcow2", raw, "raw"), output,
                                 work, [IDENTITY, *setup], registry_tests, file_hash, normal[-1]))
@@ -693,6 +710,7 @@ def main():
     parser.add_argument("--h9", action="store_true", help="include H3–H8 and same-port hotplug recovery")
     parser.add_argument("--h10", action="store_true", help="include H3–H9 and independent multi-port batches")
     parser.add_argument("--h11", action="store_true", help="include H3–H10 and HID/storage driver dispatch")
+    parser.add_argument("--h12", action="store_true", help="include H3–H11 and USB read-only block recovery")
     parser.add_argument("image", type=Path, help="pinned 9front-11952.amd64.qcow2.gz")
     parser.add_argument("output", type=Path, help="fresh directory for evidence")
     args = parser.parse_args()
@@ -703,19 +721,21 @@ def main():
         work = Path(folder)
         web = work / "web"
         web.mkdir()
-        inputs = prepare(web, args.h3, args.h4, args.h5, args.h6, args.h7, args.h8, args.h9, args.h10, args.h11)
+        inputs = prepare(web, args.h3, args.h4, args.h5, args.h6, args.h7, args.h8, args.h9, args.h10, args.h11, args.h12)
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(web))
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
                 result = verify(args.image, args.output, work, f"http://10.0.2.2:{server.server_port}",
-                                inputs, args.h3, args.h4, args.h5, args.h6, args.h7, args.h8, args.h9, args.h10, args.h11)
+                                inputs, args.h3, args.h4, args.h5, args.h6, args.h7, args.h8, args.h9, args.h10, args.h11, args.h12)
             finally:
                 server.shutdown()
     summary = json.dumps(result, indent=2) + "\n"
     (args.output / "summary.json").write_text(summary)
     suites = "H2/H3/H4/H5" if args.h5 else "H2/H3/H4" if args.h4 else "H2/H3" if args.h3 else "H2"
-    if args.h11:
+    if args.h12:
+        suites = "H2/H3/H4/H5/H6/H7/H8/H9/H10/H11/H12"
+    elif args.h11:
         suites = "H2/H3/H4/H5/H6/H7/H8/H9/H10/H11"
     elif args.h10:
         suites = "H2/H3/H4/H5/H6/H7/H8/H9/H10"

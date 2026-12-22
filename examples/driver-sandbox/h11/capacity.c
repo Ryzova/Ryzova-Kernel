@@ -11,8 +11,8 @@
 #endif
 #include "h11.h"
 
-static int
-same(H11Match *m)
+int
+h11same(H11Match *m)
 {
 	H11Probe p;
 	H11Match current;
@@ -52,9 +52,9 @@ exchange(H11Match *m, int in, int out, unsigned char *frame)
 	for(i = 0; i < 2; i++){
 		h11command(cmd, tag+i);
 		memcpy(frame, cmd+4, 4);
-		if(!same(m) || !h11send(out, cmd, H11Command) ||
+		if(!h11same(m) || !h11send(out, cmd, H11Command) ||
 		   h11read(in, frame+4, H11Data) != H11Data ||
-		   h11read(in, status, H11Status) != H11Status || !same(m))
+		   h11read(in, status, H11Status) != H11Status || !h11same(m))
 			return 0;
 		if(!status[12])
 			return 1;
@@ -66,18 +66,11 @@ exchange(H11Match *m, int in, int out, unsigned char *frame)
 }
 
 int
-h11capacity(H11Match *m, int scan, int n, char **args)
+h11measure(H11Match *m, H11Capacity *result)
 {
 	unsigned char frame[H11Frame];
-	H11Capacity result;
 	int in, out, ok;
 
-	if(n || (scan && args))
-		return 0;
-	if(scan){
-		print("H11_BULK in=%d out=%d lun=0 metadata-only=yes\n", m->in, m->out);
-		return 1;
-	}
 	in = h11open(m->id, m->in, 0);
 	if(in < 0)
 		return 0;
@@ -87,7 +80,21 @@ h11capacity(H11Match *m, int scan, int n, char **args)
 		ok = 0;
 	if(!h8close(in))
 		ok = 0;
-	if(!ok || !interpret(frame, &result) || !same(m))
+	return ok && interpret(frame, result) && h11same(m);
+}
+
+int
+h11capacity(H11Match *m, int scan, int n, char **args)
+{
+	H11Capacity result;
+
+	if(n || (scan && args))
+		return 0;
+	if(scan){
+		print("H11_BULK in=%d out=%d lun=0 metadata-only=yes\n", m->in, m->out);
+		return 1;
+	}
+	if(!h11measure(m, &result))
 		return 0;
 	capacity(result.block, result.bytes);
 	return 1;

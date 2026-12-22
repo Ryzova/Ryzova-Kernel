@@ -5,6 +5,9 @@
 #include "h2.h"
 #ifdef H11_RUNTIME
 #include "../h11/h11.h"
+#ifdef H12_RUNTIME
+#include "../h12/h12.h"
+#endif
 #endif
 
 #ifdef H2_QEMU
@@ -134,6 +137,12 @@ h2start(unsigned kind, int *fd)
 #ifdef H5_RUNTIME
 #ifdef H7_RUNTIME
 #ifdef H11_RUNTIME
+#ifdef H12_RUNTIME
+		if(kind == H12Read){
+			execl("./h12worker", "h12worker", "worker", mode, nil);
+			_exits("exec");
+		}
+#endif
 		if(kind == H11Disk){
 			execl("./h11worker", "h11worker", "worker", mode, nil);
 			_exits("exec");
@@ -255,10 +264,14 @@ main(int argc, char **argv)
 
 	if(argc == 3 && strcmp(argv[1], "worker") == 0){
 		s = argv[2];
+#ifdef H12_CHILD
+		if(strlen(s) != 2 || s[0] != '4')
+#else
 #ifdef H11_CHILD
 		if(strlen(s) != 2 || s[0] != '3')
 #else
 		if(strlen(s) != 2 || (s[0] != '1' && s[0] != '2'))
+#endif
 #endif
 			_exits("profile");
 #ifdef H2_TEST

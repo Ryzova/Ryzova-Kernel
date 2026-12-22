@@ -9,6 +9,9 @@
 #define print printf
 #endif
 #include "h11.h"
+#ifdef H12_RUNTIME
+#include "../h12/h12.h"
+#endif
 
 static int
 hidprobe(H11Probe *p, H11Match *m)
@@ -69,6 +72,10 @@ h3main(int argc, char **argv)
 	H11Match m;
 	int scan, id, ok;
 
+#ifdef H12_RUNTIME
+	if(argc > 1 && !strcmp(argv[1], "watch"))
+		return h12watch(argc, argv);
+#endif
 	scan = argc == 3 && !strcmp(argv[1], "scan");
 	if((!scan && (argc < 5 || argc > 5+4*H8Max || strcmp(argv[1], "run"))) ||
 	   !(id = h6address(argv[2])) || !h8dedicated()){

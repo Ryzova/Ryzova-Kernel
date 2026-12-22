@@ -37,6 +37,8 @@ struct H11Capacity {
 
 int h11match(H11Probe*, H11Match*);
 int h11storage(H11Probe*, H11Match*);
+int h11same(H11Match*);
+int h11measure(H11Match*, H11Capacity*);
 int h11capacity(H11Match*, int, int, char**);
 void h11command(unsigned char*, unsigned);
 int h11decode(unsigned char*, int, H11Capacity*);

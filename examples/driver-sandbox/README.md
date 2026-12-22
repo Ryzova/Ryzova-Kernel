@@ -22,6 +22,8 @@ The [H10 multi-device manager](h10/README.md) runs two to four independent
 port brokers from a single foreground command.
 The [H11 USB class framework](h11/README.md) dispatches approved HID
 reports and read-only storage capacity queries from the same terminal tool.
+The [H12 block reader](h12/README.md) adds bounded storage reads,
+fresh approval after disconnect and emulated USB 2 and USB 3 recovery tests.
 
 This example tests whether two device models can share one decoder, while
 separate workers limit the effect of a bad report or a failed decoder. It
