@@ -8,6 +8,8 @@
 #include <ryzmem.h>
 #include <ryzpager.h>
 #include <ryzdemand.h>
+#define K9_PLAN9
+#include <ryzlink.h>
 #else
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +19,7 @@
 #include "../../../sys/include/ryzmem.h"
 #include "../../../sys/include/ryzpager.h"
 #include "../../../sys/include/ryzdemand.h"
+#include "../../../sys/include/ryzlink.h"
 #endif
 
 static int
@@ -34,6 +37,33 @@ dm_read(void *context,uint64_t off,unsigned char *buf,size_t bytes)
     return 1;
 }
 
+/* Read a page into the guest frame. Reapply only this page's bindings
+ * on clean refaults. Dirty restores go through the ordinary K8 pager. */
+static int
+dm_linkread(void *context,uint64_t tag,unsigned char *buf,size_t bytes)
+{
+    K9Link *g=context;
+    K9Module *m;
+    RyzMemWord off=tag&0xffffffffULL,at,end,v;
+    unsigned i;
+
+    if((tag>>32)>=g->count || bytes>PgSize)return 0;
+    m=&g->files[tag>>32];
+    if(!k9readfile(m,off,buf,(unsigned)bytes))return 0;
+    at=m->iatfile;
+    end=at+m->iatbytes;
+    if(off>=end || off+bytes<=at)return 1;
+    if(at<off)at=off;
+    if(end>off+bytes)end=off+bytes;
+    if(at%8 || end%8)return 0;
+    g->fills++;
+    for(;at<end;at+=8){
+        v=g->targets[m->first+(at-m->iatfile)/8];
+        for(i=0;i<8;i++)buf[at-off+i]=(unsigned char)(v>>(8*i));
+    }
+    return 1;
+}
+
 static int
 dm_transfer(void *context,uint64_t at,unsigned char *data,size_t n,unsigned rights)
 {
@@ -42,8 +72,12 @@ dm_transfer(void *context,uint64_t at,unsigned char *data,size_t n,unsigned righ
 }
 
 static int
-dm_run(int mac,char *mib,char *path)
+dm_run(int mac,int argc,char **argv)
 {
+    K9Link *g=0;
+    char *paths[K9Libraries],*path;
+    unsigned n=0;
+    int ready;
     PgPool pool;
     PgSpace space;
     DemandImage image;
@@ -58,7 +92,17 @@ dm_run(int mac,char *mib,char *path)
 #else
     struct stat st;
 #endif
-    limit=ryzmem_mib(mib);
+    if(argc<2)return 64;
+    limit=ryzmem_mib(argv[0]);
+    argc--;
+    argv++;
+    while(argc>1){
+        if(mac || argc<3 || n==K9Libraries || strcmp(argv[0],"--dll") || !*argv[1])return 64;
+        paths[n++]=argv[1];
+        argv+=2;
+        argc-=2;
+    }
+    path=argv[0];
     if(!limit)return 64;
 #ifdef CW_PLAN9
     fd=open(path,OREAD);
@@ -76,9 +120,16 @@ dm_run(int mac,char *mib,char *path)
     memset(&pool,0,sizeof pool);
     pool.limit=limit*(RyzMemMiB/PgSize);
     pool.demand=1;
-    if(dm_read(&fd,0,header,length<PgSize?(size_t)length:PgSize) &&
-       dm_plan(&image,mac,header,length) &&
-       pg_start(&space,&pool,image.loads,image.count,&fd,dm_read,0)){
+    if(n){
+        g=k9plan(fd,length,n,paths);
+        ready=g && pg_start(&space,&pool,g->loads,g->segments,g,dm_linkread,0);
+        if(ready)image.entry=g->files[0].image.entry;
+    }else{
+        ready=dm_read(&fd,0,header,length<PgSize?(size_t)length:PgSize) &&
+              dm_plan(&image,mac,header,length) &&
+              pg_start(&space,&pool,image.loads,image.count,&fd,dm_read,0);
+    }
+    if(ready){
         status=CW_MEMORY;
         m=malloc(sizeof *m);
         if(m){
@@ -108,6 +159,15 @@ dm_run(int mac,char *mib,char *path)
         }
         pg_drop(&space);
     }
+    if(g){
+#ifdef CW_PLAN9
+        fprint(2,"K9_LINK libs=%ud imports=%ud metadata_reads=%ud metadata_bytes=%ud iat_fills=%ud\n",
+#else
+        fprintf(stderr,"K9_LINK libs=%u imports=%u metadata_reads=%u metadata_bytes=%u iat_fills=%u\n",
+#endif
+               n,g->imports,g->reads,g->bytes,g->fills);
+    }
+    k9drop(g);
     close(fd);
 #ifdef CW_PLAN9
     fprint(2,"K3_PAGES status=%d peak_pages=%ud charged_peak=%ud faults=%ud evictions=%ud packed=%ud restored=%ud remaining=%ud steps=%ud code=%ud\n",

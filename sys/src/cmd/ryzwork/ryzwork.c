@@ -9,6 +9,7 @@ typedef uvlong Offset;
 #define _POSIX_C_SOURCE 200809L
 #define _FILE_OFFSET_BITS 64
 #include <stdio.h>
+#include <stdlib.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <string.h>
@@ -19,9 +20,12 @@ typedef unsigned long long Offset;
 #ifdef RYZ_PLAN9
 #include <ryzmem.h>
 #include <ryzdemand.h>
+#define K9_PLAN9
+#include <ryzlink.h>
 #else
 #include "../../../include/ryzmem.h"
 #include "../../../include/ryzdemand.h"
+#include "../../../include/ryzlink.h"
 #endif
 
 #ifdef RYZ_PLAN9

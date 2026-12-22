@@ -22,6 +22,8 @@ on access. See [K3 demand paging](docs/TOS1-K3.md) for the static ELF and
 freestanding PE and Mach-O profiles and the measured workload limits.
 [K8](docs/TOS1-K8.md) reduces space and CPU work for sparse dirty pages
 and sizes the startup index for fixed images.
+[K9](docs/TOS1-K9.md) supports explicit private DLLs in fixed-base AMD64 console
+programs with `ryz open --demand 1 --dll answer.dll linked.exe`.
 
 Use `ryz plan --memory 32 ./app` to preview a launch with a 32 MiB guest
 memory cap. [K2 guest memory](docs/TOS1-K2.md) describes what each runtime counts.

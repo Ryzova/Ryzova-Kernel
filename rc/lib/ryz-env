@@ -73,6 +73,7 @@ fn ryz-help {
 		echo 'ryz open --libs DIR MUSL-ELF [ARGS...]'
 		echo 'ryz open --paged MIB STATIC-ELF [ARGS...]'
 		echo 'ryz open --demand MIB IMAGE (static AMD64 ELF or freestanding PE/Mach-O)'
+		echo 'ryz open --demand MIB --dll PATH [--dll PATH ...] IMAGE (private AMD64 PE imports)'
 		echo 'ryz open [--read-dir DIR | --read-file NAME FILE] IMAGE [ARGS...]'
 	case app
 		echo 'ryz app drive linux|windows|macintosh|auto [OPTIONS] FILE [ARGS...]'
