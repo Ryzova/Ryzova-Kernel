@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""K3 AMD64 demand execution, with a hard host address-space ceiling."""
+"""K3/K8 AMD64 demand execution, with a hard host address-space ceiling."""
 from pathlib import Path
 import re
 import resource
@@ -31,6 +31,7 @@ class DemandTest(unittest.TestCase):
                 ('work', ['sys/src/cmd/ryzwork/ryzwork.c']),
                 ('vector', ['tests/fixtures/core_launch.c']),
                 ('pressure', ['tests/fixtures/core_pressure.c']),
+                ('packed', ['tests/fixtures/core_demand_packed.c']),
                 ('foreign', ['tests/fixtures/core_demand.c'] +
                  ['ryzova/compat/windows/'+s+'.c' for s in 'cpu loader api crt sync_objects files'.split()]),
                 ('jobs', ['ryzova/compat/linux/'+s+'.c' for s in
@@ -60,6 +61,23 @@ class DemandTest(unittest.TestCase):
 
     def test_pressure_short_read_and_split_store(self):
         self.invoke('pressure')
+
+    def test_k8_window_offsets_lifecycle_and_fixed_image_index(self):
+        self.invoke('packed')
+
+    def test_k8_131072_dirty_pages_in_four_mib(self):
+        # 131072 old 32-byte records alone fill 4 MiB. Keep space for
+        # live frames as well, and have the guest verify every word.
+        build(self.d/'small-tags', 512)
+        result = self.invoke('jobs', '--demand', '4', 'small-tags')
+        self.assertEqual(result.stdout, b'WORK_TAGS_OK\n')
+        self.assertGreater(self.receipt(result, 4)['restored'], 130000)
+        code = entry(16384)
+        for kind, make in [('pe', windows), ('mach', macos)]:
+            with self.subTest(kind=kind):
+                (self.d/'small-app').write_bytes(make(code))
+                result = self.invoke('foreign', kind, '4', 'small-app')
+                self.assertGreater(self.receipt(result, 4)['restored'], 130000)
 
     def test_routing_and_sparse_recovery(self):
         for kind, name in [('elf', 'linux'), ('pe', 'windows'), ('mach', 'macos-m8')]:

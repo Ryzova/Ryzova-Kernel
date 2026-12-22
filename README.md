@@ -20,6 +20,8 @@ See the [K4 process manager](docs/TOS1-K4.md) for controls and output limits.
 For supported AMD64 images, `ryz open --demand 48 ./app` loads guest pages
 on access. See [K3 demand paging](docs/TOS1-K3.md) for the static ELF and
 freestanding PE and Mach-O profiles and the measured workload limits.
+[K8](docs/TOS1-K8.md) reduces space and CPU work for sparse dirty pages
+and sizes the startup index for fixed images.
 
 Use `ryz plan --memory 32 ./app` to preview a launch with a 32 MiB guest
 memory cap. [K2 guest memory](docs/TOS1-K2.md) describes what each runtime counts.
