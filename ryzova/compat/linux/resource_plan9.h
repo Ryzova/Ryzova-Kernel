@@ -59,7 +59,7 @@ static int64_t resource_host_call(void *context,RyzFsCall *c)
         index=0;
         while((n=dirread((int)c->handle,&entries))>0){
             for(i=0;i<n;i++){
-                if(index>=RYZ_VFS_NODES){free(entries);return -75;}
+                if(index>=c->entry_limit){free(entries);return -75;}
                 if(index++!=c->offset)continue;
                 if(strlen(entries[i].name)>=sizeof c->name){free(entries);return -36;}
                 memcpy(c->name,entries[i].name,strlen(entries[i].name)+1);error=host_stat(&entries[i],&c->stat,c->file_limit);free(entries);return error?error:1;

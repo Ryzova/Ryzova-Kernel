@@ -4,6 +4,7 @@
 #include "subset_vm.h"
 #include "elf64.h"
 #define RYZ_PROCESS_MAX_SPAN (16U * 1024U * 1024U)
+#define RYZ_APP_SPAN (48U * 1024U * 1024U)
 #define RYZ_PROCESS_IMAGE_MAX (4U * 1024U * 1024U)
 #define RYZ_PROCESS_STACK 65536U
 #define RYZ_LARGE_STACK 524288U
@@ -43,8 +44,9 @@ typedef struct RyzLinuxMemory {
     uint64_t file_dirty, bus_address;
     unsigned char *file_baseline;
     RyzLinuxProcess *process;
-    unsigned char pages[RYZ_PROCESS_MAX_SPAN / RYZ_PAGE];
-    unsigned char region[RYZ_PROCESS_MAX_SPAN / RYZ_PAGE];
+    unsigned int mapped_pages,tracked;
+    unsigned char pages[RYZ_APP_SPAN / RYZ_PAGE];
+    unsigned char region[RYZ_APP_SPAN / RYZ_PAGE];
     /* Optional sparse backend. No contiguous arena is exposed in this mode. */
     void *pager;
     /* A NULL buffer asks only for a permission check, including R|W. */

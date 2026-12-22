@@ -595,6 +595,7 @@ static void guest_cpuid(Cpu *c)
 #else
 #include "../../../sys/include/ryzexec.h"
 #endif
+#include "app_exec.h"
 
 static int step(Cpu *c,unsigned *counted)
 {
@@ -624,11 +625,13 @@ static int step(Cpu *c,unsigned *counted)
             bytes=c->m->code_window(c->m->pager,c->ip,copy,sizeof copy);
         if(bytes>RYZ_X11_BASE-c->ip)bytes=(unsigned)(RYZ_X11_BASE-c->ip);
         if(bytes && bytes<=K5Window){
-            done=k5execute(c,code,bytes,*counted,&c->result->last_rip);
+            if(span && !c->m->pager && c->m->world && c->m->world->large_jobs==RYZ_APP_PROFILE)
+                done=app_execute(c,code,bytes,*counted);
+            else done=k5execute(c,code,bytes,*counted,&c->result->last_rip);
             if(done){
                 *counted=done;
                 c->cur=c->ip;
-                return RYZ_VM_OK;
+                return c->fault?RYZ_VM_MAP_ERROR:RYZ_VM_OK;
             }
         }
     }

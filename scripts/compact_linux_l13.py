@@ -25,7 +25,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def build(src, work, musl, jobs):
+def build(src, work, musl, jobs, recipes=MODULES):
     def git(*args):
         return sp.check_output(['git', '-C', src, *args], text=True).strip()
 
@@ -55,8 +55,8 @@ exec musl-gcc "$@"
             '--disable-ipv6', '--disable-shared')
         modules = directory / 'Modules'
         lines = [line for line in (modules / 'Setup.stdlib').read_text().splitlines()
-                 if line.split() and line.split()[0] in MODULES]
-        if {line.split()[0] for line in lines} != MODULES:
+                 if line.split() and line.split()[0] in recipes]
+        if {line.split()[0] for line in lines} != recipes:
             raise SystemExit('Missing built-in module recipes')
         (modules / 'Setup.local').write_text('*static*\n' + '\n'.join(lines) + '\n')
         run('make', '-j' + str(jobs), 'python')

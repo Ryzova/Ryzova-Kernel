@@ -43,7 +43,7 @@ static int64_t resource_host_call(void *context,RyzFsCall *c)
         result=0;
         while((e=readdir(d))!=NULL){
             if(!strcmp(e->d_name,".") || !strcmp(e->d_name,".."))continue;
-            if(index>=RYZ_VFS_NODES){result=-75;break;}
+            if(index>=c->entry_limit){result=-75;break;}
             if(index++!=c->offset)continue;
             if(strlen(e->d_name)>=sizeof c->name){result=-36;break;}
             if(fstatat((int)c->handle,e->d_name,&s,AT_SYMLINK_NOFOLLOW)){result=-errno;break;}

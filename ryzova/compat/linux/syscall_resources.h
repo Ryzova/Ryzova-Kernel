@@ -28,6 +28,7 @@ static int64_t resource_call(RyzLinuxProcess *p,unsigned int i,unsigned int righ
     if(error)return error;
     if(w->resource_calls>=RYZ_FS_CALLS)return -28;
     c->file_limit=resource_limit(w,i);
+    c->entry_limit=w->large_jobs==RYZ_APP_PROFILE && m->rights==RYZ_FS_READ?RYZ_FS_APP_ENTRIES:RYZ_VFS_NODES;
     w->resource_calls++;return m->call(m->context,c);
 }
 static void resource_cleanup(RyzLinuxWorld *w)
@@ -159,7 +160,7 @@ static int64_t resource_dents(RyzLinuxProcess *p,uint64_t fd,uint64_t address,ui
     if(!o->directory)return -20;
     if(count>RYZ_LINUX_IO_MAX)return -22;
     if(!buffer(p,address,(size_t)count,1,&out))return -14;
-    while(cursor<=RYZ_VFS_NODES+2){
+    while(cursor<=RYZ_FS_APP_ENTRIES+2){
         memset(&c,0,sizeof c);c.handle=o->handle;c.path=resource_relative(p->world,o->mount,o->path);
         if(cursor<2){
             char parent[RYZ_NS_PATH_MAX];
@@ -172,7 +173,15 @@ static int64_t resource_dents(RyzLinuxProcess *p,uint64_t fd,uint64_t address,ui
             if(cursor==1 && !resource_relative(p->world,o->mount,o->path)[0])c.stat.inode=p->world->nodes[p->world->nodes[p->world->resource_anchors[o->mount]].parent].inode;
             memcpy(c.name,cursor?"..":".",cursor?3:2);
         }
-        else{c.operation=RYZ_FS_LIST;c.offset=cursor-2;result=resource_call(p,o->mount,1,&c);if(result<0)return used?(int64_t)used:result;if(!result)break;if(cursor>=RYZ_VFS_NODES+2)return -75;}
+        else{
+            c.operation=RYZ_FS_LIST;c.offset=cursor-2;
+            result=resource_call(p,o->mount,1,&c);
+            if(result>0 && cursor>=c.entry_limit+2)result=-75;
+            /* Commit any already returned records before reporting an error
+             * at the next cursor. Otherwise callers can repeat the same batch. */
+            if(result<0 && !used)return result;
+            if(result<=0)break;
+        }
         for(n=0;n<sizeof c.name && c.name[n];n++)if(c.name[n]=='/')return -5;
         if(!n || n==sizeof c.name)return -5;
         n++;record=(19+n+7)&~(size_t)7;if(record>count-used){if(!used)return -22;break;}
