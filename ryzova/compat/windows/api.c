@@ -13,7 +13,8 @@
 #define ERR_NOACCESS 998U
 static const char *const names[]={"GetStdHandle","WriteFile","ExitProcess","GetLastError","SetLastError","GetCommandLineW","GetEnvironmentVariableW","VirtualAlloc","VirtualFree","CreateFileW","ReadFile","CloseHandle","SetFilePointerEx","GetFileSizeEx","FlushFileBuffers","memcpy","memmove","memset","memcmp","strlen","strcmp","strncmp","wcslen","malloc","calloc","realloc","free","_errno","AreFileApisANSI","SetFileApisToANSI","SetFileApisToOEM","TlsAlloc","TlsFree","TlsGetValue","TlsSetValue","CreateEventA","SetEvent","ResetEvent","CreateSemaphoreA","ReleaseSemaphore","WaitForSingleObject","WaitForMultipleObjects","InitializeCriticalSection","DeleteCriticalSection","EnterCriticalSection","LeaveCriticalSection","TryEnterCriticalSection","GetCurrentProcess","GetCurrentProcessId","GetCurrentThread","GetCurrentThreadId","DuplicateHandle","SetUnhandledExceptionFilter","_set_invalid_parameter_handler","_set_app_type","__p__fmode","__p__commode","_initterm","_initterm_e","_initialize_wide_environment","_configure_wide_argv","__p___argc","__p___wargv","__p__wenviron","_set_new_mode","_crt_atexit","_cexit","exit","_exit","GetModuleHandleA","GetProcAddress","rand_s","WideCharToMultiByte","setlocale","__acrt_iob_func","_fileno","_setmode","_isatty","_get_osfhandle","_wfopen","getc","fread","fgets","feof","ferror","clearerr","fclose","fflush","fputc","fputs","fwrite","putchar","puts","_write","GetConsoleMode","isalpha","isalnum","isspace","strchr","strrchr","memchr","strnlen","wcsnlen","_strdup","strcpy","strncpy","getenv","___lc_codepage_func","MultiByteToWideChar","IsDBCSLeadByteEx","_fullpath","PathIsRelativeA","GetThreadPriority","SetThreadPriority","strerror","_lock_file","_unlock_file","_initialize_narrow_environment","_configure_narrow_argv","__p___argv","__p__environ",
     "ReadConsoleW","WriteConsoleW","SetConsoleMode","GetConsoleCP","GetConsoleOutputCP","abort",
-    "_open","_close","_fdopen","_fstat64","_stat64","_read"};
+    "_open","_close","_fdopen","_fstat64","_stat64","_read","LoadLibraryA","LoadLibraryW",
+    "LoadLibraryExA","LoadLibraryExW","FreeLibrary","GetModuleHandleW"};
 typedef char CwApiRegistryCount[(sizeof(names)/sizeof(names[0])==CW_API_COUNT)?1:-1];
 int cw_api_id(const char *name) {
     unsigned int i;for(i=0;i<CW_API_COUNT;i++)if(names[i] && !strcmp(name,names[i]))return (int)i;
@@ -113,7 +114,7 @@ static int same_name(const uint16_t *a,const uint16_t *b) {
     }
     return 0;
 }
-static int overlap(const void *a,size_t an,const void *b,size_t bn) {
+int cw_overlap(const void *a,size_t an,const void *b,size_t bn) {
     uintptr_t x=(uintptr_t)a,y=(uintptr_t)b;
     if(!an || !bn)return 0;
     return x<=y?y-x<an:x-y<bn;
@@ -133,10 +134,10 @@ int cw_attach_services(CwMachine *m,CwServices *s,const CwLaunch *launch,unsigne
     /* Guest-writable backing must not alias trusted service/policy/machine state. */
     {
         size_t used=(size_t)m->plan.image_bytes+CW_STACK;
-        if(overlap(m,sizeof(*m),m->image,used) || overlap(s,sizeof(*s),m,sizeof(*m)) || overlap(s,sizeof(*s),m->image,used) ||
-           overlap(launch,sizeof(*launch),m->image,used) ||
-           overlap(heap,heap_bytes,m->image,used) || overlap(heap,heap_bytes,m,sizeof(*m)) ||
-           overlap(heap,heap_bytes,s,sizeof(*s)) || overlap(heap,heap_bytes,launch,sizeof(*launch)))return CW_API;
+        if(cw_overlap(m,sizeof(*m),m->image,used) || cw_overlap(s,sizeof(*s),m,sizeof(*m)) || cw_overlap(s,sizeof(*s),m->image,used) ||
+           cw_overlap(launch,sizeof(*launch),m->image,used) ||
+           cw_overlap(heap,heap_bytes,m->image,used) || cw_overlap(heap,heap_bytes,m,sizeof(*m)) ||
+           cw_overlap(heap,heap_bytes,s,sizeof(*s)) || cw_overlap(heap,heap_bytes,launch,sizeof(*launch)))return CW_API;
     }
     copy=*launch;
     memset(s,0,sizeof(*s));s->launch=copy;s->heap=heap;s->heap_bytes=heap_bytes;s->file_apis_ansi=1;s->crt_globals[1]=0x40;
@@ -444,7 +445,7 @@ static uint64_t console_call(CwMachine *m,unsigned int id,const uint64_t *a) {
     if(a[3] && !(count=cw_memory(m,a[3],4,CW_W)))return fail(s,ERR_NOACCESS);
     buf=units?cw_memory(m,a[1],2*units,fd?CW_R:CW_W):NULL;
     if(units && !buf)return fail(s,ERR_NOACCESS);
-    if(count && units && overlap(count,4,buf,2*units))return fail(s,ERR_PARAMETER);
+    if(count && units && cw_overlap(count,4,buf,2*units))return fail(s,ERR_PARAMETER);
     if(count)put32(count,0);
     if(!units)return 1;
     if(!fd)return console_read(s,buf,units,count);
@@ -556,33 +557,66 @@ static uint64_t multi_to_wide(CwMachine *m,const uint64_t *a) {
     return needed;
 }
 
-/* Opaque handles identify the sandbox's built-in service contracts, not host DLLs. */
-static int import_string(CwMachine *m,uint64_t at,char *out,unsigned int capacity,int lower) {
+static int import_string(CwMachine *m,uint64_t at,char *out,unsigned int capacity,int lower,int wide) {
     unsigned int i;unsigned char *p;
     for(i=0;i<capacity;i++) {
-        if(at>UINT64_MAX-i || !(p=cw_memory(m,at+i,1,CW_R)))return 0;
+        unsigned int off=wide?2*i:i;
+        if(at>UINT64_MAX-off || !(p=cw_memory(m,at+off,wide?2:1,CW_R)) || (wide && p[1]))return 0;
         if(*p>127)return 0;
         out[i]=(char)*p;if(lower && out[i]>='A' && out[i]<='Z')out[i]=(char)(out[i]+32);
         if(!out[i])return 1;
     }
     return 0;
 }
-static int service_module(CwMachine *m,uint64_t at,uint64_t *result) {
+/* A guest may name only the immutable snapshot chosen by its launcher.
+   Match ASCII basenames exactly after folding case. Never search a path. */
+static uint64_t load_library(CwMachine *m,unsigned int id,const uint64_t *a) {
+    CwServices *s=m->services;
+    CwDll *d=s->dll;
+    char name[64];
+    int wide=id==CW_LOAD_LIBRARY_W || id==CW_LOAD_LIBRARY_EX_W;
+    if((id==CW_LOAD_LIBRARY_EX_A || id==CW_LOAD_LIBRARY_EX_W) && (a[1] || (uint32_t)a[2]))
+        return fail(s,ERR_PARAMETER);
+    if(!a[0])return fail(s,ERR_PARAMETER);
+    if(!d || !import_string(m,a[0],name,sizeof(name),1,wide) || strcmp(name,d->name))return fail(s,126);
+    if(d->refs==UINT32_MAX)return fail(s,ERR_MEMORY);
+    d->refs++;
+    return d->plan.base;
+}
+static int service_module(CwMachine *m,uint64_t at,int wide,uint64_t *result) {
+    CwDll *d=m->services->dll;
     char name[128];int module;
     if(!at){*result=m->plan.base;return CW_OK;}
-    if(!import_string(m,at,name,sizeof(name),1))return CW_API;
+    if(!import_string(m,at,name,sizeof(name),1,wide))return CW_API;
     module=cw_api_module_id(name);
-    if(!module){m->services->last_error=126;*result=0;}
+    if(d && d->refs && !strcmp(name,d->name))*result=d->plan.base;
+    else if(!module)*result=fail(m->services,126);
     else *result=UINT64_C(0x20000)+(unsigned int)module;
+    return CW_OK;
+}
+static int dll_address(CwMachine *m,CwDll *d,uint64_t symbol,uint64_t *result) {
+    uint32_t i,index=d->count;
+    char name[128];
+    if(symbol<=65535){
+        if(symbol>=d->first)index=(uint32_t)symbol-d->first;
+    }else{
+        if(!import_string(m,symbol,name,sizeof(name),0,0))return CW_API;
+        for(i=0;i<d->named;i++)if(!strcmp(name,d->names[i])){index=d->indexes[i];break;}
+    }
+    if(index>=d->count)*result=fail(m->services,127);
+    else *result=d->plan.base+d->targets[index];
     return CW_OK;
 }
 static int service_address(CwMachine *m,const uint64_t *a,uint64_t *result) {
     CwServices *s=m->services;char name[128];int id;uint64_t module=a[0]-UINT64_C(0x20001);
     *result=0;
+    if(s->dll && s->dll->refs && a[0]==s->dll->plan.base)
+        return dll_address(m,s->dll,a[1],result);
     if(module>=sizeof(modules)/sizeof(modules[0])){s->last_error=126;return CW_OK;}
     if(a[1]<=65535){s->last_error=127;return CW_OK;}
-    if(!import_string(m,a[1],name,sizeof(name),0))return CW_API;
+    if(!import_string(m,a[1],name,sizeof(name),0,0))return CW_API;
     id=cw_api_id(name);
+    if(!s->dll && id>=CW_LOAD_LIBRARY_A && id<=CW_MODULE_HANDLE_W)id=-1;
     if(id<0 || !cw_api_module_matches((unsigned int)id,modules[module].name)){s->last_error=127;return CW_OK;}
     if(!((id<32?s->launch.api_mask:s->launch.api_mask_high[id/32-1])&(1U<<(id%32)))){s->last_error=5;return CW_OK;}
     s->dynamic_apis[id/32]|=1U<<(id%32);*result=cw_api_token((unsigned int)id);return CW_OK;
@@ -622,7 +656,7 @@ int cw_api_dispatch(CwMachine *m) {
     case CW_PATH_IS_RELATIVE:{
         char path[CW_PATH_LIMIT+1];
         if(!a[0]){result=1;break;}
-        if(!import_string(m,a[0],path,sizeof(path),0))return CW_API;
+        if(!import_string(m,a[0],path,sizeof(path),0,0))return CW_API;
         result=!path[0] || (path[0]!='\\' && path[0]!='/' && path[1]!=':');
         break;
     }
@@ -633,7 +667,17 @@ int cw_api_dispatch(CwMachine *m) {
         break;
     case CW_MULTI_TO_WIDE:result=multi_to_wide(m,a);break;
     case CW_WIDE_TO_MULTI:result=wide_to_multi(m,a);break;
-    case CW_MODULE_HANDLE_A:{int status=service_module(m,a[0],&result);if(status)return status;break;}
+    case CW_LOAD_LIBRARY_A:case CW_LOAD_LIBRARY_W:case CW_LOAD_LIBRARY_EX_A:case CW_LOAD_LIBRARY_EX_W:
+        result=load_library(m,id,a);break;
+    case CW_FREE_LIBRARY:
+        if(!s->dll || !s->dll->refs || a[0]!=s->dll->plan.base)result=fail(s,ERR_INVALID_HANDLE);
+        else {s->dll->refs--;result=1;}
+        break;
+    case CW_MODULE_HANDLE_A:case CW_MODULE_HANDLE_W:{
+        int status=service_module(m,a[0],id==CW_MODULE_HANDLE_W,&result);
+        if(status)return status;
+        break;
+    }
     case CW_PROC_ADDRESS:{int status=service_address(m,a,&result);if(status)return status;break;}
     case CW_GET_CONSOLE_MODE:case CW_SET_CONSOLE_MODE:
     case CW_GET_CONSOLE_CP:case CW_GET_CONSOLE_OUTPUT_CP:

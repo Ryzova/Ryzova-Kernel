@@ -67,13 +67,13 @@ typedef struct CwMachine {
 } CwMachine;
 /* Read from a freshly opened descriptor. Caller closes fd and frees bytes.
    A successful read still requires normal admission. Negative means I/O error. */
-enum CwInputMode { CW_INPUT_LEGACY, CW_INPUT_PREFIX, CW_INPUT_SECTIONS };
+enum CwInputMode { CW_INPUT_LEGACY, CW_INPUT_PREFIX, CW_INPUT_SECTIONS, CW_INPUT_CERTIFICATE };
 typedef struct CwInput {
     unsigned char *bytes;
     size_t size;
     const char *error;
     /* Nonzero for original headers followed by raw data in section-table
-       order. Use cw_plan_input and cw_load_input to preserve file offsets. */
+       order, then any explicitly admitted certificate table. Use cw_plan_input and cw_load_input to preserve file offsets. */
     uint64_t section_file_size;
 } CwInput;
 int cw_read_image(int fd,int mode,CwInput *input);
