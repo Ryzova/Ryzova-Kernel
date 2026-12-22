@@ -12,9 +12,26 @@ struct MmView {
 typedef struct MmSpace MmSpace;
 struct MmSpace {
     Mac8Image image; /* first member, passed to the guest access helpers */
+    Mac14Link *dyld;
     MmView views[MmCount];
     unsigned int changed;
 };
+
+/* Only runtime plans are embedded in MmSpace. Public mac8_access retains
+ * its single-image ABI and can be used with a stand-alone Mac8Image. */
+static int
+image_access(const Mac8Image *plan, Word at, unsigned int bytes, unsigned int rights)
+{
+    const Mac14Link *link=((const MmSpace *)plan)->dyld;
+    unsigned int i;
+    if(mac8_access(plan,at,bytes,rights))return 1;
+    if(link)
+        for(i=1;i<=link->count;i++){
+            const Mac14Object *o=&link->object[i];
+            if(at>=o->base && mac8_access(&o->plan,at-o->base,bytes,rights))return 1;
+        }
+    return 0;
+}
 
 static Word
 mm_base(unsigned int i)

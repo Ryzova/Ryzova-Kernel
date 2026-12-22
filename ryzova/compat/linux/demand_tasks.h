@@ -1,9 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Cooperative demand-paged Linux processes. No native fork or futex. */
+/* Demand-paged Linux processes. Guest syscalls run on the scheduler. */
 #ifndef RYZ_LINUX_DEMAND_TASKS_H
 #define RYZ_LINUX_DEMAND_TASKS_H
 #include "demand_memory.h"
 #include "demand_files.h"
+#include "demand_resize.h"
+#include "demand_schedule.h"
+#include "demand_parallel.h"
 #include "demand_threads.h"
 #include "demand_robust.h"
 
@@ -51,6 +54,8 @@ dm_fork(DmTask *t)
         child->files[j]=mm->files[j];
         child->files[j]->refs++;
     }
+    child->priority=t->priority;
+    child->policy=t->policy;
     child->group=g;
     child->mem=mm->mem;
     child->cpu=*cpu;
@@ -177,6 +182,8 @@ dm_finish(DmGroup *g,unsigned index,RyzVmResult *result)
         leader->proc.exit_status=t->proc.exit_status;
         leader->cpu.paged_exit_signal=t->cpu.paged_exit_signal;
         dm_unqueue(leader,0);
+        for(j=1;j<DM_TASKS;j++)
+            if(g->task[j] && g->task[j]->owner==leader)dm_unqueue(g->task[j],0);
         dm_robust_exit(leader);
         for(j=1;j<DM_TASKS;j++)
             if(g->task[j] && g->task[j]->owner==leader)dm_robust_exit(g->task[j]);
@@ -203,9 +210,12 @@ dm_call(void *context,void *cpu,const RyzLinuxRegs *r,int64_t *answer)
     case 10:*answer=dm_stack(dm_mm(t),r);break;
     case 228:*answer=dm_clock(t,r);break;
     case 9:case 11:*answer=dm_mapping(t,r);break;
-    case 24:*answer=0;break;
+    case 24:t->yielded=1;*answer=0;break;
+    case 142:case 143:case 144:case 145:case 146:case 147:case 148:
+        *answer=dm_sched(t,r);break;
     case 27:*answer=dm_mincore(t,r);break;
-    case 28:*answer=dm_advice(t,r);break;
+    case 25:*answer=dm_resize(t,r);break;
+    case 28:*answer=(r->rdx==22 || r->rdx==23)?dm_populate(t,r):dm_advice(t,r);break;
     case 273:case 274:*answer=dm_robust_call(t,r);break;
     case 56: /* fork-compatible clone(SIGCHLD, NULL) */
         if(r->rdi!=17 || r->rsi){*answer=dm_thread(t,r);break;}
@@ -248,18 +258,19 @@ dm_run(PgSpace *space,RyzLinuxMemory *mem,RyzLinuxProcess *proc,
     for(;;){
         now=dm_now(g->task[0]);
         next=dm_expire(g,now);
-        for(i=0;i<DM_TASKS;i++){
-            t=g->task[index];
-            if(t && !t->retired && !t->proc.exited && !t->waiting && !t->key)break;
-            index=(index+1)%DM_TASKS;
-        }
+        i=dm_pick(g,index);
         if(i==DM_TASKS){
             if(!next){rv=RYZ_JOB_DEADLOCK;break;}
             g->idle+=next-now;
             continue;
         }
+        t=g->task[i];
         dm_balance(t);
-        if(next && dm_now(t)>=next)dm_expire(g,dm_now(t));
+        if(next && dm_now(t)>=next)continue;
+        index=i;
+        if(!next && g->threads && dm_parallel(t))continue;
+        if(t->effective>t->priority)g->boosted++;
+        t->yielded=0;
         quantum=0;
         t->proc.output_bytes=output;
         rv=ryz_cpu_slice(&t->cpu,&quantum,&clock);
@@ -269,6 +280,7 @@ dm_run(PgSpace *space,RyzLinuxMemory *mem,RyzLinuxProcess *proc,
             dm_expire(g,dm_now(t));
             if(dm_finish(g,index,result))break;
         }
+        else if(t->policy==1 && !t->yielded && dm_ready(t))continue;
         index=(index+1)%DM_TASKS;
     }
     /* Retire all borrowers before freeing their leaders, including on
