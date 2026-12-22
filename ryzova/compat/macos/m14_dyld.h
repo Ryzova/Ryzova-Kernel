@@ -18,9 +18,16 @@ struct Mac14Symbol {
     unsigned int offset;
 };
 
+/* Extra validated section ranges for the explicit Objective-C entry. */
+enum { Mac15Import = 4, Mac15Classes = 16, Mac15Selectors = 128 };
+typedef struct Mac15Info Mac15Info;
+struct Mac15Info {
+    unsigned int enabled, ordinal, classes, count, selectors, refs;
+};
 typedef struct Mac14Object Mac14Object;
 struct Mac14Object {
     Mac8Image plan;
+    Mac15Info objc;
     Mac14Input file;
     unsigned long long preferred;
     unsigned int base, text, text_size, id, version, references;

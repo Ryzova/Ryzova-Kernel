@@ -38,3 +38,30 @@ def capture(arch, directory):
                    exit_code=run.returncode, stdout_hex=run.stdout.hex(), stderr_hex=run.stderr.hex())
     verify(arch, directory, receipt)
     return receipt
+
+
+def guest_checks(commands, markers, output, url, references, receipts):
+    for arch, receipt in receipts.items():
+        name = f'oc15-{arch}'
+        (output/name).write_bytes(verify(arch, references/f'macos-m8-jq-{arch}', receipt))
+        prefix = '/tmp/'+name
+        commands.append(f'hget {url}/{name} >{prefix} && sha1sum -2 256 {prefix}')
+        marker = 'TOS1_M15_OK_'+arch
+        markers[len(commands)] = marker
+        launch = f'$m --objc {prefix} -- probe >{prefix}.out >[2]{prefix}.err'
+        commands.append(f'if({launch}) echo {marker}; if not cat {prefix}.err')
+        commands.append(f'sha1sum -2 256 {prefix}.out {prefix}.err')
+
+
+def guest_receipt(run, receipts, digest_line):
+    if set(receipts) != {'x86_64', 'arm64'}:
+        raise ValueError('expected both Objective-C references')
+    for arch, receipt in receipts.items():
+        prefix = f'/tmp/oc15-{arch}'
+        if run.splitlines().count(('TOS1_M15_OK_'+arch).encode()) != 1:
+            raise ValueError(f'{arch}: missing or repeated guest Objective-C result')
+        for suffix, expected in (('', receipt['executable']), ('.out', digest(OUTPUT)),
+                                 ('.err', digest(b''))):
+            if digest_line(run, prefix+suffix) != expected:
+                raise ValueError(f'{arch}: guest Objective-C digest mismatch for {prefix+suffix}')
+    return dict(architectures=receipts, launcher='--objc')

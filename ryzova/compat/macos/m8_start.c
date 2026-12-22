@@ -301,9 +301,13 @@ struct GuestMutex {
 
 typedef struct MacFdTable MacFdTable;
 typedef struct PtPool PtPool;
+#include "m15_objc.h"
+#include "m15_dispatch.h"
+
 typedef struct Thread Thread;
 struct Thread {
     MmSpace *space;
+    OcRuntime *objc;
     unsigned int limit, apply_calls;
     Mac9Database *database;
     MacStreamReader *live;
@@ -474,6 +478,8 @@ service_call(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
         a0 = a1;
         a1 = a2;
     }
+    if(thread->objc && a0==HEAP_BASE && (!strcmp(name,"_free") || !strcmp(name,"_realloc")))
+        return -1;
     if(!strcmp(name, "_setlocale")){
         if(!locale_call(plan, arena, stack, a0, a1))
             return -1;
@@ -1510,7 +1516,17 @@ intel_start(const Mac8Image *plan, const unsigned char *image, unsigned char *ar
                !(link==ONCE_RETURN && once.object && once.sp==sp+8) &&
                !(link==EXIT_RETURN && thread->exit_sp==sp+8))
                 return 0;
-            if(cw_present && out->pc!=MALLOC_ZONE_SIZE && plan->system_import[(out->pc-MAC8_UNRESOLVED)/16]>1){
+            if(out->pc!=MALLOC_ZONE_SIZE && plan->system_import[(out->pc-MAC8_UNRESOLVED)/16]==Mac15Import){
+                Word receiver=machine.r[7];
+                handled=oc_call(thread->objc,plan,stack,name,&receiver,machine.r[6],
+                                machine.r[2],machine.r[1],&result);
+                if(handled==OcDispatch){
+                    machine.r[7]=receiver;
+                    machine.ip=result;
+                    out->pc=out->name=0;
+                    continue;
+                }
+            }else if(cw_present && out->pc!=MALLOC_ZONE_SIZE && plan->system_import[(out->pc-MAC8_UNRESOLVED)/16]>1){
                 handled=cocoa_call(&machine,plan->system_import[(out->pc-MAC8_UNRESOLVED)/16],name,&result);
             }else if(!strcmp(name, "____chkstk_darwin")){
                 if(machine.r[0]>sp+8-StackBase)
@@ -1780,7 +1796,14 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
                 !(r[30]==ONCE_RETURN && once.object && once.sp==sp) &&
                 !(r[30]==EXIT_RETURN && thread->exit_sp==sp)))
                 return 0;
-            if(!strcmp(name, "___chkstk_darwin")){
+            if(out->pc!=MALLOC_ZONE_SIZE && plan->system_import[(out->pc-MAC8_UNRESOLVED)/16]==Mac15Import){
+                handled=oc_call(thread->objc,plan,stack,name,&r[0],r[1],r[2],r[3],&result);
+                if(handled==OcDispatch){
+                    pc=result;
+                    out->pc=out->name=0;
+                    continue;
+                }
+            }else if(!strcmp(name, "___chkstk_darwin")){
                 if(r[9]>sp-pt_bottom(thread))
                     return 0;
                 handled = 1;
@@ -2709,6 +2732,25 @@ run_image(const unsigned char *image, unsigned int length, unsigned char *arena,
     if(!heap)
         return 0;
     heap->count = 0;
+    if(dyld && dyld->object[0].objc.enabled){
+        thread.objc=malloc(sizeof(*thread.objc));
+        if(!thread.objc || mac8_alloc(heap,OcStorage)!=0){
+            *error="objc: runtime allocation failed";
+            free(thread.objc);
+            free(heap);
+            return 0;
+        }
+        memset(thread.objc,0,sizeof(*thread.objc));
+        thread.objc->main_image=&dyld->object[0];
+        thread.objc->arena=arena;
+        thread.objc->used=OcNames*OcWidth;
+        if(!oc_register_image(thread.objc)){
+            *error="objc: invalid or unsupported class metadata";
+            free(thread.objc);
+            free(heap);
+            return 0;
+        }
+    }
     space.image = plan;
     thread.space = &space;
     thread.limit = budget;
@@ -2729,12 +2771,35 @@ run_image(const unsigned char *image, unsigned int length, unsigned char *arena,
         status = arm_start(&space.image, image, arena, stack, guard!=0, argc, budget, heap, &thread, out);
     if(thread.journal_fd>=0)
         database->journal->close(thread.journal_fd);
+    free(thread.objc);
     free(thread.pool);
     fd_destroy(thread.fds);
     free(heap);
     return status;
 }
 
+
+int
+mac15_run(const unsigned char *image, unsigned int length, unsigned char *arena,
+          unsigned int capacity, Word guard, unsigned int argc, const char *const *argv,
+          unsigned int budget, const char **error, Mac8Stop *out)
+{
+    Mac14Link *link;
+    int status;
+    if(!error)return 0;
+    *error="objc: no image storage";
+    link=malloc(sizeof(*link));
+    if(!link)return 0;
+    memset(link,0,sizeof(*link));
+    link->object[0].file.bytes=image;
+    link->object[0].file.size=length;
+    link->object[0].objc.enabled=1;
+    *error="objc: invalid launch";
+    status=run_image(image,length,arena,capacity,guard,argc,argv,budget,
+                     0,0,0,0,0,0,link,error,out);
+    free(link);
+    return status;
+}
 
 int
 mac14_run(const unsigned char *image, unsigned int length, unsigned char *arena,
