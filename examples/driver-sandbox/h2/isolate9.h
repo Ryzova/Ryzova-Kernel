@@ -64,6 +64,9 @@ h2isolate(void)
 	   access("#e", AEXIST) == 0 || access("#p", AEXIST) == 0 ||
 	   access("#u/usb", AEXIST) == 0 || access("/dev/usb", AEXIST) == 0 ||
 	   access("/bin/rc", AEXIST) == 0 ||
+#ifdef H13_CHILD
+	   access("./h13worker", AEXIST) == 0 ||
+#endif
 #ifdef H12_CHILD
 	   access("./h12worker", AEXIST) == 0 ||
 #endif

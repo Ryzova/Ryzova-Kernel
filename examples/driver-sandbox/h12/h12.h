@@ -17,6 +17,10 @@ struct H12Port {
 	char ticket[H9Ticket];
 };
 
+int h12current(H12Port*);
+#ifdef H13_RUNTIME
+int h12sector(H12Port*, unsigned, unsigned, unsigned char*);
+#endif
 int h12watch(int, char**);
 int h12request(H12Port*, int, unsigned, unsigned);
 int h12valid(unsigned char*, unsigned char*);

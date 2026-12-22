@@ -7,6 +7,10 @@
 #include "../h12.h"
 
 static char *scenario;
+#ifdef H13_HOST_TEST
+int h13testread(unsigned, unsigned char*, int);
+void h13testfault(char*);
+#endif
 static int connected, input, output, ticks, probes, reads, sizes, phase, transfers;
 static unsigned sector, lba, amount, tag;
 static unsigned char op;
@@ -51,6 +55,9 @@ h8dedicated(void)
 		fault = Fvalue;
 	if(test("exit"))
 		fault = Fexit;
+#ifdef H13_HOST_TEST
+	h13testfault(scenario);
+#endif
 	return !test("normal");
 }
 
@@ -197,7 +204,11 @@ h11send(int fd, unsigned char *b, int n)
 		amount = b[23]*sector;
 		assert(b[23] && amount <= H12Max && sector != 2048);
 		assert((unsigned long long)lba+b[23] <= (test("max") ? 0xffffffffU : 32768U));
+#ifdef H13_HOST_TEST
+		assert(sizes && b[23] == 1);
+#else
 		assert(sizes > reads);
+#endif
 		expected[8] = amount;
 		expected[9] = amount>>8;
 		expected[15] = op;
@@ -231,8 +242,13 @@ h11read(int fd, unsigned char *b, int n)
 			return test("capacity") ? 7 : n;
 		}
 		assert((unsigned)n == amount);
+#ifdef H13_HOST_TEST
+		if(!h13testread(lba, b, n))
+			return -1;
+#else
 		for(i = 0; i < n; i++)
 			b[i] = lba+i;
+#endif
 		if(test("disconnect") && reads == 1)
 			return -1;
 		return test("short") ? n-1 : n;

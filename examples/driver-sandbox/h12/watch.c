@@ -8,6 +8,9 @@
 #define print printf
 #endif
 #include "h12.h"
+#ifdef H13_RUNTIME
+#include "../h13/h13.h"
+#endif
 
 typedef struct Monitor Monitor;
 struct Monitor {
@@ -102,7 +105,7 @@ command(Monitor *w, char *s)
 {
 	H12Port *p = &w->port;
 	char *a[4];
-	int n, sizeonly;
+	int n, sizeonly, ok;
 	unsigned lba, count;
 
 	for(n = 0; *s;){
@@ -125,17 +128,30 @@ command(Monitor *w, char *s)
 		report(p);
 		return 1;
 	}
-	sizeonly = n == 2 && !strcmp(a[0], "size");
-	lba = count = 0;
-	if(!sizeonly && (n != 4 || strcmp(a[0], "read") || !number(a[2], &lba) ||
-	   !number(a[3], &count) || !count || count > H12Max/512))
-		goto invalid;
-	if(!p->match.id || strcmp(a[1], p->ticket))
-		print("H12_DENIED stale or missing attachment\n");
-	else if(!h12request(p, sizeonly, lba, count)){
+#ifdef H13_RUNTIME
+	if(n == 3 && h13op(a[0])){
+		if(!p->match.id || strcmp(a[1], p->ticket))
+			goto stale;
+		ok = h13request(p, h13op(a[0]), a[2]);
+	}else
+#endif
+	{
+		sizeonly = n == 2 && !strcmp(a[0], "size");
+		lba = count = 0;
+		if(!sizeonly && (n != 4 || strcmp(a[0], "read") || !number(a[2], &lba) ||
+		   !number(a[3], &count) || !count || count > H12Max/512))
+			goto invalid;
+		if(!p->match.id || strcmp(a[1], p->ticket))
+			goto stale;
+		ok = h12request(p, sizeonly, lba, count);
+	}
+	if(!ok){
 		print("H12_ABORTED generation=%d\n", p->generation);
 		release(w);
 	}
+	return 1;
+stale:
+	print("H12_DENIED stale or missing attachment\n");
 	return 1;
 invalid:
 	print("H12_DENIED command\n");

@@ -7,6 +7,9 @@
 #include "../h11/h11.h"
 #ifdef H12_RUNTIME
 #include "../h12/h12.h"
+#ifdef H13_RUNTIME
+#include "../h13/h13.h"
+#endif
 #endif
 #endif
 
@@ -138,6 +141,12 @@ h2start(unsigned kind, int *fd)
 #ifdef H7_RUNTIME
 #ifdef H11_RUNTIME
 #ifdef H12_RUNTIME
+#ifdef H13_RUNTIME
+		if(kind == H13FS){
+			execl("./h13worker", "h13worker", "worker", mode, nil);
+			_exits("exec");
+		}
+#endif
 		if(kind == H12Read){
 			execl("./h12worker", "h12worker", "worker", mode, nil);
 			_exits("exec");
@@ -264,6 +273,9 @@ main(int argc, char **argv)
 
 	if(argc == 3 && strcmp(argv[1], "worker") == 0){
 		s = argv[2];
+#ifdef H13_CHILD
+		if(strlen(s) != 2 || s[0] != '5')
+#else
 #ifdef H12_CHILD
 		if(strlen(s) != 2 || s[0] != '4')
 #else
@@ -271,6 +283,7 @@ main(int argc, char **argv)
 		if(strlen(s) != 2 || s[0] != '3')
 #else
 		if(strlen(s) != 2 || (s[0] != '1' && s[0] != '2'))
+#endif
 #endif
 #endif
 			_exits("profile");

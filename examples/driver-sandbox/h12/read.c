@@ -13,8 +13,8 @@
 #endif
 #include "h12.h"
 
-static int
-current(H12Port *p)
+int
+h12current(H12Port *p)
 {
 	return h9here(p->match.id, p->hub, p->port) && h11same(&p->match);
 }
@@ -40,15 +40,26 @@ transfer(H12Port *p, unsigned lba, unsigned count, int n,
 	if(in < 0)
 		return 0;
 	out = h11open(p->match.id, p->match.out, 1);
-	ok = out >= 0 && current(p) && h11send(out, cmd, sizeof cmd) &&
+	ok = out >= 0 && h12current(p) && h11send(out, cmd, sizeof cmd) &&
 		h11read(in, data, n) == n && h11read(in, status, H11Status) == H11Status &&
-		h12valid(hdr, status) == n && current(p);
+		h12valid(hdr, status) == n && h12current(p);
 	if(out >= 0 && !h8close(out))
 		ok = 0;
 	if(!h8close(in))
 		ok = 0;
 	return ok;
 }
+
+#ifdef H13_RUNTIME
+/* One sector per request from the filesystem worker. */
+int
+h12sector(H12Port *p, unsigned blocks, unsigned lba, unsigned char *data)
+{
+	unsigned char hdr[H12Header], status[H11Status];
+
+	return lba < blocks && h12current(p) && transfer(p, lba, 1, 512, hdr, status, data);
+}
+#endif
 
 static int
 render(unsigned char *hdr, unsigned char *status, unsigned char *data, int n, char *out)
@@ -82,7 +93,7 @@ h12request(H12Port *p, int sizeonly, unsigned lba, unsigned count)
 	unsigned long long blocks;
 	int i, n;
 
-	if(!current(p) || !h11measure(&p->match, &cap) || !current(p))
+	if(!h12current(p) || !h11measure(&p->match, &cap) || !h12current(p))
 		return 0;
 	if(sizeonly){
 		showcap(cap);
@@ -96,7 +107,7 @@ h12request(H12Port *p, int sizeonly, unsigned lba, unsigned count)
 	}
 	n = count*cap.block;
 	if(!transfer(p, lba, count, n, hdr, status, data) ||
-	   !render(hdr, status, data, n, hex) || !current(p))
+	   !render(hdr, status, data, n, hex) || !h12current(p))
 		return 0;
 	/* Only validated hex reaches the terminal, after the complete read. */
 	hex[2*n] = 0;
