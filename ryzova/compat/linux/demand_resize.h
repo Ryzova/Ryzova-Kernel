@@ -32,7 +32,7 @@ dm_move_pages(PgSpace *s,uint64_t from,uint64_t end,uint64_t to)
         link=&s->packed[i];
         while(*link){
             rec=*link;
-            if(rec->address<from || rec->address>=end){link=&rec->next;continue;}
+            if(rec->location<from || rec->location>=end){link=&rec->next;continue;}
             *link=rec->next;
             rec->next=records;
             records=rec;
@@ -41,8 +41,9 @@ dm_move_pages(PgSpace *s,uint64_t from,uint64_t end,uint64_t to)
     while(records){
         rec=records;
         records=rec->next;
-        rec->address=to+(rec->address-from);
-        i=pg_bucket(s,rec->address,s->packed_buckets);
+        /* Both ends are page aligned, so the window offset survives. */
+        rec->location=to+(rec->location-from);
+        i=pg_bucket(s,pg_packed_page(rec),s->packed_buckets);
         rec->next=s->packed[i];
         s->packed[i]=rec;
     }

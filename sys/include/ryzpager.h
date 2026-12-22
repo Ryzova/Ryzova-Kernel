@@ -10,14 +10,19 @@ typedef struct PgFrame PgFrame;
 typedef struct PgSlot PgSlot;
 typedef struct PgSpace PgSpace;
 typedef struct PgPacked PgPacked;
-/* An exact representation of a zero page with at most one eight-byte
- * window of nonzero data. Other dirty pages stay resident. */
+/* Store the byte address of the eight-byte window. Its low 12 bits
+ * already hold the offset. No host pointer tagging or persisted ABI. */
 struct PgPacked {
-    uint64_t address;
+    uint64_t location;
     PgPacked *next;
-    unsigned offset;
     unsigned char data[8];
 };
+
+static uint64_t
+pg_packed_page(PgPacked *p)
+{
+    return p->location-p->location%PgSize;
+}
 struct PgPool {
     unsigned limit,live,peak,faults,copies,evictions;
     unsigned demand,packed,packs,restores,peak_charged;
@@ -78,6 +83,14 @@ pg_start(PgSpace *s,PgPool *pool,PgSegment *loads,unsigned count,void *context,
     s->ceiling=s->brk+available;
     if(s->ceiling>stack->address-PgSize)s->ceiling=stack->address-PgSize;
     s->buckets=pool->limit<65536?pool->limit:65536;
+    /* A fixed image (no heap or anonymous growth) cannot use more
+     * slots than the page-rounded loads and the stack combined. */
+    if(s->demand && !available){
+        uint64_t pages=stack->memory_bytes/PgSize;
+        for(i=0;i<count;i++)
+            pages+=(loads[i].map_end-loads[i].map_start)/PgSize;
+        if(pages<s->buckets)s->buckets=(unsigned)pages;
+    }
     s->table=malloc(s->buckets*sizeof *s->table);
     if(!s->table)return 0;
     memset(s->table,0,s->buckets*sizeof *s->table);
@@ -113,11 +126,11 @@ pg_forget(PgSpace *s,uint64_t page,PgFrame *restore)
     PgPacked **q,*p;
     if(!s->packed)return;
     q=&s->packed[pg_bucket(s,page,s->packed_buckets)];
-    while(*q && (*q)->address!=page)q=&(*q)->next;
+    while(*q && pg_packed_page(*q)!=page)q=&(*q)->next;
     if(!*q)return;
     p=*q;
     if(restore){
-        memcpy(restore->data+p->offset,p->data,sizeof p->data);
+        memcpy(restore->data+(size_t)(p->location-page),p->data,sizeof p->data);
         restore->dirty=1;
         s->pool->restores++;
     }
@@ -130,12 +143,17 @@ static void
 pg_drop(PgSpace *s)
 {
     unsigned i;
+    PgPacked *p,*next;
     if(!s->table)return;
-    for(i=0;i<s->buckets;i++)
+    for(i=0;i<s->buckets && s->resident;i++)
         while(s->table[i])pg_remove(s,&s->table[i]);
     if(s->packed){
         for(i=0;i<s->packed_buckets;i++)
-            while(s->packed[i])pg_forget(s,s->packed[i]->address,NULL);
+            for(p=s->packed[i];p;p=next){
+                next=p->next;
+                free(p);
+                s->pool->packed--;
+            }
         free(s->packed);
         s->packed=NULL;
     }
@@ -154,6 +172,7 @@ pg_charged(PgPool *pool)
 static int
 pg_pack(PgSpace *s,PgSlot *slot)
 {
+    static unsigned char zero[PgSize];
     unsigned i,end,bucket;
     PgPacked *p;
     unsigned char *data=slot->frame->data;
@@ -161,23 +180,28 @@ pg_pack(PgSpace *s,PgSlot *slot)
      * charged to this pool and bounded to 16 pages, including the return
      * token. Streaming clean file data should never pack the caller. */
     if(!s->demand || slot->address>=RYZ_STACK_TOP-65536)return 0;
-    for(i=0;i<PgSize && !data[i];i++)
+    /* Skip zero runs in blocks, then locate the first nonzero byte
+     * precisely. Compare the entire tail even for unaligned windows. */
+    for(i=0;i+256<=PgSize && !data[i] && !memcmp(data+i,zero,256);i+=256)
+        ;
+    for(;i<PgSize && !data[i];i++)
         ;
     if(i>PgSize-sizeof p->data)i=PgSize-sizeof p->data;
-    for(end=PgSize;end>i+sizeof p->data;end--)
-        if(data[end-1])return 0;
+    end=i+sizeof p->data;
+    if(end<PgSize && memcmp(data+end,zero,PgSize-end))return 0;
     if(!s->packed){
-        s->packed_buckets=s->buckets<4096?s->buckets*16:65536;
-        s->packed=malloc(s->packed_buckets*sizeof *s->packed);
+        /* A later fork scans packed_buckets even after a failed pack. */
+        unsigned count=s->buckets<4096?s->buckets*16:65536;
+        s->packed=malloc(count*sizeof *s->packed);
         if(!s->packed)return 0;
-        memset(s->packed,0,s->packed_buckets*sizeof *s->packed);
+        memset(s->packed,0,count*sizeof *s->packed);
+        s->packed_buckets=count;
     }
     p=malloc(sizeof *p);
     if(!p)return 0;
-    p->address=slot->address;
-    p->offset=i;
+    p->location=slot->address+i;
     memcpy(p->data,data+i,sizeof p->data);
-    bucket=pg_bucket(s,p->address,s->packed_buckets);
+    bucket=pg_bucket(s,slot->address,s->packed_buckets);
     p->next=s->packed[bucket];
     s->packed[bucket]=p;
     s->pool->packed++;
