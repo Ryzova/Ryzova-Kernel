@@ -61,10 +61,11 @@ dm_add(DemandImage *image,RyzMemSpace *map,RyzMemWord length,RyzMemWord va,
     return 1;
 }
 
-/* Fixed-base PE32+ console image. All data directories must be empty,
- * including the import, relocation, TLS, unwind and delay-load tables. */
+/* Fixed-base console PE32+. Only the explicit private linker may take
+ * images with directories. It validates their contents before pg_start. */
+enum { DmPlain, DmClient, DmLibrary };
 static int
-dm_pe(DemandImage *image,const unsigned char *h,RyzMemWord length)
+dm_pe(DemandImage *image,const unsigned char *h,RyzMemWord length,int kind)
 {
     RyzMemSpace map;
     RyzMemWord base,va;
@@ -76,7 +77,7 @@ dm_pe(DemandImage *image,const unsigned char *h,RyzMemWord length)
     pe=dm32(h+60);
     if(pe<64 || pe>PgSize-264 || pe+264>length || dm32(h+pe)!=0x4550 ||
        dm16(h+pe+4)!=0x8664 || dm16(h+pe+20)!=240 ||
-       (dm16(h+pe+22)&0x3002)!=2)return 0;
+       (dm16(h+pe+22)&0x3002)!=(kind==DmLibrary?0x2002:2))return 0;
     count=dm16(h+pe+6);
     o=h+pe+24;
     entry=dm32(o+16);
@@ -89,7 +90,16 @@ dm_pe(DemandImage *image,const unsigned char *h,RyzMemWord length)
        !size || size%PgSize || base%65536 || base>=0x7fff00000000ULL ||
        size>0x7fff00000000ULL-base || headers>PgSize || headers%align ||
        headers<pe+264+40*count || dm32(o+108)>16)return 0;
-    for(i=112;i<240;i++)if(o[i])return 0;
+    for(i=0;i<16;i++){
+        rva=dm32(o+112+8*i);
+        bytes=dm32(o+116+8*i);
+        if(!rva && !bytes)continue;
+        if(kind==DmPlain || i>=dm32(o+108) || !rva || !bytes ||
+           rva>=size || bytes>size-rva ||
+           (i!=1 && i!=12 && !(i==0 && kind==DmLibrary)))return 0;
+    }
+    if(kind==DmLibrary && (entry || !dm32(o+112)))return 0;
+    if(kind==DmClient && !dm32(o+120))return 0;
     ryzmem_space(&map,size);
     if(!dm_add(image,&map,length,base,headers,0,headers,RyzMemRead))return 0;
     for(i=0;i<count;i++){
@@ -111,6 +121,7 @@ dm_pe(DemandImage *image,const unsigned char *h,RyzMemWord length)
             backed=1;
     }
     image->entry=base+entry;
+    if(kind==DmLibrary)return 1;
     return backed && ryzmem_access(&map,image->entry,1,RyzMemExec);
 }
 
@@ -189,6 +200,6 @@ static int
 dm_plan(DemandImage *image,int mac,const unsigned char *h,RyzMemWord length)
 {
     memset(image,0,sizeof *image);
-    return mac?dm_mach(image,h,length):dm_pe(image,h,length);
+    return mac?dm_mach(image,h,length):dm_pe(image,h,length,DmPlain);
 }
 #endif

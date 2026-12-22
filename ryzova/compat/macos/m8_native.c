@@ -79,7 +79,7 @@ main(int argc, char **argv)
 
     if(argc>=2 && !strcmp(argv[1],"--demand")){
         if(argc!=4)sysfatal("expected --demand MIB IMAGE");
-        if(dm_run(1,argv[2],argv[3]))exits("demand");
+        if(dm_run(1,argc-2,argv+2))exits("demand");
         exits(nil);
     }
     if(argc>2 && !strcmp(argv[1],"-G")){cw_present=ryzdisplay;argc--;argv++;}

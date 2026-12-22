@@ -9,6 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'scripts'))
+from core_link import images as link_images
 from core_demand import guest_images
 from compact_windows_w2 import pe
 
@@ -26,6 +27,7 @@ class ProcessTest(unittest.TestCase):
         subprocess.run(['cc', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
                         ROOT/'tests/fixtures/core_process.S', '-o', d/'app'], check=True)
         guest_images(d)
+        link_images(d)
         (d/'plain-pe').write_bytes(pe(bytes.fromhex('31c0 c3')))
         (d/'secret ; $file').write_bytes((d/'app').read_bytes())
         (d/'share dir').mkdir()
@@ -43,6 +45,7 @@ class ProcessTest(unittest.TestCase):
                       '--stdin', 'arg with spaces', '', 'echo hidden'],
                      ['--memory', '32', '--env', 'NAME', 'private', 'plain-pe', '--stream'],
                      ['--paged', '1', 'app', 'one', 'two'],
+                     ['--demand', '1', '--dll', 'bridge.dll', '--dll', 'leaf.dll', 'client.exe'],
                      *[['--demand', '1', 'k3-'+kind] for kind in ('elf', 'pe', 'mach')]):
             expected = self.invoke('core_launch', 'auto', *opts).stdout
             for op in ('start', 'hold'):
