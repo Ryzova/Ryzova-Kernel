@@ -3,6 +3,9 @@
 #include <u.h>
 #include <libc.h>
 #include "h2.h"
+#ifdef H11_RUNTIME
+#include "../h11/h11.h"
+#endif
 
 #ifdef H2_QEMU
 int h2mouse(char*);
@@ -130,6 +133,12 @@ h2start(unsigned kind, int *fd)
 		/* Only a fixed lab binary in the trusted build directory. */
 #ifdef H5_RUNTIME
 #ifdef H7_RUNTIME
+#ifdef H11_RUNTIME
+		if(kind == H11Disk){
+			execl("./h11worker", "h11worker", "worker", mode, nil);
+			_exits("exec");
+		}
+#endif
 		execl("./h7worker", "h7worker", "worker", mode, nil);
 #else
 		execl("./h5worker", "h5worker", "worker", mode, nil);
@@ -246,7 +255,11 @@ main(int argc, char **argv)
 
 	if(argc == 3 && strcmp(argv[1], "worker") == 0){
 		s = argv[2];
+#ifdef H11_CHILD
+		if(strlen(s) != 2 || s[0] != '3')
+#else
 		if(strlen(s) != 2 || (s[0] != '1' && s[0] != '2'))
+#endif
 			_exits("profile");
 #ifdef H2_TEST
 		if(s[1] < '0' || s[1] > '0'+Fshort)
