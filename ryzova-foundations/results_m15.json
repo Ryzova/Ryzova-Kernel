@@ -1,0 +1,22 @@
+{
+  "schema": "ryzova-compact-macos-m15/v1",
+  "status": "PASS",
+  "tests_passed": 5,
+  "tests_total": 5,
+  "asan_ubsan": "clean",
+  "arch": "arm64",
+  "page_size_bytes": 16384,
+  "virtual_span_bytes": 335544320,
+  "metadata_bytes_read": 3848,
+  "dylib_total": 50,
+  "dylib_strong": 40,
+  "dylib_weak": 6,
+  "dylib_reexport": 4,
+  "objc_classes": 4,
+  "mod_init_funcs": 8,
+  "has_tls": true,
+  "has_chained_fixups": true,
+  "signature_verified": false,
+  "dag_cycle_rejected": true,
+  "fcp_app_qualified": false
+}

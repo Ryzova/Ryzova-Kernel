@@ -176,6 +176,75 @@ interface FoundationsData {
     scale_100gb_production_qualified: boolean;
     verdict: string;
   } | null;
+  m15: {
+    status: string;
+    tests_passed: number;
+    tests_total: number;
+    asan_ubsan: string;
+    arch: string;
+    page_size_bytes: number;
+    virtual_span_bytes: number;
+    metadata_bytes_read: number;
+    dylib_total: number;
+    dylib_strong: number;
+    dylib_weak: number;
+    dylib_reexport: number;
+    objc_classes: number;
+    mod_init_funcs: number;
+    dag_cycle_rejected: boolean;
+    signature_verified: boolean;
+    fcp_app_qualified: boolean;
+  } | null;
+  m16: {
+    status: string;
+    tests_passed: number;
+    tests_total: number;
+    asan_ubsan: string;
+    timeline_span_gib: number;
+    slab_size_kib: number;
+    ram_cap_kib: number;
+    peak_slabs: number;
+    seq_playback_hits: number;
+    seq_prefetches: number;
+    corruption_rejected: boolean;
+    quota_enforced: boolean;
+    physical_nvme_4k_qualified: boolean;
+  } | null;
+  m17: {
+    status: string;
+    tests_passed: number;
+    tests_total: number;
+    asan_ubsan: string;
+    objc_msgsend_calls: number;
+    objc_elapsed_ms: number;
+    objc_ns_per_msg: number;
+    objc_cache_hits: number;
+    objc_cache_misses: number;
+    arc_dealloc_verified: boolean;
+    cf_dict_verified: boolean;
+    gcd_serial_fifo_verified: boolean;
+    gcd_concurrent_workers: number;
+    gcd_barrier_sum: number;
+    apple_objc_abi_qualified: boolean;
+  } | null;
+  m18: {
+    status: string;
+    tests_passed: number;
+    tests_total: number;
+    asan_ubsan: string;
+    spsc_items_verified: number;
+    spsc_drops: number;
+    wx_enforced_rx_only: boolean;
+    frames_scheduled: number;
+    samples_per_frame: number;
+    budget_60fps_ms: number;
+    p50_ms: number;
+    p95_ms: number;
+    max_ms: number;
+    dropped_frames: number;
+    dsp_checksum: string;
+    realtime_4k_hw_qualified: boolean;
+  } | null;
   k5: {
     status: string;
     iterations: number;
@@ -612,6 +681,106 @@ export default function FoundationsView({ onOpenFile }: Props) {
           <div className="text-[10px] text-[#7e91a8]">
             Open real-world blockers ({data.w19.open_real_world_blockers.length}):{' '}
             <span className="text-amber-200/90">{data.w19.open_real_world_blockers.join(', ')}</span>
+          </div>
+        </div>
+      )}
+
+      {data.m15 && (
+        <div className="p-4 rounded border border-indigo-500/40 bg-[#0b0f14] font-mono text-xs space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-2 text-[#f0f6fc] font-semibold">
+              <Layers className="w-4 h-4 text-indigo-400" />
+              Compact macOS M15 — Streaming Mach-O64 &amp; dyld DAG (FCP-Shaped)
+            </span>
+            <span className="text-emerald-300">
+              {data.m15.status} ({data.m15.tests_passed}/{data.m15.tests_total} · ASan/UBSan {data.m15.asan_ubsan})
+            </span>
+          </div>
+          <div className="text-[11px] text-[#9cb0c5] flex flex-wrap gap-x-4 gap-y-1">
+            <span>arch: {data.m15.arch} ({data.m15.page_size_bytes / 1024} KiB pages)</span>
+            <span>span: {(data.m15.virtual_span_bytes / (1024 * 1024)).toFixed(0)} MiB</span>
+            <span>streamed read: <strong className="text-indigo-300">{data.m15.metadata_bytes_read} B</strong></span>
+            <span>dylibs: {data.m15.dylib_total} ({data.m15.dylib_strong} strong, {data.m15.dylib_weak} weak, {data.m15.dylib_reexport} re-export)</span>
+          </div>
+          <div className="text-[11px] text-[#8396ad] flex flex-wrap gap-x-4 gap-y-1">
+            <span>ObjC classes: {data.m15.objc_classes}</span>
+            <span>mod_init ctors: {data.m15.mod_init_funcs}</span>
+            <span>DAG cycle rejected: {String(data.m15.dag_cycle_rejected)}</span>
+          </div>
+          <div className="text-[10px] text-amber-300/90">
+            Signature verified: {String(data.m15.signature_verified)} (envelope only) · Real Final Cut Pro qualified: {String(data.m15.fcp_app_qualified)}
+          </div>
+        </div>
+      )}
+
+      {data.m16 && (
+        <div className="p-4 rounded border border-indigo-500/40 bg-[#0b0f14] font-mono text-xs space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-2 text-[#f0f6fc] font-semibold">
+              <Cpu className="w-4 h-4 text-indigo-400" />
+              Compact macOS M16 — 120 GiB Media Timeline Cache &amp; Prefetch
+            </span>
+            <span className="text-emerald-300">
+              {data.m16.status} ({data.m16.tests_passed}/{data.m16.tests_total} · ASan/UBSan {data.m16.asan_ubsan})
+            </span>
+          </div>
+          <div className="text-[11px] text-[#9cb0c5] flex flex-wrap gap-x-4 gap-y-1">
+            <span>timeline: <strong className="text-indigo-300">{data.m16.timeline_span_gib} GiB</strong></span>
+            <span>RAM cap: {data.m16.ram_cap_kib} KiB (peak {data.m16.peak_slabs} × {data.m16.slab_size_kib} KiB slabs)</span>
+            <span>sequential playback hits: <strong className="text-emerald-300">{data.m16.seq_playback_hits}/64</strong> ({data.m16.seq_prefetches} prefetches)</span>
+          </div>
+          <div className="text-[10px] text-amber-300/90">
+            Corruption rejected: {String(data.m16.corruption_rejected)} · Quota enforced: {String(data.m16.quota_enforced)} · Physical NVMe 4K qualified: {String(data.m16.physical_nvme_4k_qualified)}
+          </div>
+        </div>
+      )}
+
+      {data.m17 && (
+        <div className="p-4 rounded border border-indigo-500/40 bg-[#0b0f14] font-mono text-xs space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-2 text-[#f0f6fc] font-semibold">
+              <Layers className="w-4 h-4 text-indigo-400" />
+              Compact macOS M17 — ObjC Inline Cache, ARC, CF &amp; Multi-Queue GCD
+            </span>
+            <span className="text-emerald-300">
+              {data.m17.status} ({data.m17.tests_passed}/{data.m17.tests_total} · ASan/UBSan {data.m17.asan_ubsan})
+            </span>
+          </div>
+          <div className="text-[11px] text-[#9cb0c5] flex flex-wrap gap-x-4 gap-y-1">
+            <span>objc_msgSend: {data.m17.objc_msgsend_calls.toLocaleString()} calls in {data.m17.objc_elapsed_ms} ms (<strong className="text-indigo-300">{data.m17.objc_ns_per_msg} ns/msg</strong>)</span>
+            <span>cache: {data.m17.objc_cache_hits.toLocaleString()} hits / {data.m17.objc_cache_misses} miss</span>
+          </div>
+          <div className="text-[11px] text-[#8396ad] flex flex-wrap gap-x-4 gap-y-1">
+            <span>ARC dealloc: {String(data.m17.arc_dealloc_verified)}</span>
+            <span>CFDict: {String(data.m17.cf_dict_verified)}</span>
+            <span>GCD serial FIFO: {String(data.m17.gcd_serial_fifo_verified)}</span>
+            <span>GCD {data.m17.gcd_concurrent_workers}-worker barrier sum: {data.m17.gcd_barrier_sum}</span>
+          </div>
+          <div className="text-[10px] text-amber-300/90">
+            Apple objc4/Swift ABI qualified: {String(data.m17.apple_objc_abi_qualified)}
+          </div>
+        </div>
+      )}
+
+      {data.m18 && (
+        <div className="p-4 rounded border border-indigo-500/40 bg-[#0b0f14] font-mono text-xs space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-2 text-[#f0f6fc] font-semibold">
+              <Cpu className="w-4 h-4 text-indigo-400" />
+              Compact macOS M18 — Lock-Free SPSC Ring &amp; W^X 60 fps DSP Scheduler
+            </span>
+            <span className="text-emerald-300">
+              {data.m18.status} ({data.m18.tests_passed}/{data.m18.tests_total} · ASan/UBSan {data.m18.asan_ubsan})
+            </span>
+          </div>
+          <div className="text-[11px] text-[#9cb0c5] flex flex-wrap gap-x-4 gap-y-1">
+            <span>SPSC: {data.m18.spsc_items_verified.toLocaleString()} items ({data.m18.spsc_drops} drops)</span>
+            <span>W^X r-xp: <strong className="text-emerald-300">{String(data.m18.wx_enforced_rx_only)}</strong></span>
+            <span>p50={data.m18.p50_ms}ms · p95=<strong className="text-indigo-300">{data.m18.p95_ms}ms</strong> · max={data.m18.max_ms}ms / {data.m18.budget_60fps_ms}ms</span>
+            <span>drops: {data.m18.dropped_frames}</span>
+          </div>
+          <div className="text-[10px] text-amber-300/90">
+            checksum: {data.m18.dsp_checksum} · Real 4K60 HW qualified: {String(data.m18.realtime_4k_hw_qualified)}
           </div>
         </div>
       )}

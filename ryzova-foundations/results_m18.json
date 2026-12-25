@@ -1,0 +1,19 @@
+{
+  "schema": "ryzova-compact-macos-m18/v1",
+  "status": "PASS",
+  "tests_passed": 2,
+  "tests_total": 2,
+  "asan_ubsan": "clean",
+  "spsc_items_verified": 100000,
+  "spsc_drops": 0,
+  "wx_enforced_rx_only": true,
+  "frames_scheduled": 60,
+  "samples_per_frame": 16384,
+  "budget_60fps_ms": 16.667,
+  "p50_ms": 0.045,
+  "p95_ms": 0.066,
+  "max_ms": 0.277,
+  "dropped_frames": 0,
+  "dsp_checksum": "0x0000000271ef0600",
+  "realtime_4k_hw_qualified": false
+}
