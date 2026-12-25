@@ -74,6 +74,108 @@ interface FoundationsData {
     release_authorized: boolean;
     verdict: string;
   } | null;
+  w14: {
+    status: string;
+    tests_passed: number;
+    tests_total: number;
+    asan_ubsan: string;
+    max_virtual_image_gib: number;
+    file_size_bytes: number;
+    size_of_image_bytes: number;
+    sections: number;
+    subsystem: number;
+    metadata_bytes_read: number;
+    cert_signature_verified: boolean;
+    import_modules: number;
+    import_slots_total: number;
+    import_matched: number;
+    import_ordinals: number;
+    delay_modules: number;
+    delay_slots_total: number;
+    delay_ordinals: number;
+    delay_lazy_stubs_planned: number;
+    code_exe_qualified: boolean;
+  } | null;
+  w15: {
+    status: string;
+    tests_passed: number;
+    tests_total: number;
+    asan_ubsan: string;
+    virtual_span_gib: number;
+    resident_ram_cap_kib: number;
+    sparse_record_bytes: number;
+    dense_pages_verified: number;
+    dense_working_set_kib: number;
+    peak_frames: number;
+    sparse_packs: number;
+    sparse_restores: number;
+    swap_spills: number;
+    swap_restores: number;
+    compression_ratio: number;
+    corruption_rejected: boolean;
+    quota_enforced: boolean;
+    physical_nvme_qualified: boolean;
+  } | null;
+  w16: {
+    status: string;
+    tests_passed: number;
+    tests_total: number;
+    asan_ubsan: string;
+    teb_peb_offsets_verified: boolean;
+    tls_slots: number;
+    traversal_blocked: boolean;
+    delay_load_lazy_bind_verified: boolean;
+    wx_enforced_rx_only: boolean;
+    trampoline_calls: number;
+    trampoline_elapsed_ms: number;
+    trampoline_ns_per_call: number;
+    trampoline_checksum: string;
+    real_v8_electron_qualified: boolean;
+  } | null;
+  w17: {
+    status: string;
+    tests_passed: number;
+    tests_total: number;
+    asan_ubsan: string;
+    threads_verified: number;
+    cs_counter_total: number;
+    event_timeout_verified: boolean;
+    handle_attenuation_verified: boolean;
+    cross_pid_forgery_blocked: boolean;
+    shm_ipc_bytes: number;
+    renderer_child_exit: number;
+    shm_checksum: string;
+    electron_multi_proc_qualified: boolean;
+  } | null;
+  w18: {
+    status: string;
+    tests_passed: number;
+    tests_total: number;
+    asan_ubsan: string;
+    resolution: string;
+    full_frame_bytes: number;
+    partial_damage_bytes: number;
+    messages_dispatched: number;
+    unicode_wm_char_verified: boolean;
+    display_cap_enforced: boolean;
+    queue_overflow_guarded: boolean;
+    fb_checksum: string;
+    gpu_hw_accel_qualified: boolean;
+    win32_gui_apps_qualified: boolean;
+  } | null;
+  w19: {
+    status: string;
+    local_passed: number;
+    local_total: number;
+    repro_bit_for_bit: boolean;
+    repro_objects_matched: number;
+    repro_objects_total: number;
+    staged_ladder: Record<string, string>;
+    open_real_world_blockers: string[];
+    code_exe_qualified: boolean;
+    scale_100gb_production_qualified: boolean;
+    verdict: string;
+  } | null;
   k5: {
     status: string;
     iterations: number;
@@ -346,6 +448,171 @@ export default function FoundationsView({ onOpenFile }: Props) {
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {data.w14 && (
+        <div className="p-4 rounded border border-cyan-500/40 bg-[#0b0f14] font-mono text-xs space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-2 text-[#f0f6fc] font-semibold">
+              <Layers className="w-4 h-4 text-cyan-400" />
+              Compact Windows W14 — 64-bit Streaming PE32+ &amp; Delay-Load Admission
+            </span>
+            <span className="text-emerald-300">
+              {data.w14.status} ({data.w14.tests_passed}/{data.w14.tests_total} · ASan/UBSan {data.w14.asan_ubsan})
+            </span>
+          </div>
+          <div className="text-[11px] text-[#9cb0c5] flex flex-wrap gap-x-4 gap-y-1">
+            <span>ceiling: {data.w14.max_virtual_image_gib} GiB</span>
+            <span>fixture: {(data.w14.file_size_bytes / 1e6).toFixed(1)} MB disk / {(data.w14.size_of_image_bytes / 1e6).toFixed(1)} MB virt</span>
+            <span>streamed read: <strong className="text-cyan-300">{(data.w14.metadata_bytes_read / 1024).toFixed(1)} KiB</strong></span>
+            <span>sections: {data.w14.sections} · subsystem: {data.w14.subsystem} (GUI gated)</span>
+          </div>
+          <div className="text-[11px] text-[#8396ad] flex flex-wrap gap-x-4 gap-y-1">
+            <span>normal imports: {data.w14.import_slots_total} across {data.w14.import_modules} mods ({data.w14.import_matched} matched, {data.w14.import_ordinals} ord)</span>
+            <span>delay-load: {data.w14.delay_slots_total} across {data.w14.delay_modules} mods ({data.w14.delay_lazy_stubs_planned} lazy stubs)</span>
+          </div>
+          <div className="text-[10px] text-amber-300/90">
+            Cert metadata parsed only (signature verified: {String(data.w14.cert_signature_verified)}) · Real Code.exe qualified: {String(data.w14.code_exe_qualified)}
+          </div>
+        </div>
+      )}
+
+      {data.w15 && (
+        <div className="p-4 rounded border border-cyan-500/40 bg-[#0b0f14] font-mono text-xs space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-2 text-[#f0f6fc] font-semibold">
+              <Cpu className="w-4 h-4 text-cyan-400" />
+              Compact Windows W15 — 100 GiB Demand Pager &amp; Compressed Swap
+            </span>
+            <span className="text-emerald-300">
+              {data.w15.status} ({data.w15.tests_passed}/{data.w15.tests_total} · ASan/UBSan {data.w15.asan_ubsan})
+            </span>
+          </div>
+          <div className="text-[11px] text-[#9cb0c5] flex flex-wrap gap-x-4 gap-y-1">
+            <span>span: <strong className="text-cyan-300">{data.w15.virtual_span_gib} GiB</strong></span>
+            <span>RAM cap: {data.w15.resident_ram_cap_kib} KiB (peak {data.w15.peak_frames} frames)</span>
+            <span>dense dirty verified: {data.w15.dense_pages_verified} pages ({data.w15.dense_working_set_kib} KiB, 8× oversub)</span>
+          </div>
+          <div className="text-[11px] text-[#8396ad] flex flex-wrap gap-x-4 gap-y-1">
+            <span>K8 sparse: {data.w15.sparse_record_bytes} B ({data.w15.sparse_packs} packed / {data.w15.sparse_restores} restored)</span>
+            <span>swap: {data.w15.swap_spills} spills / {data.w15.swap_restores} restores ({data.w15.compression_ratio}× RLE)</span>
+          </div>
+          <div className="text-[10px] text-amber-300/90">
+            Corruption rejected: {String(data.w15.corruption_rejected)} · Quota enforced: {String(data.w15.quota_enforced)} · Physical NVMe qualified: {String(data.w15.physical_nvme_qualified)}
+          </div>
+        </div>
+      )}
+
+      {data.w16 && (
+        <div className="p-4 rounded border border-cyan-500/40 bg-[#0b0f14] font-mono text-xs space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-2 text-[#f0f6fc] font-semibold">
+              <Lock className="w-4 h-4 text-cyan-400" />
+              Compact Windows W16 — Win64 ABI, Dynamic Loader &amp; W^X Trampoline
+            </span>
+            <span className="text-emerald-300">
+              {data.w16.status} ({data.w16.tests_passed}/{data.w16.tests_total} · ASan/UBSan {data.w16.asan_ubsan})
+            </span>
+          </div>
+          <div className="text-[11px] text-[#9cb0c5] flex flex-wrap gap-x-4 gap-y-1">
+            <span>W^X r-xp: <strong className="text-emerald-300">{String(data.w16.wx_enforced_rx_only)}</strong></span>
+            <span>trampoline: {data.w16.trampoline_calls.toLocaleString()} calls in {data.w16.trampoline_elapsed_ms} ms (<strong className="text-cyan-300">{data.w16.trampoline_ns_per_call} ns/call</strong>)</span>
+            <span>TLS slots: {data.w16.tls_slots}</span>
+          </div>
+          <div className="text-[11px] text-[#8396ad] flex flex-wrap gap-x-4 gap-y-1">
+            <span>TEB/PEB offsets: {String(data.w16.teb_peb_offsets_verified)}</span>
+            <span>traversal blocked: {String(data.w16.traversal_blocked)}</span>
+            <span>delay-load bind: {String(data.w16.delay_load_lazy_bind_verified)}</span>
+            <span>checksum: {data.w16.trampoline_checksum}</span>
+          </div>
+          <div className="text-[10px] text-amber-300/90">
+            Real V8/Electron qualified: {String(data.w16.real_v8_electron_qualified)} (still requires W17 IPC + W18 GUI compositor)
+          </div>
+        </div>
+      )}
+
+      {data.w17 && (
+        <div className="p-4 rounded border border-cyan-500/40 bg-[#0b0f14] font-mono text-xs space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-2 text-[#f0f6fc] font-semibold">
+              <Layers className="w-4 h-4 text-cyan-400" />
+              Compact Windows W17 — Multi-Process IPC, Shared Memory &amp; Thread Sync
+            </span>
+            <span className="text-emerald-300">
+              {data.w17.status} ({data.w17.tests_passed}/{data.w17.tests_total} · ASan/UBSan {data.w17.asan_ubsan})
+            </span>
+          </div>
+          <div className="text-[11px] text-[#9cb0c5] flex flex-wrap gap-x-4 gap-y-1">
+            <span>threads: {data.w17.threads_verified} (counter={data.w17.cs_counter_total.toLocaleString()})</span>
+            <span>forked renderer SHM: {(data.w17.shm_ipc_bytes / 1024).toFixed(0)} KiB (exit {data.w17.renderer_child_exit})</span>
+            <span>checksum: {data.w17.shm_checksum}</span>
+          </div>
+          <div className="text-[11px] text-[#8396ad] flex flex-wrap gap-x-4 gap-y-1">
+            <span>event timeout: {String(data.w17.event_timeout_verified)}</span>
+            <span>handle attenuation: {String(data.w17.handle_attenuation_verified)}</span>
+            <span>cross-PID forgery blocked: {String(data.w17.cross_pid_forgery_blocked)}</span>
+          </div>
+          <div className="text-[10px] text-amber-300/90">
+            Electron multi-proc qualified: {String(data.w17.electron_multi_proc_qualified)} (still requires W18 GUI compositor)
+          </div>
+        </div>
+      )}
+
+      {data.w18 && (
+        <div className="p-4 rounded border border-cyan-500/40 bg-[#0b0f14] font-mono text-xs space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-2 text-[#f0f6fc] font-semibold">
+              <CheckCircle2 className="w-4 h-4 text-cyan-400" />
+              Compact Windows W18 — Win32 Message Loop &amp; Software Compositor
+            </span>
+            <span className="text-emerald-300">
+              {data.w18.status} ({data.w18.tests_passed}/{data.w18.tests_total} · ASan/UBSan {data.w18.asan_ubsan})
+            </span>
+          </div>
+          <div className="text-[11px] text-[#9cb0c5] flex flex-wrap gap-x-4 gap-y-1">
+            <span>surface: {data.w18.resolution} ({(data.w18.full_frame_bytes / 1e6).toFixed(2)} MB BGRA32)</span>
+            <span>damage blit: <strong className="text-cyan-300">{data.w18.partial_damage_bytes} B</strong></span>
+            <span>messages: {data.w18.messages_dispatched} (Unicode WM_CHAR: {String(data.w18.unicode_wm_char_verified)})</span>
+          </div>
+          <div className="text-[11px] text-[#8396ad] flex flex-wrap gap-x-4 gap-y-1">
+            <span>display cap enforced: {String(data.w18.display_cap_enforced)}</span>
+            <span>queue guard: {String(data.w18.queue_overflow_guarded)}</span>
+            <span>fb checksum: {data.w18.fb_checksum}</span>
+          </div>
+          <div className="text-[10px] text-amber-300/90">
+            GPU HW accel: {String(data.w18.gpu_hw_accel_qualified)} · Real Win32 GUI apps qualified: {String(data.w18.win32_gui_apps_qualified)}
+          </div>
+        </div>
+      )}
+
+      {data.w19 && (
+        <div className="p-4 rounded border border-amber-500/40 bg-[#0b0f14] font-mono text-xs space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-2 text-[#f0f6fc] font-semibold">
+              <ShieldAlert className="w-4 h-4 text-amber-400" />
+              Compact Windows W19 — Staged App Ladder &amp; Qualification Gate
+            </span>
+            <span className="text-emerald-300">
+              {data.w19.local_passed}/{data.w19.local_total} foundations · {data.w19.repro_objects_matched}/{data.w19.repro_objects_total} bit-repro
+            </span>
+          </div>
+          <div className="text-[11px] text-[#9cb0c5] flex flex-wrap gap-x-4 gap-y-1">
+            <span>verdict: <strong className="text-amber-300">{data.w19.verdict}</strong></span>
+            <span>repro bit-for-bit: {String(data.w19.repro_bit_for_bit)}</span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 text-[10px]">
+            {Object.entries(data.w19.staged_ladder).map(([k, v]) => (
+              <div key={k} className="bg-[#070a0e] border border-[#1d2530] rounded px-2 py-1 flex justify-between gap-2">
+                <span className="text-cyan-300">{k}</span>
+                <span className="text-amber-200/90 text-right">{v}</span>
+              </div>
+            ))}
+          </div>
+          <div className="text-[10px] text-[#7e91a8]">
+            Open real-world blockers ({data.w19.open_real_world_blockers.length}):{' '}
+            <span className="text-amber-200/90">{data.w19.open_real_world_blockers.join(', ')}</span>
+          </div>
         </div>
       )}
 
