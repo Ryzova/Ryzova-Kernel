@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Phase 4 closeout — AMD64 Ryzova Kernel and Phase 5 entry (experimental)
 
 **Meaning of 'complete' here:** The planned Phase 4.0–4.9 engineering **infrastructure** is integrated in `main` and verified by unit tests, protected source baseline checks and source-built AMD64 QEMU runtime CI. This is **not** a declaration of production reliability, physical hardware certification or a binary release.
@@ -33,4 +33,4 @@ Start a new Phase 5 **experimental** branch (do not modify the frozen baseline);
 4. reserve Windows and macOS ABI work for separate audited later gates;
 5. preserve copyright/License attribution and do not revive automatic 9front source synchronization.
 
-**Blockers unaffected:** physical hardware testing, true stress/fuzz/credential hardening, independent reproducibility, stable public ABI, rights-holder/legal signoff, maintainer release authorization and verified signing. See [Issue #31](https://github.com/RyzovaTech/Ryzova-Kernal/issues/31), [#3](https://github.com/RyzovaTech/Ryzova-Kernal/issues/3), [#9](https://github.com/RyzovaTech/Ryzova-Kernal/issues/9) and [#15](https://github.com/RyzovaTech/Ryzova-Kernal/issues/15).
+**Blockers unaffected:** physical hardware testing, true stress/fuzz/credential hardening, independent reproducibility, stable public ABI, rights-holder/legal signoff, maintainer release authorization and verified signing. See [Issue #31](https://github.com/Ryzova/Ryzova-Kernel/issues/31), [#3](https://github.com/Ryzova/Ryzova-Kernel/issues/3), [#9](https://github.com/Ryzova/Ryzova-Kernel/issues/9) and [#15](https://github.com/Ryzova/Ryzova-Kernel/issues/15).

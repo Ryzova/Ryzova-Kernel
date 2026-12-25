@@ -1,0 +1,1 @@
+{"status": "PASS", "empty_gate_result": {"qualified": false, "record_count": 0, "errors": ["no-physical-evidence-recorded (fail-closed by design)"]}, "qemu_rejected": true, "qemu_errors": ["record[0]: environment must be 'physical' (QEMU cannot satisfy D-series hardware gate)"]}

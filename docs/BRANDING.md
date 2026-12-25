@@ -4,7 +4,7 @@
 **Project organization:** RyzovaTech  
 **Future official OS:** RyzovaOS (not shipped by this repository)  
 **Tagline:** A New Life for a Forgotten Vision  
-**Existing repository URL:** `https://github.com/RyzovaTech/Ryzova-Kernal` — deliberately left unchanged to preserve links.
+**Existing repository URL:** `https://github.com/Ryzova/Ryzova-Kernel` — deliberately left unchanged to preserve links.
 
 ## Naming
 

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Ryzova Kernel Driver Series (D0–D6) — engineering gates
 
 This is an engineering record for the independent **AMD64 Ryzova Kernel**,
@@ -67,7 +67,7 @@ clearance; it never publishes a kernel binary.
 - 9front automatic upstream source syncing remains disabled.
 - AMD64 driver-only scope; kernel scheduler, memory manager, general ABI,
   RyzovaOS and blanket license changes are out of scope.
-- No GPL source code, firmware blobs, executables or binaries are imported.
+- No unreviewed third-party GPL source code, proprietary firmware blobs, executables or binaries are imported.
 - For each new driver: record chipset revision, specification, source
   provenance, tests, firmware terms and reproducible bench/failure logs.
 - Driver CI must avoid storing passwords, sensitive serial numbers or

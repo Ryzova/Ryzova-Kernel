@@ -37,12 +37,12 @@ The [Phase 4 baseline workflow](../.github/workflows/phase4-baseline.yml) runs P
 
 ## Verified Phase 4.1 execution — 2026-10-15
 
-**Merge:** [PR #17](https://github.com/RyzovaTech/Ryzova-Kernal/pull/17) at `55858ba416f0da0473aa2a9a66f3694403a1b54c`.
+**Merge:** [PR #17](https://github.com/Ryzova/Ryzova-Kernel/pull/17) at `55858ba416f0da0473aa2a9a66f3694403a1b54c`.
 
-- [Pull request native QEMU job #38714502983](https://github.com/RyzovaTech/Ryzova-Kernal/actions/runs/38714502983): **SUCCESS**, all nine Phase 4.1 checks PASS after fresh kernel build.
-- [Merged main native QEMU job #38714970777](https://github.com/RyzovaTech/Ryzova-Kernal/actions/runs/38714970777): **SUCCESS**, repeated all Phase 4.1 checks against the merged kernel source. Independently extracted kernel SHA-256 matched the installed kernel: `9008efec45cec3a36da53336279a6a25683edfe9fdb4fa311ae0f5fd163f16af`.
-- [Phase 4.0/4.1 CI #38714970721](https://github.com/RyzovaTech/Ryzova-Kernal/actions/runs/38714970721): **SUCCESS**, 11/11 parser, negative-condition, frozen baseline and local recovery tests passed.
-- [Source CI #38714970773](https://github.com/RyzovaTech/Ryzova-Kernal/actions/runs/38714970773) and [license inventory #38714970704](https://github.com/RyzovaTech/Ryzova-Kernal/actions/runs/38714970704): **SUCCESS**.
+- [Pull request native QEMU job #38714502983](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/38714502983): **SUCCESS**, all nine Phase 4.1 checks PASS after fresh kernel build.
+- [Merged main native QEMU job #38714970777](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/38714970777): **SUCCESS**, repeated all Phase 4.1 checks against the merged kernel source. Independently extracted kernel SHA-256 matched the installed kernel: `9008efec45cec3a36da53336279a6a25683edfe9fdb4fa311ae0f5fd163f16af`.
+- [Phase 4.0/4.1 CI #38714970721](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/38714970721): **SUCCESS**, 11/11 parser, negative-condition, frozen baseline and local recovery tests passed.
+- [Source CI #38714970773](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/38714970773) and [license inventory #38714970704](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/38714970704): **SUCCESS**.
 
 Result artifact: `phase3-native-build-evidence/phase4-1-stability.json` in the native QEMU workflow run; raw fresh-boot serial evidence is archived alongside it. All checks are limited to the stated bounded/virtual scope.
 

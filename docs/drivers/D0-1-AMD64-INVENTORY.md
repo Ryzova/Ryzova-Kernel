@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
 # D0.1 — AMD64 configuration inventory (experimental)
 
 This driver-track deliverable converts the **existing** 9front-derived AMD64
@@ -48,4 +48,4 @@ conventions are found, update fixtures and implementation together.
    labelling real-device support release-qualified.
 
 No upstream sync, kernel ABI, scheduler, memory manager or non-driver code
-changes are part of this track. See [D0 audit draft PR #12](https://github.com/RyzovaTech/Ryzova-Kernal/pull/12).
+changes are part of this track. See [D0 audit draft PR #12](https://github.com/Ryzova/Ryzova-Kernel/pull/12).

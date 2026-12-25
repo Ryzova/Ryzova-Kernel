@@ -1,0 +1,14 @@
+{
+  "status": "PASS",
+  "iterations": 500000,
+  "guest_instructions": 3000000,
+  "scalar_ms": 43.174,
+  "k5_batch_ms": 36.905,
+  "k5_ir_cache_ms": 23.191,
+  "speedup_batch": 1.17,
+  "speedup_ir_cache": 1.86,
+  "cache_hits": 90907,
+  "cache_misses": 2,
+  "checksum_rax": "0xc07b7bc716f3ece5",
+  "parity_verified": true
+}

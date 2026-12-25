@@ -1,0 +1,16 @@
+{
+  "status": "PASS",
+  "guest_instructions": 3000000,
+  "scalar_ms": 50.282,
+  "k5_batch_ms": 36.451,
+  "k5_ir_cache_ms": 23.964,
+  "k5_wx_jit_ms": 0.353,
+  "jit_compile_ms": 0.1121,
+  "jit_code_bytes": 70,
+  "speedup_batch": 1.38,
+  "speedup_ir_cache": 2.10,
+  "speedup_wx_jit": 142.64,
+  "wx_enforced_rx_only": true,
+  "parity_all_4_tiers": true,
+  "checksum_rax": "0xc07b7bc716f3ece5"
+}

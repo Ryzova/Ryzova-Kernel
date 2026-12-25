@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Research 9P state validation and listener budgets
 
 Ryzova-owned host Python research services now stage each native 9P request
@@ -49,5 +49,5 @@ identities, production access control, hardware qualification, or a release.
 - Existing Phase 7 ingress and Phase 8 TLS-bound policy tests must remain
   green. Native source-built AMD64 QEMU CI remains a separate acceptance gate.
 
-Origin: newly authored, AI-assisted Ryzova-specific changes under the existing
-AGPL-3.0-only file policy; no upstream 9front or driver source modifications.
+Origin: newly authored, AI-assisted Ryzova-specific changes originally under the historical
+AGPL-3.0-only file policy (see `docs/GPLV3-MIGRATION-AUDIT.md` for the `GPL-3.0-only` source policy); no upstream 9front or driver source modifications.

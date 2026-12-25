@@ -10,7 +10,7 @@
 - Initial imported upstream revision: `a0806493926c04ce90d4e4a46961dec30a1054dd`
 - Ryzova historical branch: `upstream/front` (**retained, not synchronized**)
 
-Original upstream Git ancestry was preserved by a history-preserving merge, through [Pull Request #1](https://github.com/RyzovaTech/Ryzova-Kernal/pull/1). Keeping this origin record and the original `lib/legal` notices does **not** mean that Ryzova receives or publishes any future upstream updates.
+Original upstream Git ancestry was preserved by a history-preserving merge, through [Pull Request #1](https://github.com/Ryzova/Ryzova-Kernel/pull/1). Keeping this origin record and the original `lib/legal` notices does **not** mean that Ryzova receives or publishes any future upstream updates.
 
 ## What was removed
 
