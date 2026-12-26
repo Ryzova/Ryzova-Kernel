@@ -4,6 +4,19 @@
 #define _GNU_SOURCE
 #endif
 #include "jobs.h"
+#ifdef __linux__
+#include <sys/mman.h>
+#include <unistd.h>
+static void discard_pages(unsigned char *p,size_t bytes)
+{
+    long page=sysconf(_SC_PAGESIZE);
+    size_t skip;
+    if(page<=0)return;
+    skip=((size_t)page-(size_t)p%(size_t)page)%(size_t)page;
+    if(bytes>=skip+(size_t)page)
+        (void)madvise(p+skip,(bytes-skip)/(size_t)page*(size_t)page,MADV_DONTNEED);
+}
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -69,9 +82,9 @@ int main(int argc,char **argv)
             config.terminal=&console_port;config.console_echoed=1;first++;
         }
         else if(strcmp(argv[first],"-r")==0){config.root_tree=1;first++;}
-        else if(strcmp(argv[first],"-B")==0 && first+1<argc){char *end;unsigned long n=strtoul(argv[first+1],&end,10);if(!n || n>150994944 || *end)return 64;config.arena_bytes_max=n;first+=2;}
-        else if((!strcmp(argv[first],"-b") || !strcmp(argv[first],"--large") || !strcmp(argv[first],"--app")) && first+1<argc){
-            if(!ryz_job_budget(&config,argv[first+1],!strcmp(argv[first],"--app")?RYZ_APP_PROFILE:!strcmp(argv[first],"--large")))return 64;
+        else if(strcmp(argv[first],"-B")==0 && first+1<argc){if(!ryz_job_arena(&config,argv[first+1]))return 64;first+=2;}
+        else if((!strcmp(argv[first],"-b") || !strcmp(argv[first],"--large") || !strcmp(argv[first],"--app") || !strcmp(argv[first],"--vm")) && first+1<argc){
+            if(!ryz_job_budget(&config,argv[first+1],!strcmp(argv[first],"--vm")?RYZ_VM_PROFILE:!strcmp(argv[first],"--app")?RYZ_APP_PROFILE:!strcmp(argv[first],"--large")))return 64;
             first+=2;
         }else if(strcmp(argv[first],"-n")==0 && first+1<argc && network.count<RYZ_NETWORK_GRANTS){
             if(!network_parse(argv[first+1],&network_grants[network.count],&network_hosts[network.count]))return 64;
@@ -89,6 +102,10 @@ int main(int argc,char **argv)
         }else break;
     }
     if(first>=argc || (config.terminal && (!config.large || network.count)) || (network.wall_milliseconds && !network.count))return 64;
+    if(config.large!=RYZ_VM_PROFILE && config.arena_bytes_max>150994944)return 64;
+#ifdef __linux__
+    if(config.large==RYZ_VM_PROFILE)config.release=discard_pages;
+#endif
     if(network.count)config.network=&network;
     if(stateinpath || stateoutpath)config.filesystem=&fs;
     if(stateinpath){
@@ -102,7 +119,7 @@ int main(int argc,char **argv)
     n=ftell(file);if(n<=0 || fseek(file,0,SEEK_SET))return 65;
     if(n>RYZ_PROCESS_IMAGE_MAX){
         for(gi=0;gi<config.exec_count;gi++){
-            if(config.large!=RYZ_APP_PROFILE || !strchr(texts[gi],'=')){
+            if(config.large<RYZ_APP_PROFILE || !strchr(texts[gi],'=')){
                 fclose(file);return 65;
             }
         }
@@ -134,10 +151,15 @@ int main(int argc,char **argv)
     status=ryz_vm_run_jobs_elf(image,(size_t)n,arena,ryz_job_span(&config),input?&files:NULL,&args,&config,sink,NULL,&result);
     fprintf(stderr,"COMPACT_JOBS_RESULT status=%d exited=%d exit=%u steps=%u syscalls=%u forks=%u execs=%u peak=%u blocked=%u pipebytes=%llu rip=%llx\n",status,result.exited,(unsigned)result.exit_status,(unsigned)result.executed_steps,(unsigned)result.syscall_count,(unsigned)result.forks,(unsigned)result.execs,(unsigned)result.peak_tasks,(unsigned)result.blocked_syscalls,(unsigned long long)result.pipe_bytes,(unsigned long long)result.last_rip);
     fprintf(stderr,"COMPACT_RESOURCE_STATS arena_peak=%llu shared_peak=%u\n",(unsigned long long)result.arena_peak_bytes,(unsigned)result.shared_peak_pages);
-    if(config.large==RYZ_APP_PROFILE)
+    if(config.large>=RYZ_APP_PROFILE)
         fprintf(stderr,"COMPACT_APP_STATS span=%llu mapped_peak=%llu unmapped=%llu\n",
                 (unsigned long long)ryz_job_span(&config),(unsigned long long)result.mapped_peak,
                 (unsigned long long)result.unmapped_bytes);
+    if(config.large==RYZ_VM_PROFILE)
+        fprintf(stderr,"COMPACT_VM_STATS faults=%llu elf=%llu grants=%llu peak_pages=%llu discarded=%llu file_bytes=%llu\n",
+                (unsigned long long)result.vm_faults,(unsigned long long)result.vm_elf,
+                (unsigned long long)result.vm_grants,(unsigned long long)result.vm_peak,
+                (unsigned long long)result.vm_discarded,(unsigned long long)result.vm_reads);
     if(status==RYZ_VM_OK && result.exited && result.exit_status==0 && files.output_size)fwrite(out,1,files.output_size,stdout);
     if(stateoutpath && fs.output_size){
         file=fopen(stateoutpath,"wx");if(!file)return 65;

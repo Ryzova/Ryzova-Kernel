@@ -26,13 +26,15 @@ typedef struct RyzJobConfig {
     RyzFilesystemResources *filesystem;
     const RyzNetworkResources *network;
     const RyzFsResources *resources;
-    uint64_t arena_bytes_max; /* 0: fixed nine-arena ceiling, including exec staging. */
+    uint64_t arena_bytes_max; /* 0 selects the profile default, including exec staging. */
     unsigned int root_tree; /* 0: historical /tmp, 1: isolated guest root. */
-    const RyzElf64Source *source; /* Initial static ELF only. Exec grants stay buffered. */
+    const RyzElf64Source *source; /* Held until job completion. Exec grants stay buffered. */
     const RyzTerminalPort *terminal; /* NULL leaves standard input disconnected. */
+    void (*release)(unsigned char *,size_t); /* Optional host discard for --vm. */
     unsigned int large,console_echoed;
 } RyzJobConfig;
 size_t ryz_job_span(const RyzJobConfig *);
+int ryz_job_arena(RyzJobConfig *,const char *);
 int ryz_job_budget(RyzJobConfig *,const char *,unsigned int);
 int ryz_vm_run_jobs_elf(const unsigned char *,size_t,unsigned char *,size_t,
     RyzLinuxFiles *,const RyzProcessArgs *,const RyzJobConfig *,RyzLinuxWrite,void *,RyzVmResult *);

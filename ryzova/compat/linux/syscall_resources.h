@@ -28,7 +28,7 @@ static int64_t resource_call(RyzLinuxProcess *p,unsigned int i,unsigned int righ
     if(error)return error;
     if(w->resource_calls>=RYZ_FS_CALLS)return -28;
     c->file_limit=resource_limit(w,i);
-    c->entry_limit=w->large_jobs==RYZ_APP_PROFILE && m->rights==RYZ_FS_READ?RYZ_FS_APP_ENTRIES:RYZ_VFS_NODES;
+    c->entry_limit=w->large_jobs>=RYZ_APP_PROFILE && m->rights==RYZ_FS_READ?RYZ_FS_APP_ENTRIES:RYZ_VFS_NODES;
     w->resource_calls++;return m->call(m->context,c);
 }
 static void resource_cleanup(RyzLinuxWorld *w)

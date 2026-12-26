@@ -33,7 +33,25 @@ typedef struct RyzPagedInput {
     void *context;
     int finite; /* Source was already checked for EOF at or below the limit. */
 } RyzPagedInput;
+/* Only --vm allocates this table. A page belongs to a load segment,
+ * a buffered executable grant or an anonymous mapping. */
+#define RYZ_VM_PAGES (RYZ_VM_SPAN/RYZ_PAGE)
+#define RYZ_READY 128U
+#define RYZ_GRANT 64U
+typedef struct RyzAppSpace {
+    const RyzElf64Source *source;
+    const unsigned char *images[2];
+    RyzElf64Plan plans[2];
+    unsigned char pages[RYZ_VM_PAGES],region[RYZ_VM_PAGES],state[RYZ_VM_PAGES];
+    uint16_t offset[RYZ_VM_PAGES];
+    unsigned int live,peak;
+    uint64_t faults,elf_faults,grant_faults,discarded,read_bytes;
+    void (*release)(unsigned char *,size_t);
+} RyzAppSpace;
+#define VM_PAGES(m) ((m)->vm?(m)->vm->pages:(m)->pages)
+#define VM_REGION(m) ((m)->vm?(m)->vm->region:(m)->region)
 typedef struct RyzLinuxMemory {
+    RyzAppSpace *vm;
     const RyzPagedInput *paged_input;
     unsigned char *bytes;
     uint64_t base, size, heap, brk, stack;
@@ -87,6 +105,8 @@ void ryz_cpu_init(RyzCpu *,RyzLinuxProcess *,RyzLinuxMemory *,uint64_t,uint64_t,
 int ryz_cpu_tick(RyzCpu *);
 int ryz_cpu_paged_child(RyzCpu *,unsigned,unsigned,int *,int *);
 int ryz_cpu_slice(RyzCpu *,unsigned int *,uint64_t *);
+int ryz_prepare_vm(const unsigned char *,size_t,unsigned char *,size_t,const RyzProcessArgs *,
+    RyzLinuxWorld *,RyzLinuxMemory *,uint64_t *,uint64_t *,RyzAppSpace *);
 int ryz_prepare_job(const unsigned char *,size_t,unsigned char *,size_t,const RyzProcessArgs *,RyzLinuxWorld *,RyzLinuxMemory *,uint64_t *,uint64_t *);
 int ryz_prepare_segments(const unsigned char *,size_t,const RyzElf64Source *,unsigned int,
     unsigned char *,size_t,const RyzProcessArgs *,RyzLinuxMemory *,uint64_t *,uint64_t *);

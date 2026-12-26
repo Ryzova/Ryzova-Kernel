@@ -609,7 +609,8 @@ static int step(Cpu *c,unsigned *counted)
     off=c->ip-c->m->base;
     span=0;
     if(!c->m->file_count && c->ip>=c->m->base && off<c->m->size &&
-       (c->m->pages[off/RYZ_PAGE]&(RYZ_MAP|RYZ_EXEC))==(RYZ_MAP|RYZ_EXEC)){
+       (!c->m->vm || (c->m->vm->state[off/RYZ_PAGE]&RYZ_READY)) &&
+       (VM_PAGES(c->m)[off/RYZ_PAGE]&(RYZ_MAP|RYZ_EXEC))==(RYZ_MAP|RYZ_EXEC)){
         span=RYZ_PAGE-off%RYZ_PAGE;
         if(span>c->m->size-off)span=c->m->size-off;
     }
@@ -625,7 +626,7 @@ static int step(Cpu *c,unsigned *counted)
             bytes=c->m->code_window(c->m->pager,c->ip,copy,sizeof copy);
         if(bytes>RYZ_X11_BASE-c->ip)bytes=(unsigned)(RYZ_X11_BASE-c->ip);
         if(bytes && bytes<=K5Window){
-            if(span && !c->m->pager && c->m->world && c->m->world->large_jobs==RYZ_APP_PROFILE)
+            if(span && !c->m->pager && c->m->world && c->m->world->large_jobs>=RYZ_APP_PROFILE)
                 done=app_execute(c,code,bytes,*counted);
             else done=k5execute(c,code,bytes,*counted,&c->result->last_rip);
             if(done){
