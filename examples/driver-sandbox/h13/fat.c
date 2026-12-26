@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* FAT16, volume at sector zero. Only the isolated worker parses the disk. */
+/* FAT16 and FAT32. The isolated worker only sees volume-relative LBAs. */
 #ifdef H11_NATIVE
 #include <u.h>
 #include <libc.h>
@@ -10,7 +10,7 @@
 
 typedef struct Volume Volume;
 struct Volume {
-	unsigned spc, fat, fatsz, root, data, last;
+	unsigned spc, fat, fatsz, root, root32, data, last;
 	unsigned used[H13Budget], nused;
 	unsigned starts[H13Entries], items;
 	H13Byte *rows;
@@ -23,14 +23,14 @@ word(H13Byte *s)
 }
 
 static int
-geometry(Volume *v, unsigned blocks)
+geometry(Volume *v, H14Slice *slice)
 {
 	H13Byte b[H13Sector], fat[H13Sector], copy[H13Sector];
 	unsigned total, entries, clusters;
 
 	if(!h13fetch(H13Meta, 0, b) || (b[0] != 0xeb && b[0] != 0xe9) ||
 	   b[510] != 0x55 || b[511] != 0xaa || word(b+11) != H13Sector ||
-	   b[16] != 2 || h13get(b+28) || (b[21] != 0xf8 && b[21] != 0xf0))
+	   b[16] != 2 || h13get(b+28) != slice->base || (b[21] != 0xf8 && b[21] != 0xf0))
 		return 0;
 	v->spc = b[13];
 	v->fat = word(b+14);
@@ -41,19 +41,47 @@ geometry(Volume *v, unsigned blocks)
 		return 0;
 	if(!total)
 		total = h13get(b+32);
-	if(total > blocks || !v->spc || v->spc > 8 || (v->spc & (v->spc-1)) ||
-	   !v->fat || !v->fatsz || !entries || entries > 512 || entries%16)
+	if(total > slice->blocks || !v->spc || (v->spc & (v->spc-1)) ||
+	   !v->fat || v->fat >= total)
 		return 0;
-	v->root = v->fat+2*v->fatsz;
-	v->data = v->root+entries/16;
-	if(total <= v->data)
-		return 0;
-	clusters = (total-v->data)/v->spc;
-	if(clusters < 4085 || clusters > 65518 || clusters+2 > v->fatsz*256)
-		return 0;
+	/* The on-disk layout and cluster count must agree with any MBR
+	 * type. Never choose a parser by the printable volume label. */
+	if(v->fatsz){
+		if((slice->bits && slice->bits != 16) || v->spc > 8 || !entries ||
+		   entries > 512 || entries%16)
+			return 0;
+		v->root = v->fat+2*v->fatsz;
+		v->data = v->root+entries/16;
+		if(total <= v->data)
+			return 0;
+		clusters = (total-v->data)/v->spc;
+		if(clusters < 4085 || clusters > 65518 || clusters+2 > v->fatsz*256)
+			return 0;
+	}else{
+		/* FAT32 version 0, mirrored FATs, root in the data area.
+		 * Check before adding two potentially large FAT lengths. */
+		if((slice->bits && slice->bits != 32) || entries || word(b+19) ||
+		   word(b+40) || word(b+42))
+			return 0;
+		v->fatsz = h13get(b+36);
+		if(!v->fatsz || v->fatsz > (total-v->fat)/2)
+			return 0;
+		v->data = v->fat+2*v->fatsz;
+		clusters = (total-v->data)/v->spc;
+		v->root32 = h13get(b+44);
+		if(clusters < 65525 || clusters > 0x0fffffee ||
+		   (clusters+1)/128 >= v->fatsz ||
+		   v->root32 < 2 || v->root32 > clusters+1)
+			return 0;
+	}
 	v->last = clusters+1;
-	return h13fetch(H13Meta, v->fat, fat) && h13fetch(H13Meta, v->fat+v->fatsz, copy) &&
-		!memcmp(fat, copy, sizeof fat) && word(fat) == (0xff00U|b[21]) && word(fat+2) == 0xffff;
+	if(!h13fetch(H13Meta, v->fat, fat) || !h13fetch(H13Meta, v->fat+v->fatsz, copy) ||
+	   memcmp(fat, copy, sizeof fat))
+		return 0;
+	if(v->root32)
+		return (h13get(fat)&0x0fffffff) == (0x0fffff00U|b[21]) &&
+			(h13get(fat+4)&0x0fffffff) == 0x0fffffff;
+	return word(fat) == (0xff00U|b[21]) && word(fat+2) == 0xffff;
 }
 
 /* Compare both FAT copies for each link. A repeated cluster, including a
@@ -62,7 +90,7 @@ static int
 follow(Volume *v, unsigned cluster, unsigned *next)
 {
 	H13Byte a[H13Sector], b[H13Sector];
-	unsigned i, lba, value;
+	unsigned i, lba, value, per;
 
 	if(cluster < 2 || cluster > v->last || v->nused == H13Budget)
 		return 0;
@@ -70,12 +98,16 @@ follow(Volume *v, unsigned cluster, unsigned *next)
 		if(v->used[i] == cluster)
 			return 0;
 	v->used[v->nused++] = cluster;
-	lba = v->fat+cluster/256;
+	per = v->root32 ? 128 : 256;
+	lba = v->fat+cluster/per;
 	if(!h13fetch(H13Meta, lba, a) || !h13fetch(H13Meta, lba+v->fatsz, b) ||
 	   memcmp(a, b, sizeof a))
 		return 0;
-	value = word(a+2*(cluster%256));
-	if(value >= 0xfff8)
+	if(v->root32)
+		value = h13get(a+4*(cluster%per))&0x0fffffff;
+	else
+		value = word(a+2*(cluster%per));
+	if(value >= (v->root32 ? 0x0ffffff8U : 0xfff8U))
 		value = 0;
 	else if(value < 2 || value > v->last)
 		return 0;
@@ -106,6 +138,12 @@ shortname(char *name, H13Byte *s)
 	return h13name(name);
 }
 
+static unsigned
+startcluster(H13Byte *e)
+{
+	return (word(e+20)<<16) | word(e+26);
+}
+
 static int
 entry(Volume *v, H13Byte *e, int root)
 {
@@ -116,13 +154,13 @@ entry(Volume *v, H13Byte *e, int root)
 		return 1;
 	if(e[11]&8)
 		return root && e[11] == 8;
-	if(v->items == H13Entries || (e[11]&0xc0) || word(e+20))
+	if(v->items == H13Entries || (e[11]&0xc0))
 		return 0;
-	start = word(e+26);
+	start = startcluster(e);
 	size = h13get(e+28);
 	dir = (e[11]&16) != 0;
 	if((dir && size) || (start && (start < 2 || start > v->last)) ||
-	   ((dir || size != 0) != (start != 0)) || size > (v->last-1)*v->spc*H13Sector)
+	   ((dir || size != 0) != (start != 0)) || size > (unsigned long long)(v->last-1)*v->spc*H13Sector)
 		return 0;
 	row = v->rows + v->items*H13Row;
 	memset(row, 0, H13Row);
@@ -140,8 +178,8 @@ entry(Volume *v, H13Byte *e, int root)
 static int
 dot(H13Byte *e, char *name, unsigned cluster)
 {
-	return !memcmp(e, name, 11) && e[11] == 16 && !word(e+20) &&
-		word(e+26) == cluster && !h13get(e+28);
+	return !memcmp(e, name, 11) && e[11] == 16 &&
+		startcluster(e) == cluster && !h13get(e+28);
 }
 
 static int
@@ -151,10 +189,10 @@ directory(Volume *v, unsigned first, unsigned parent)
 	unsigned cluster, next, i, lba, end, pos;
 
 	v->items = 0;
-	cluster = first;
+	cluster = first ? first : v->root32;
 	pos = 0;
 	do{
-		if(!first){
+		if(!cluster){
 			lba = v->root;
 			end = v->data;
 			next = 0;
@@ -210,7 +248,7 @@ readfiledata(Volume *v, unsigned start, unsigned size)
 }
 
 int
-h13parse(int op, char *path, unsigned blocks, H13Byte *rows, unsigned *value)
+h13parse(int op, char *path, H14Slice *slice, H13Byte *rows, unsigned *value)
 {
 	Volume v;
 	unsigned dir, parent, i;
@@ -219,7 +257,7 @@ h13parse(int op, char *path, unsigned blocks, H13Byte *rows, unsigned *value)
 
 	memset(&v, 0, sizeof v);
 	v.rows = rows;
-	if(!geometry(&v, blocks))
+	if(!geometry(&v, slice))
 		return 0;
 	dir = parent = 0;
 	s = path+1;

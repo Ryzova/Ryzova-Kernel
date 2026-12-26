@@ -40,33 +40,37 @@ h2worker(unsigned kind)
 {
 	H13Byte args[H13Args], rows[H13Entries*H13Row];
 	char path[H13Path];
-	unsigned blocks, value;
+	H14Slice slice;
+	unsigned value;
 	int op, result;
 
 #ifdef H13_HOST_TEST
 	if(kind != H13FS)
 		return h12worker(kind);
 #endif
-	if(kind != H13FS || !h2isolate() || !h2send(0, (H13Byte*)"h13ok", H2Ready) ||
+	if(kind != H13FS || !h2isolate() || !h2send(0, (H13Byte*)"h14ok", H2Ready) ||
 	   !h2recv(0, args, sizeof args))
 		return 0;
 	op = args[0];
-	blocks = h13get(args+1);
-	if(op < H13List || op > H13Hex || !blocks || args[H13Args-1] ||
-	   !h13path(path, (char*)args+5))
+	slice.blocks = h13get(args+1);
+	slice.base = h13get(args+5);
+	slice.bits = args[9];
+	slice.type = 0;
+	if(op < H13List || op > H13Hex || !slice.blocks || args[H13Args-1] ||
+	   !h13path(path, (char*)args+H14PathOffset))
 		return 0;
 #ifdef H13_HOST_TEST
 	if(fault == Fexit)
 		return 0;
 	if(fault == Ftag)
-		return sendmsg13(H13Meta, blocks);
+		return sendmsg13(H13Meta, slice.blocks);
 	if(fault == Fshort)
 		return sendmsg13(H13File, 512);
 	if(fault == Fkind)
 		return sendmsg13(H13Directory, H13Entries+1);
 #endif
 	value = 0;
-	result = h13parse(op, path, blocks, rows, &value);
+	result = h13parse(op, path, &slice, rows, &value);
 	if(!result)
 		return sendmsg13(H13Deny, 0);
 #ifdef H13_HOST_TEST

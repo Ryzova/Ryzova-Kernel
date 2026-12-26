@@ -38,16 +38,17 @@ validrows(H13Byte *buf, unsigned count)
 }
 
 static int
-exchange(H12Port *p, int fd, H13Byte *args, Result *r)
+exchange(H12Port *p, int fd, H13Byte *args, Result *r, unsigned disk)
 {
 	H13Byte msg[5], sector[H13Sector], ack;
-	unsigned blocks, value, bytes, reads;
+	unsigned base, blocks, value, bytes, reads;
 	int type;
 
-	if(!h2recv(fd, msg, H2Ready) || memcmp(msg, "h13ok", H2Ready) ||
+	if(!h2recv(fd, msg, H2Ready) || memcmp(msg, "h14ok", H2Ready) ||
 	   !h2send(fd, args, H13Args))
 		return 0;
 	blocks = h13get(args+1);
+	base = h13get(args+5);
 	reads = bytes = 0;
 	for(;;){
 		if(!h2recv(fd, msg, sizeof msg))
@@ -58,13 +59,15 @@ exchange(H12Port *p, int fd, H13Byte *args, Result *r)
 			break;
 		if(reads++ == H13Budget || value >= blocks)
 			return 0;
+		/* Only the broker converts a checked relative LBA to a disk LBA. */
+		value += base;
 		if(type == H13Meta){
-			if(bytes || !h12sector(p, blocks, value, sector) ||
+			if(bytes || !h12sector(p, disk, value, sector) ||
 			   !h2send(fd, sector, sizeof sector))
 				return 0;
 		}else{
 			if(args[0] == H13List || bytes == H12Max ||
-			   !h12sector(p, blocks, value, r->buf+bytes))
+			   !h12sector(p, disk, value, r->buf+bytes))
 				return 0;
 			bytes += H13Sector;
 			ack = H13Data;
@@ -120,17 +123,20 @@ showfile(H13Byte *data, unsigned size, int hex)
 }
 
 int
-h13request(H12Port *p, int op, char *path)
+h13request(H12Port *p, int op, int slot, char *path)
 {
 	H11Capacity cap;
-	H13Byte args[H13Args], *row;
+	H13Byte args[H13Args], *row, before[H13Sector], after[H13Sector];
+	H14Slice table[H14Slots], whole, *slice;
 	Result r;
 	int pid, fd, ok;
-	unsigned i;
+	unsigned i, disk;
 
 	memset(args, 0, sizeof args);
 	args[0] = op;
-	if(!h13path((char*)args+5, path)){
+	if(slot < 0 || slot > H14Slots)
+		return 0;
+	if(op != H14Parts && !h13path((char*)args+H14PathOffset, path)){
 		print("H13_DENIED path\n");
 		return 1;
 	}
@@ -140,12 +146,39 @@ h13request(H12Port *p, int op, char *path)
 		print("H13_DENIED sector size\n");
 		return 1;
 	}
-	h13put(args+1, cap.bytes/H13Sector);
+	disk = cap.bytes/H13Sector;
+	memset(&whole, 0, sizeof whole);
+	whole.blocks = disk;
+	slice = &whole;
+	if(slot || op == H14Parts){
+		if(!h12sector(p, disk, 0, before) || !h12current(p))
+			return 0;
+		if(!h14table(before, disk, table)){
+			print("H14_DENIED partition table\n");
+			return 1;
+		}
+		if(op == H14Parts){
+			h14show(table, p->generation);
+			return 1;
+		}
+		slice = table+slot-1;
+		if(!slice->bits){
+			print("H14_DENIED empty or unsupported partition\n");
+			return 1;
+		}
+	}
+	h13put(args+1, slice->blocks);
+	h13put(args+5, slice->base);
+	args[9] = slice->bits;
 	pid = h2start(H13FS, &fd);
 	if(pid <= 0)
 		return 0;
-	ok = exchange(p, fd, args, &r);
+	ok = exchange(p, fd, args, &r, disk);
 	if(!h2stop(pid, fd) || !ok || !h12current(p))
+		return 0;
+	/* Discard even a complete reply if the partition map changed. */
+	if(slot && (!h12sector(p, disk, 0, after) || memcmp(before, after, sizeof before) ||
+	   !h12current(p)))
 		return 0;
 	if(r.kind == H13Deny)
 		print("H13_DENIED filesystem or entry\n");

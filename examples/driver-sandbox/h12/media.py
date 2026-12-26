@@ -42,7 +42,8 @@ def exact(conn, count):
 
 class Medium:
     """Single loopback QEMU client, fixed old-style read-only NBD export."""
-    def __init__(self, data):
+    def __init__(self, data, held=HELD):
+        self.held = held
         self.data = data
         self.pending = threading.Event()
         self.resume = threading.Event()
@@ -67,7 +68,7 @@ class Medium:
                         return
                     if op != 0 or size == 0 or offset+size > len(self.data):
                         raise ValueError(("unexpected backend request", op, offset, size))
-                    if offset == HELD*512 and size == 512:
+                    if offset == self.held*512 and size == 512:
                         self.pending.set()
                         if not self.resume.wait(8):
                             raise TimeoutError("test did not release the pending read")

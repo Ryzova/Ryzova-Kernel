@@ -33,8 +33,12 @@ h13fat.$O: $H13/fat.c $H13HEADERS
 h13worker: h13child.$O h13worker.$O h13fat.$O h13names.$O
 	$LD -o $target $prereq
 
-h13usb: h7worker h11worker h12worker h13worker $H13USB $H5COMMON
-	$LD -o $target $H13USB $H5COMMON
+h14partition.$O: $H13/partition.c $H13HEADERS
+	$CC $H13FLAGS -o $target $H13/partition.c
+
+h13usb: h7worker h11worker h12worker h13worker $H13USB h14partition.$O $H5COMMON
+	$LD -o $target $H13USB h14partition.$O $H5COMMON
 
 clean13:V:
+	rm -f h14partition.$O
 	rm -f h13usb h13worker h13main.$O h13child.$O h13worker.$O h13fat.$O h13names.$O h13watch.$O h13read.$O h13broker.$O

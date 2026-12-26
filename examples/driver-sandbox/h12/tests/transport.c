@@ -10,6 +10,7 @@ static char *scenario;
 #ifdef H13_HOST_TEST
 int h13testread(unsigned, unsigned char*, int);
 void h13testfault(char*);
+unsigned h13testblocks(void);
 #endif
 static int connected, input, output, ticks, probes, reads, sizes, phase, transfers;
 static unsigned sector, lba, amount, tag;
@@ -19,6 +20,18 @@ static int
 test(char *s)
 {
 	return scenario && !strcmp(scenario, s);
+}
+
+static unsigned
+diskblocks(void)
+{
+	if(test("max"))
+		return 0xffffffffU;
+#ifdef H13_HOST_TEST
+	return h13testblocks();
+#else
+	return 32768U;
+#endif
 }
 
 static void
@@ -198,12 +211,15 @@ h11send(int fd, unsigned char *b, int n)
 
 	assert(connected && input && output && fd == 42 && n == 31 && !phase);
 	expected[4] = tag;
+	expected[5] = tag>>8;
+	expected[6] = tag>>16;
+	expected[7] = tag>>24;
 	op = b[15];
 	if(op == 0x28){
 		lba = number(b+17);
 		amount = b[23]*sector;
 		assert(b[23] && amount <= H12Max && sector != 2048);
-		assert((unsigned long long)lba+b[23] <= (test("max") ? 0xffffffffU : 32768U));
+		assert((unsigned long long)lba+b[23] <= diskblocks());
 #ifdef H13_HOST_TEST
 		assert(sizes && b[23] == 1);
 #else
@@ -234,7 +250,7 @@ h11read(int fd, unsigned char *b, int n)
 	if(phase++ == 1){
 		if(op == 0x25){
 			assert(n == 8);
-			last = test("max") ? 0xfffffffeU : 32767U;
+			last = diskblocks()-1;
 			for(i = 0; i < 4; i++){
 				b[i] = last>>(24-8*i);
 				b[4+i] = sector>>(24-8*i);
@@ -255,6 +271,9 @@ h11read(int fd, unsigned char *b, int n)
 	}
 	assert(n == 13);
 	status[4] = tag;
+	status[5] = tag>>8;
+	status[6] = tag>>16;
+	status[7] = tag>>24;
 	memcpy(b, status, n);
 	if(op == 0x28){
 		transfers++;

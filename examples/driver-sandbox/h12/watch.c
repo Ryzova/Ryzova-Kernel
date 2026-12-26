@@ -129,10 +129,13 @@ command(Monitor *w, char *s)
 		return 1;
 	}
 #ifdef H13_RUNTIME
-	if(n == 3 && h13op(a[0])){
+	if((n == 2 && !strcmp(a[0], "parts")) || ((n == 3 || n == 4) && h13op(a[0]))){
+		if(n == 4 && (a[2][0] < '1' || a[2][0] > '4' || a[2][1]))
+			goto invalid;
 		if(!p->match.id || strcmp(a[1], p->ticket))
 			goto stale;
-		ok = h13request(p, h13op(a[0]), a[2]);
+		ok = h13request(p, n == 2 ? H14Parts : h13op(a[0]),
+			n == 4 ? a[2][0]-'0' : 0, n == 2 ? 0 : a[n-1]);
 	}else
 #endif
 	{

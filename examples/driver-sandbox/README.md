@@ -26,6 +26,8 @@ The [H12 block reader](h12/README.md) adds bounded storage reads,
 fresh approval after disconnect and emulated USB 2 and USB 3 recovery tests.
 The [H13 filesystem sandbox](h13/README.md) adds read-only FAT16 directory
 listing and bounded file display on the same foreground monitor.
+[H14 partition selection](h14/README.md) extends that monitor to FAT32 and
+primary MBR partitions on read-only USB media.
 
 This example tests whether two device models can share one decoder, while
 separate workers limit the effect of a bad report or a failed decoder. It

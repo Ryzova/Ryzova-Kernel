@@ -6,6 +6,10 @@ It runs a fresh isolated parser for each command. The first supported format
 is FAT16 at sector zero. This experiment never mounts the volume, executes
 a file, writes to the disk or registers a system driver.
 
+[H14](../h14/README.md) extends the same executable with FAT32 and explicit
+MBR partition numbers. Rebuild the broker and worker together. The examples
+and baseline limits here describe the original H13 FAT16 workflow.
+
 ## Terminal use
 
 In the dedicated USB test guest, build from examples/driver-sandbox/h2.
@@ -61,8 +65,8 @@ The supported subset uses 512-byte sectors, one to eight sectors per
 cluster in powers of two, two FATs, up to 512 root slots and up to four
 path components. Paths use case-insensitive ASCII 8.3 names with letters,
 digits, underscores, hyphens and tildes. Long-name slots are skipped.
-Use supported short aliases. Relative components, wildcards, partition
-tables, FAT12, FAT32 and exFAT are outside this implementation.
+Use supported short aliases. Relative components, wildcards, FAT12
+and exFAT remain unsupported.
 
 Files up to 4096 bytes are returned whole. The parser validates the
 selected chain, compares both copies of visited FAT sectors, checks
@@ -84,10 +88,11 @@ ASAN_OPTIONS=detect_leaks=0 SANITIZE=1 sh examples/driver-sandbox/h13/run.sh
 python3 -B examples/driver-sandbox/h2/qemu_guest.py --h13 9front.qcow2.gz /tmp/h13-evidence
 ```
 
-The 21 host tests use mtools images, real worker processes and synthetic
+The 21 H13 host tests use mtools images, real worker processes and synthetic
 USB. They include malformed geometry, FAT divergence, duplicate names,
 loops, budget exhaustion, invalid worker replies, transport faults and
 disconnects. Leak checks are disabled in the sanitizer command.
+The same host command also runs the H14 tests.
 
 The guest runner includes H2 through H12. H13 adds two dedicated boots
 using USB 2 high speed and USB 3 SuperSpeed. The test creates 16 MiB
