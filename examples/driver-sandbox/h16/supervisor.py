@@ -16,7 +16,10 @@ DENIED = b"H16_DENIED command or permission"
 
 class Guard(classes.Disks):
     def __init__(self, work, output, move):
-        super().__init__(work, output)
+        # H11 will create disk0.raw and disk1.raw at the work root later.
+        folder = work/"guard"
+        folder.mkdir()
+        super().__init__(folder, output)
         self.move = move
         self.session = 0
 

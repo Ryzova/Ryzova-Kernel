@@ -5,8 +5,10 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 LAB = Path(__file__).resolve().parents[2]
 MOUSE = "sample 2 motion.1.pointer.any rotate 01020403020405"
@@ -15,6 +17,25 @@ STALE = "H16_DENIED stale or wrong slot"
 DENIED = "H16_DENIED command or permission"
 POINTER = "H16_POINTER slot=1 interface=2 buttons=5 dx=-18 dy=-13"
 SIZE = "H16_SIZE slot=1 block=512 bytes=16777216"
+
+
+class GuestFixtures(unittest.TestCase):
+    def test_guard_and_h11_can_attach_in_one_guest_run(self):
+        with patch.object(sys, "path", [str(LAB/d) for d in ("h16", "h11", "h12")] + sys.path):
+            import supervisor
+        with tempfile.TemporaryDirectory() as tmp, patch("guest.time.sleep"), patch("guest.print", create=True):
+            work = Path(tmp)
+            paths = []
+
+            def request(qmp, command, **args):
+                if command == "blockdev-add":
+                    paths.append(Path(args["file"]["filename"]))
+                return ""
+
+            supervisor.Guard(work, work, None).attach(request, None)
+            supervisor.classes.Disks(work, work).attach(request, None)
+            self.assertEqual(len(set(paths)), 4)
+            self.assertEqual([p.stat().st_size for p in paths], list(supervisor.classes.SIZES)*2)
 
 
 class Guard(unittest.TestCase):
