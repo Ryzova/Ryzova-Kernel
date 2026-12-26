@@ -20,6 +20,8 @@ See [K10](TOS1-K10.md) for large PE and Mach-O inspection and host audit evidenc
 
 See [K11](TOS1-K11.md) for private swap, repeated-word compression and parallel disk quotas.
 
+See [K12](TOS1-K12.md) for bounded AMD64 loop translation and native host tests.
+
 See [K5](TOS1-K5.md) for bounded AMD64 instruction grouping and reproducible benchmarks.
 
 ## K0 · Audit and ownership

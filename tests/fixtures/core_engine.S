@@ -5,6 +5,18 @@
 .text
 _start:
     mov $ROUNDS,%ecx
+#ifdef K12_CARRY
+    mov $11,%eax
+    mov $0x9e3779b9,%r8d
+1:
+    add $-17,%rax
+    adc %rax,%r8
+    xor %r8,%rax
+    sub $3,%r8
+    dec %ecx
+    jnz 1b
+    cmp $CHECK,%r8d
+#else
     mov $0x89abcdef,%eax
     mov $0x9e3779b9,%r8d
 1:
@@ -16,6 +28,7 @@ _start:
     dec %ecx
     jnz 1b
     cmp $CHECK,%eax
+#endif
     jne 2f
     xor %eax,%eax
 #ifdef ELF_EXIT
