@@ -73,3 +73,6 @@ libSystem service is bounded _puts. This mode provides no argv, stdin,
 workers, bundle selection, ARC, categories, initializers, Apple frameworks,
 signature trust, GUI or GPU. The original --objc snapshot profile remains
 available for bundles, arguments and stdin within its original limit.
+
+[M22](TOS1-M22.md) adds an explicit --posix profile for paged arguments,
+descriptor I/O, C memory and string functions, including --posix --objc.

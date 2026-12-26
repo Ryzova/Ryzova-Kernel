@@ -51,6 +51,10 @@ m20_execute(M20Graph *g,PgSpace *s,unsigned *steps,unsigned *code)
     io.transfer=dm_transfer;
     io.code_window=pg_code;
     m->ip=g->image.entry;
+    m->r[7]=g->io.argc;
+    m->r[6]=g->io.argv;
+    m->r[2]=g->io.envp;
+    m->r[1]=g->io.envp?g->io.envp+8:0;
     m->stack_base=RYZ_STACK_TOP-CW_STACK;
     m->initial_sp=m->r[4]=RYZ_STACK_TOP-8;
     m->flags=2;
@@ -117,6 +121,7 @@ m20_run(int argc,char **argv)
     char *paths[M20Files];
     unsigned files=1,steps=0,code=0,i;
     M20Graph *g;
+    Mac22Opts opts;
     PgPool pool;
     PgStore store;
     PgSpace space;
@@ -131,6 +136,10 @@ m20_run(int argc,char **argv)
     }
     inspect=!strcmp(argv[1],"--inspect");
     if(inspect || !strcmp(argv[1],"--link")){argc--;argv++;}
+    memset(&opts,0,sizeof opts);
+    if(argc>=3 && !strcmp(argv[1],"--posix")){
+        if(!m22_parse(&opts,&argc,&argv,inspect))return 64;
+    }
     if(argc>=3 && !strcmp(argv[1],"--objc")){objc=1;argc--;argv++;}
     while(argc>2){
         if(argc<4 || files==M20Files || strcmp(argv[1],"--dylib") || !*argv[2])return 64;
@@ -142,6 +151,13 @@ m20_run(int argc,char **argv)
     g=malloc(sizeof *g);
     if(!g)return 65;
     memset(g,0,sizeof *g);
+    if(opts.enabled){
+        g->posix=malloc(sizeof *g->posix);
+        if(!g->posix){free(g);return 65;}
+        memset(g->posix,0,sizeof *g->posix);
+        g->posix->options=opts;
+        g->posix->file=-1;
+    }
     g->files=files;
     g->objc=objc;
     for(i=0;i<files;i++)g->file[i].fd=-1;
@@ -152,7 +168,7 @@ m20_run(int argc,char **argv)
         if(inspect)status=CW_OK;
         else if(swapmib && !pg_swap_open(&store,&pool,swapmib))g->error="swap-open";
         else if(pg_start(&space,&pool,g->image.loads,g->image.count,g,m20_fill,
-                         objc?Mac21Storage:0)){
+                         (objc?Mac21Storage:0)+(g->posix?M22Storage:0))){
             if(!m21_prepare(g,&space)){
                 if(!g->error)g->error="objc-metadata";
             }else if(g->page==16384)
@@ -168,6 +184,7 @@ m20_run(int argc,char **argv)
         g->error="swap-close";
     }
     for(i=0;i<files;i++)if(g->file[i].fd>=0)close(g->file[i].fd);
+    if(g->posix)m22_finish(g->posix);
     m20_report(g,&pool,status,steps,code);
     free(g);
     if(status || pool.live || pool.packed)return 65;

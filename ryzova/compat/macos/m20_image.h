@@ -40,6 +40,7 @@ struct M20Patch {
 };
 struct M20Graph {
     Mac21IO io;
+    struct Mac22 *posix;
     PgSpace *space;
     unsigned page, objc, runtime, symbols;
     DemandImage image;

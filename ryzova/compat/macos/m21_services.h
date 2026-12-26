@@ -39,6 +39,8 @@ m21_service(void *ctx,Mac21Word pc,Mac21Word *args,Mac21Word *result)
     unsigned n=0,index;
     uint64_t at=args[0];
     int action;
+    if(g->posix && pc>=M22_BASE)
+        return m22_call(g,pc,args,result);
     if(pc==M20_PUTS && g->puts){
         do{
             if(n>=M20Output-g->written || !pg_transfer(g->space,at++,p+n,1,PgR))return 0;
@@ -60,16 +62,26 @@ m21_service(void *ctx,Mac21Word pc,Mac21Word *args,Mac21Word *result)
 static int
 m21_intel_service(M20Graph *g,CwMachine *m,PgSpace *s)
 {
-    Mac21Word args[4],result;
+    Mac21Word args[5],result;
     uint64_t ret,sp=m->r[4];
     int action;
-    if(sp<m->stack_base || sp>=m->initial_sp ||
-       !pg_transfer(s,sp,(unsigned char *)&ret,8,PgR) || !pg_range(s,ret,1,PgX))return CW_ABI;
+    /* An optimized main can tail-jump to a system stub, leaving only
+     * the launcher's return token. Never accept that token in a nested call. */
+    int tail=g->posix && sp==m->initial_sp;
+    if(sp<m->stack_base || sp>m->initial_sp || (!tail && sp==m->initial_sp) ||
+       !pg_transfer(s,sp,(unsigned char *)&ret,8,PgR) ||
+       (tail?ret!=UINT64_MAX:!pg_range(s,ret,1,PgX)))return CW_ABI;
     args[0]=m->r[7];
     args[1]=m->r[6];
     args[2]=m->r[2];
     args[3]=m->r[1];
+    args[4]=m->r[8];
     action=m21_service(g,m->ip,args,&result);
+    if(action==Mac22Exit || (tail && action==Mac21Return)){
+        m->exit_code=result&255;
+        m->exited=1;
+        return CW_OK;
+    }
     if(action==Mac21Tail){
         m->r[7]=args[0];
         m->ip=result;
@@ -98,12 +110,13 @@ m21_prepare(M20Graph *g,PgSpace *s)
     io->transfer=m21_transfer;
     io->exported=m21_imp;
     io->service=m21_service;
+    if(g->posix && !m22_start(g,heap))return 0;
     if(!g->objc)return 1;
     /* Reserve zero-fill, never a fixed host arena. All selector and
      * instance storage shares the same charge and swap quota as code. */
     if(s->ceiling-s->brk<Mac21Storage)return 0;
     io->heap=s->brk;
-    heap->memory_bytes=Mac21Storage;
+    heap->memory_bytes+=Mac21Storage;
     s->brk+=Mac21Storage;
     heap->map_end=s->brk;
     return mac21_register(io);

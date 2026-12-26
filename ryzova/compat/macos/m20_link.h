@@ -2,6 +2,7 @@
 /* Two-level namespace and per-file relocation index. All graph and
  * metadata walks are bounded independently of the mapped image size. */
 #include "m20_image.h"
+#include "m22_runtime.h"
 
 static int
 m20_dependencies(M20Graph *g,int inspect)
@@ -93,6 +94,7 @@ m20_symbol(M20Graph *g,unsigned provider,const char *name)
     }
     f=&g->file[provider];
     if(!provider){
+        if(g->posix)return m22_bind(g->posix,name);
         if(strcmp(name,"_puts"))return 0;
         g->puts=1;
         return M20_PUTS;

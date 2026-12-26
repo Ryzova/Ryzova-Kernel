@@ -1734,7 +1734,10 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
     r[3] = StackBase+Envp+24;
     if(io){
         sp=io->top;
-        r[1]=r[2]=r[3]=0;
+        r[0]=io->argc;
+        r[1]=io->argv;
+        r[2]=io->envp;
+        r[3]=io->envp?io->envp+8:0;
     }
     for(out->steps=0; out->steps<budget; out->steps++){
         if(io){
@@ -1747,7 +1750,9 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
             if(pc>=MAC21_SERVICE){
                 if(sp%16 || r[30]%4 || (r[30]!=MAIN_RETURN &&
                    !io->transfer(io->context,r[30],0,4,Mac8Execute)))return 0;
+                io->sp=sp;
                 handled=io->service(io->context,pc,r,&result);
+                if(handled==Mac22Exit){out->exit_code=result&255;return 2;}
                 if(handled==Mac21Tail)pc=result;
                 else if(handled==Mac21Return){r[0]=result;pc=r[30];}
                 else return 0;
