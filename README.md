@@ -8,6 +8,7 @@ Ryzova Kernel is an **experimental, terminal-first operating system and develope
 
 Run independent terminal apps together with `ryz proc parallel ./app :: ./tool.exe`.
 See [K6 parallel execution](docs/TOS1-K6.md) for CPU placement and group memory limits.
+Use `ryz proc capacity` and [K7 adaptive scheduling](docs/TOS1-K7.md) to adjust launches to CPU load and available user memory.
 
 [K5 execution](docs/TOS1-K5.md) groups short AMD64 register sequences
 automatically in supported Linux, Windows and macOS programs.
@@ -19,6 +20,10 @@ See the [K4 process manager](docs/TOS1-K4.md) for controls and output limits.
 For supported AMD64 images, `ryz open --demand 48 ./app` loads guest pages
 on access. See [K3 demand paging](docs/TOS1-K3.md) for the static ELF and
 freestanding PE and Mach-O profiles and the measured workload limits.
+[K8](docs/TOS1-K8.md) reduces space and CPU work for sparse dirty pages
+and sizes the startup index for fixed images.
+[K9](docs/TOS1-K9.md) supports explicit private DLLs in fixed-base AMD64 console
+programs with `ryz open --demand 1 --dll answer.dll linked.exe`.
 
 Use `ryz plan --memory 32 ./app` to preview a launch with a 32 MiB guest
 memory cap. [K2 guest memory](docs/TOS1-K2.md) describes what each runtime counts.
@@ -193,7 +198,7 @@ Read [build evidence](docs/BUILD.md), [native 9P/TLS security limits](docs/PHASE
 - **`upstream/front`** retains a historical 9front source reference. **Automatic upstream synchronization is disabled**; no automatic upstream source or driver merge is configured.
 - **`integration/*`** branches may be used for reviewed integrations and independent upstream evaluations.
 
-The original 9front history was imported at `a0806493926c04ce90d4e4a46961dec30a1054dd` through [PR #1](https://github.com/RyzovaTech/Ryzova-Kernel/pull/1). Upstream: [9front.org](https://9front.org/) · [9front source](https://git.9front.org/) · [GitHub mirror](https://github.com/9front/9front).
+The original 9front history was imported at `a0806493926c04ce90d4e4a46961dec30a1054dd` through [PR #1](https://github.com/Ryzova/Ryzova-Kernel/pull/1). Upstream: [9front.org](https://9front.org/) · [9front source](https://git.9front.org/) · [GitHub mirror](https://github.com/9front/9front).
 
 For the frozen earlier AMD64 development reference and recovery protocol, see [Phase 4.0 baseline](docs/PHASE4-0.md) and [`ryzova/baselines/amd64-phase4.0.json`](ryzova/baselines/amd64-phase4.0.json). Historical phase documents remain useful for reproducing *their own* snapshots; the old Phase 4.1 status is no longer the project's complete roadmap.
 

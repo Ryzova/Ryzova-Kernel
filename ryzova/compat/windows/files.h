@@ -5,6 +5,8 @@
 #define CW_DIRECTORY_GRANTS 8U
 #define CW_FILE_HANDLES 30U /* two additional slots are reserved for stdout/stderr */
 #define CW_FILE_LIMIT 65536U
+#define CW_INPUT_FILES 8U
+typedef struct CwInputFile { const char *name,*source; } CwInputFile;
 #define CW_PATH_LIMIT 240U
 #define CW_GRANT_READ 1U
 #define CW_GRANT_WRITE 2U
@@ -40,4 +42,10 @@ int cw_file_path(const uint16_t *,char *,uint32_t *);
 uint64_t cw_file_call(CwMachine *,unsigned int,const uint64_t *);
 uint32_t cw_file_read_bytes(CwMachine *,uint64_t,unsigned char *,uint32_t,uint32_t *);
 void cw_files_close_all(CwMachine *);
+/* Read-only snapshots have no host paths or descriptors after admission. */
+const char *cw_attach_inputs(CwMachine *,const CwInputFile *,uint32_t);
+int cw_inputs_attached(const CwMachine *);
+void cw_release_inputs(CwMachine *);
+uint64_t cw_open_input(CwMachine *,const uint16_t *);
+uint32_t cw_input_size(CwMachine *,uint64_t,uint64_t *);
 #endif

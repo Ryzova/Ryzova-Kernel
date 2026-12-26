@@ -1,9 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
+#ifndef CW_PLAN9
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#endif
 #include "api.h"
 #include "files.h"
 #ifndef CW_PLAN9
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -265,10 +271,193 @@ static int reference(const char *s) {
     }
     return 0;
 }
+/* Capture selected, small regular files once. Only the validated, canonical
+   guest names and immutable contents survive the admission step. */
+typedef struct InputCopy {
+    char path[CW_PATH_LIMIT+1];
+    uint32_t size;
+    unsigned char data[CW_FILE_LIMIT];
+} InputCopy;
+typedef struct InputOpen {
+    InputCopy *file;
+    uint32_t access,share;
+} InputOpen;
+typedef struct InputSet {
+    CwFileNamespace ns;
+    uint32_t count,read_bytes;
+    InputOpen opened[CW_FILE_HANDLES];
+    InputCopy *files;
+} InputSet;
+
+static uint32_t input_open(void *ctx,uint32_t mount,const char *path,uint32_t access,
+    uint32_t share,uint32_t mode,uint32_t rights,uint64_t *token,uint32_t *notice) {
+    InputSet *set=ctx;
+    InputCopy *file;
+    InputOpen *slot=NULL,*other;
+    uint32_t i;
+    if(mount || mode!=3 || (access&~CW_FILE_READ) ||
+       rights!=(CW_GRANT_READ|CW_GRANT_METADATA))return 5;
+    for(i=0;i<set->count;i++)if(!strcmp(set->files[i].path,path))break;
+    if(i==set->count)return 2;
+    file=&set->files[i];
+    for(i=0;i<CW_FILE_HANDLES;i++){
+        other=&set->opened[i];
+        if(!other->file)slot=other;
+        else if(other->file==file && ((access&~other->share) || (other->access&~share)))return 32;
+    }
+    if(!slot)return 4;
+    slot->file=file;
+    slot->access=access;
+    slot->share=share;
+    *token=(uint64_t)(slot-set->opened)+1;
+    *notice=0;
+    return 0;
+}
+static InputCopy *input_copy(InputSet *set,uint64_t token) {
+    if(!token || token>CW_FILE_HANDLES)return NULL;
+    return set->opened[token-1].file;
+}
+static uint32_t input_read(void *ctx,uint64_t token,uint64_t pos,unsigned char *dst,
+    uint32_t n,uint32_t *actual) {
+    InputSet *set=ctx;
+    InputCopy *file=input_copy(set,token);
+    if(!file)return 6;
+    if(pos>=file->size)n=0;
+    else if(n>file->size-pos)n=file->size-(uint32_t)pos;
+    /* Seeking, reopening and CRT buffering cannot reset the total. */
+    if(n>CW_STREAM_LIMIT-set->read_bytes)return 223;
+    if(n)memcpy(dst,file->data+(size_t)pos,n);
+    set->read_bytes+=n;
+    *actual=n;
+    return 0;
+}
+static uint32_t input_write(void *ctx,uint64_t token,uint64_t pos,const unsigned char *src,
+    uint32_t n,uint32_t *actual) {
+    (void)pos;(void)src;(void)n;
+    *actual=0;
+    return input_copy(ctx,token)?5:6;
+}
+static uint32_t input_size(void *ctx,uint64_t token,uint64_t *size) {
+    InputCopy *file=input_copy(ctx,token);
+    if(!file)return 6;
+    *size=file->size;
+    return 0;
+}
+static uint32_t input_flush(void *ctx,uint64_t token) {
+    return input_copy(ctx,token)?5:6;
+}
+static uint32_t input_close(void *ctx,uint64_t token) {
+    InputSet *set=ctx;
+    if(!input_copy(set,token))return 6;
+    set->opened[token-1].file=NULL;
+    return 0;
+}
+static const CwFileOps input_ops={
+    input_open,input_read,input_write,input_size,input_flush,input_close
+};
+
+static const char *capture_input(const char *path,InputCopy *file) {
+    int fd;
+    long got;
+    uint32_t expected=0;
+    unsigned char extra;
+    const char *error=NULL;
+#ifdef CW_PLAN9
+    Dir *d;
+    fd=open((char *)path,OREAD);
+    if(fd<0)return "input file open failed";
+    d=dirfstat(fd);
+    if(!d || (d->mode&DMDIR) || d->length<0)error="invalid input file";
+    else if(d->length>CW_FILE_LIMIT)error="input file exceeds 65536 bytes";
+    else expected=(uint32_t)d->length;
+    free(d);
+#else
+    struct stat st;
+    fd=open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK|O_NOCTTY);
+    if(fd<0)return "input file open failed";
+    if(fstat(fd,&st)<0 || !S_ISREG(st.st_mode) || st.st_size<0)error="invalid input file";
+    else if(st.st_size>CW_FILE_LIMIT)error="input file exceeds 65536 bytes";
+    else expected=(uint32_t)st.st_size;
+#endif
+    while(!error){
+        if(file->size==CW_FILE_LIMIT)got=read(fd,&extra,1);
+        else got=read(fd,file->data+file->size,CW_FILE_LIMIT-file->size);
+#ifndef CW_PLAN9
+        if(got<0 && errno==EINTR)continue;
+#endif
+        if(got<0){error="input file read failed";break;}
+        if(!got)break;
+        if(file->size==CW_FILE_LIMIT){error="input file exceeds 65536 bytes";break;}
+        file->size+=(uint32_t)got;
+    }
+    close(fd);
+    if(!error && file->size!=expected)return "input file length changed";
+    return error;
+}
+
+static int name_conflict(const char *a,const char *b) {
+    while(*a && *a==*b){a++;b++;}
+    return (!*a && (!*b || *b=='/')) || (!*b && *a=='/');
+}
+
+const char *cw_attach_inputs(CwMachine *m,const CwInputFile *inputs,uint32_t count) {
+    InputSet *set;
+    CwDirectoryGrant grant;
+    uint16_t name[CW_PATH_LIMIT+1];
+    uint32_t drive,i,j;
+    const char *error=NULL;
+    if(!m || !m->services || !m->services->standard_input ||
+       !m->services->standard_input->stream_limit || m->services->files || m->instructions ||
+       m->status || m->exited || cw_present || !inputs || !count || count>CW_INPUT_FILES)
+        return "invalid input file attachment";
+    set=malloc(sizeof(*set));
+    if(!set)return "input file allocation failed";
+    memset(set,0,sizeof(*set));
+    set->files=malloc(count*sizeof(InputCopy));
+    if(!set->files){free(set);return "input file allocation failed";}
+    set->count=count;
+    for(i=0;i<count;i++){
+        InputCopy *copy=&set->files[i];
+        if(!inputs[i].name || !inputs[i].source || !*inputs[i].source ||
+           strchr(inputs[i].name,':') || !cw_launch_text(inputs[i].name,name,CW_PATH_LIMIT+1) ||
+           cw_file_path(name,copy->path,&drive) || drive!='C'){
+            error="invalid input file name";break;
+        }
+        for(j=0;j<i;j++)if(name_conflict(copy->path,set->files[j].path))break;
+        if(j<i){error="ambiguous input file name";break;}
+        copy->size=0;
+    }
+    for(i=0;i<count && !error;i++)error=capture_input(inputs[i].source,&set->files[i]);
+    memset(&grant,0,sizeof(grant));
+    strcpy(grant.ref,"inputs");
+    grant.drive='C';
+    grant.rights=CW_GRANT_READ|CW_GRANT_METADATA;
+    if(!error && cw_attach_files(m,&set->ns,&grant,1,&input_ops,set))
+        error="input file attachment failed";
+    if(error){free(set->files);free(set);}
+    return error;
+}
+
+int cw_inputs_attached(const CwMachine *m) {
+    const CwFileNamespace *ns=m && m->services?m->services->files:NULL;
+    return ns && ns->bound_machine==m && ns->ops==&input_ops;
+}
+
+void cw_release_inputs(CwMachine *m) {
+    InputSet *set;
+    if(!cw_inputs_attached(m))return;
+    set=m->services->files->context;
+    cw_files_close_all(m);
+    m->services->files=NULL;
+    free(set->files);
+    free(set);
+}
+
 int cw_attach_files(CwMachine *m,CwFileNamespace *ns,const CwDirectoryGrant *grants,uint32_t count,const CwFileOps *ops,void *context) {
     CwDirectoryGrant copy[CW_DIRECTORY_GRANTS];uint32_t i,j;CwServices *s;
     if(!m || !(s=m->services) || s->bound_machine!=m || !ns || ns->bound_machine || s->files || m->instructions || m->exited || !count || count>CW_DIRECTORY_GRANTS || !grants || !ops || !context)return CW_API;
-    if(s->standard_input && (s->standard_input->pool.limit || s->standard_input->console))return CW_API;
+    if(ops!=&input_ops && s->standard_input &&
+       (s->standard_input->pool.limit || s->standard_input->console))return CW_API;
     if(!ops->open || !ops->read || !ops->write || !ops->size || !ops->flush || !ops->close)return CW_API;
     if(overlap(ns,sizeof(*ns),m->image,(size_t)m->plan.image_bytes+CW_STACK) || overlap(ns,sizeof(*ns),s,sizeof(*s)) || overlap(ns,sizeof(*ns),s->heap,s->heap_bytes) || overlap(ns,sizeof(*ns),m,sizeof(*m)) || overlap(grants,count*sizeof(*grants),m->image,(size_t)m->plan.image_bytes+CW_STACK) || overlap(grants,count*sizeof(*grants),s->heap,s->heap_bytes) || overlap(ops,sizeof(*ops),m->image,(size_t)m->plan.image_bytes+CW_STACK) || overlap(ops,sizeof(*ops),s->heap,s->heap_bytes) || overlap(context,1,m->image,(size_t)m->plan.image_bytes+CW_STACK) || overlap(context,1,s->heap,s->heap_bytes))return CW_API;
     memcpy(copy,grants,count*sizeof(*grants));
@@ -320,21 +509,13 @@ static CwFileHandle *handle(CwFileNamespace *ns,uint64_t token) {
     return NULL;
 }
 static void put(unsigned char *out,uint64_t value,unsigned int n) { unsigned int i;for(i=0;i<n;i++)out[i]=(unsigned char)(value>>(i*8)); }
-static uint64_t create_file(CwMachine *m,const uint64_t *a) {
-    CwServices *s=m->services;CwFileNamespace *ns=namespace_for(m);uint16_t wide[CW_PATH_LIMIT+1];char path[CW_PATH_LIMIT+1];
-    uint32_t i,drive,access=0,share=(uint32_t)a[2],mode=(uint32_t)a[4],rights,error,notice=0,slot,limit;
+static uint64_t open_path(CwMachine *m,const uint16_t *wide,uint32_t access,uint32_t share,uint32_t mode) {
+    CwServices *s=m->services;
+    CwFileNamespace *ns=namespace_for(m);
+    char path[CW_PATH_LIMIT+1];
+    uint32_t i,drive,rights,error,notice=0,slot,limit;
     uint64_t resource=0;
     if(!ns)return failed(s,5,1);
-    if(((uint32_t)a[1]&~0xc0000000U) || share&~3U || a[3] || a[6] || ((uint32_t)a[5]!=0 && (uint32_t)a[5]!=0x80) || mode<1 || mode>5)return failed(s,87,1);
-    if((uint32_t)a[1]&0x80000000U)access|=CW_FILE_READ;
-    if((uint32_t)a[1]&0x40000000U)access|=CW_FILE_WRITE;
-    if(mode!=3 && !(access&CW_FILE_WRITE))return failed(s,5,1); /* bounded creation/truncation profile */
-    for(i=0;i<=CW_PATH_LIMIT;i++) {
-        unsigned char *p;if(a[0]>UINT64_MAX-i*2)return failed(s,998,1);
-        p=cw_memory(m,a[0]+i*2,2,CW_R);if(!p)return failed(s,998,1);
-        wide[i]=(uint16_t)(p[0]|(uint16_t)p[1]<<8);if(!wide[i])break;
-    }
-    if(i>CW_PATH_LIMIT)return failed(s,123,1);
     error=(uint32_t)cw_file_path(wide,path,&drive);if(error)return failed(s,error,1);
     for(i=0;i<ns->mount_count;i++)if(ns->mounts[i].drive==drive)break;
     if(i==ns->mount_count)return failed(s,5,1);
@@ -350,6 +531,35 @@ static uint64_t create_file(CwMachine *m,const uint64_t *a) {
     ns->handles[slot].resource=resource;ns->handles[slot].position=0;ns->handles[slot].access=access;ns->handles[slot].mount=i;
     if(mode==2 || mode==4)s->last_error=notice;
     return ns->handles[slot].token;
+}
+
+uint64_t cw_open_input(CwMachine *m,const uint16_t *wide) {
+    if(!cw_inputs_attached(m))return failed(m->services,5,1);
+    return open_path(m,wide,CW_FILE_READ,3,3);
+}
+uint32_t cw_input_size(CwMachine *m,uint64_t token,uint64_t *size) {
+    CwFileNamespace *ns=namespace_for(m);
+    CwFileHandle *h=handle(ns,token);
+    if(!h || !cw_inputs_attached(m))return 6;
+    if(!(ns->mounts[h->mount].rights&CW_GRANT_METADATA))return 5;
+    return ns->ops->size(ns->context,h->resource,size);
+}
+
+static uint64_t create_file(CwMachine *m,const uint64_t *a) {
+    CwServices *s=m->services;CwFileNamespace *ns=namespace_for(m);uint16_t wide[CW_PATH_LIMIT+1];
+    uint32_t i,access=0,share=(uint32_t)a[2],mode=(uint32_t)a[4];
+    if(!ns)return failed(s,5,1);
+    if(((uint32_t)a[1]&~0xc0000000U) || share&~3U || a[3] || a[6] || ((uint32_t)a[5]!=0 && (uint32_t)a[5]!=0x80) || mode<1 || mode>5)return failed(s,87,1);
+    if((uint32_t)a[1]&0x80000000U)access|=CW_FILE_READ;
+    if((uint32_t)a[1]&0x40000000U)access|=CW_FILE_WRITE;
+    if(mode!=3 && !(access&CW_FILE_WRITE))return failed(s,5,1); /* bounded creation/truncation profile */
+    for(i=0;i<=CW_PATH_LIMIT;i++) {
+        unsigned char *p;if(a[0]>UINT64_MAX-i*2)return failed(s,998,1);
+        p=cw_memory(m,a[0]+i*2,2,CW_R);if(!p)return failed(s,998,1);
+        wide[i]=(uint16_t)(p[0]|(uint16_t)p[1]<<8);if(!wide[i])break;
+    }
+    if(i>CW_PATH_LIMIT)return failed(s,123,1);
+    return open_path(m,wide,access,share,mode);
 }
 uint32_t cw_file_read_bytes(CwMachine *m,uint64_t token,unsigned char *buffer,uint32_t n,uint32_t *actual) {
     CwFileNamespace *ns=namespace_for(m);

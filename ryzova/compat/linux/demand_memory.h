@@ -20,6 +20,9 @@ struct DmGroup {
     unsigned threads,files,timeouts,reclaimed,pins;
     unsigned mtforks,deaths,walks,ownerwakes,requeues,wakeops;
     unsigned sweeps,relieved,hand,retry;
+    unsigned sched_changes,boosted,pi_locks,pi_waits,handoffs;
+    unsigned attempts,batches,parallel_steps,backoff;
+    unsigned moves,resizes,populated;
     uint64_t ticket,idle;
 };
 struct DmTask {
@@ -38,6 +41,8 @@ struct DmTask {
     uint64_t ticket,word,deadline,robust;
     void *key;
     DmObject *pin;
+    unsigned policy,priority,effective,yielded,pi;
+    uint64_t pi_addr;
     unsigned mask;
     int woken;
 };
@@ -318,7 +323,7 @@ dm_prepare(DmTask *t)
     for(i=0;i<s->packed_buckets;i++)
         for(p=s->packed[i];p;p=p->next){
             if(!pg_charge(&t->cpu,1))return 0;
-            if(!dm_policy(s,p->address))records++;
+            if(!dm_policy(s,pg_packed_page(p)))records++;
         }
     for(i=0;i<s->buckets;i++){
         q=&s->table[i];
@@ -359,7 +364,7 @@ dm_snapshot(DmTask *parent,PgSpace *dst)
         if(!dst->packed)goto fail;
         memset(dst->packed,0,src->packed_buckets*sizeof *dst->packed);
         for(i=0;i<src->packed_buckets;i++)for(p=src->packed[i];p;p=p->next){
-            if(dm_policy(src,p->address))continue;
+            if(dm_policy(src,pg_packed_page(p)))continue;
             record=malloc(sizeof *record);
             if(!record)goto fail;
             *record=*p;

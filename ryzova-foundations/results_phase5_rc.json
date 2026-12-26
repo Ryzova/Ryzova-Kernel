@@ -1,0 +1,29 @@
+{
+  "schema": "ryzova-rc-readiness/v1",
+  "workflows_inventoried": 70,
+  "gates": {
+    "phase0_hygiene": true,
+    "phase1_zgrant": true,
+    "phase1_k5_wx_jit": true,
+    "phase2_c_abi_fuzz": true,
+    "phase3_tls13_cluster": true,
+    "phase4_q8_recovery": true,
+    "phase4_q9_budget": false,
+    "phase4_physical_hardware": false,
+    "phase5_double_build_repro": true
+  },
+  "passed_count": 7,
+  "total_local_gates": 9,
+  "open_blockers": [
+    "phase4_q9_budget",
+    "phase4_physical_hardware",
+    "full_checkout_native_9front_mk_build",
+    "multi_vm_qemu_mtls_proof",
+    "q10_24h_qemu_soak_and_cold_reboot",
+    "third_party_asset_license_clearance",
+    "founder_publication_signoff"
+  ],
+  "published": false,
+  "release_authorized": false,
+  "verdict": "NOT-AUTHORIZED-FOR-PUBLIC-RELEASE"
+}

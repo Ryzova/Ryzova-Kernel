@@ -1,0 +1,58 @@
+{
+  "status": "FAIL",
+  "budgets": {
+    "p95_ms": 5000.0,
+    "max_cpu_s": 8.0,
+    "boot_ms": 120000.0
+  },
+  "historical_over_budget_caught": true,
+  "paired_runs_within_budget": false,
+  "reports": {
+    "48939776738-jq.json": {
+      "verdict": "over-budget",
+      "profiles": {
+        "linux": {
+          "trials": 30,
+          "p95_ms": 8752.0,
+          "max_cpu_s": 8.93,
+          "within_budget": false
+        },
+        "macos": {
+          "trials": 30,
+          "p95_ms": 4482.5,
+          "max_cpu_s": 4.51,
+          "within_budget": true
+        },
+        "windows": {
+          "trials": 30,
+          "p95_ms": 5201.7,
+          "max_cpu_s": 5.23,
+          "within_budget": false
+        }
+      }
+    },
+    "49035769623-paired-and-pr.json": {
+      "verdict": "over-budget",
+      "profiles": {
+        "linux": {
+          "trials": 90,
+          "p95_ms": 6599.1,
+          "max_cpu_s": 6.83,
+          "within_budget": false
+        },
+        "macos": {
+          "trials": 90,
+          "p95_ms": 6778.2,
+          "max_cpu_s": 7.0,
+          "within_budget": false
+        },
+        "windows": {
+          "trials": 90,
+          "p95_ms": 6087.5,
+          "max_cpu_s": 6.41,
+          "within_budget": false
+        }
+      }
+    }
+  }
+}

@@ -39,12 +39,15 @@ void main(int argc,char **argv) {
     RyzMemBudget memory;
     uint32_t stream=0;
     uint32_t batch=0,slices=0,pool=0;
+    CwInputFile inputs[CW_INPUT_FILES];
+    uint32_t input_count=0;
+    int bindings;
     uint32_t budget=CW_MAX_STEPS,rights=31,apis=CW_LEGACY_APIS,api_hi=0,api_words[CW_API_WORDS-1]={0},profile=0,heap_limit,word,committed=0;int imagearg,useargv=0,stdio=0,status,syncfd=-1,randomfd=-1,i=1;char *root=nil,*syncpath=nil,*end,*command="flex.exe --w3-test two words",capability[512];
     char *names[CW_ENV_COUNT],*values[CW_ENV_COUNT],*p;
     unsigned int envc=0,j;
     if(argc>=2 && !strcmp(argv[1],"--demand")){
-        if(argc!=4)sysfatal("expected --demand MIB IMAGE");
-        if(dm_run(0,argv[2],argv[3]))exits("demand");
+        if(argc<4)sysfatal("expected --demand MIB [--dll PATH ...] IMAGE");
+        if(dm_run(0,argc-2,argv+2))exits("demand");
         exits(nil);
     }
     if(argc>2 && !strcmp(argv[1],"-G")){cw_present=ryzdisplay;i++;}
@@ -66,6 +69,11 @@ void main(int argc,char **argv) {
         else if(!strcmp(argv[i],"-argv")){useargv=1;i++;break;}
         else if(!strcmp(argv[i],"-stdio"))stdio=1;
         else if(!strcmp(argv[i],"-stdin"))capture=1;
+        else if(!strcmp(argv[i],"-input-file")){
+            if(i+2>=argc || input_count==CW_INPUT_FILES)sysfatal("expected up to eight -input-file name source pairs");
+            inputs[input_count].name=argv[++i];
+            inputs[input_count++].source=argv[++i];
+        }
         else if(!strcmp(argv[i],"-large-records")){
             if(records)sysfatal("duplicate -large-records");
             records=1;
@@ -102,12 +110,15 @@ void main(int argc,char **argv) {
         else if(!strcmp(argv[i],"-R") && i+1<argc){rights=strtoul(argv[++i],&end,0);if(*end || !rights || rights>31)sysfatal("rights");}
         else if(!strcmp(argv[i],"-a") && i+1<argc){apis=strtoul(argv[++i],&end,0);if(*end || apis>CW_LOW_API_MASK)sysfatal("API mask");}
         else if(!strcmp(argv[i],"-A") && i+1<argc){api_hi=strtoul(argv[++i],&end,0);if(*end || (api_hi&~cw_api_word_mask(1)))sysfatal("high API mask");}
-        else sysfatal("usage: compact-windows [--memory MIB] [-env NAME VALUE] [-stdio] [-stdin | -stream bytes [-console] [-large-records | -batch lines | [-slices count] [-crt-pool MIB]]] [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c UTF-8-command-line] [PE | [-sections] -argv PE [args...]]");
+        else sysfatal("usage: compact-windows [--memory MIB] [-env NAME VALUE] [-stdio] [-stdin | -stream bytes [-input-file name source ...] [-console] [-large-records | -batch lines | [-slices count] [-crt-pool MIB]]] [-b steps] [-r root [-s cw-hjfs-control] [-R rights]] [-a API-mask] [-A high-API-mask] [-g word:mask] [-P trace] [-c UTF-8-command-line] [PE | [-sections] -argv PE [args...]]");
         i++;
     }
     heap_limit=CW_HEAP_LIMIT_FOR(profile);
     if(budget>CW_STEP_LIMIT(profile))sysfatal("instruction limit");
     if(i>=argc || (!useargv && i!=argc-1) || (syncpath && !root))sysfatal("executable or grant arguments");
+    if(input_count && (!stream || batch || root))
+        sysfatal("-input-file requires -stream without -batch or directory grants");
+    bindings=(console?CW_BIND_CONSOLE:0)|(input_count?CW_BIND_INPUT_FILES:0);
     if(console && (!stream || batch || root))
         sysfatal("-console requires -stream without -batch or directory grants");
     if(slices && (!stream || batch || root))sysfatal("-slices requires -stream without -batch or directory grants");
@@ -125,7 +136,7 @@ void main(int argc,char **argv) {
     if(useargv && mode==CW_INPUT_LEGACY)mode=CW_INPUT_PREFIX;
     imagearg=i;
     if(rfork(RFNAMEG|RFENVG)<0)sysfatal("private namespace: %r");
-    readimage(argv[i],mode,&input);api_words[0]=api_hi;status=cw_plan_app(&input,0,&plan,profile,console);
+    readimage(argv[i],mode,&input);api_words[0]=api_hi;status=cw_plan_app(&input,0,&plan,profile,bindings);
     if(!status){
         if(plan.api_mask&~apis)status=CW_API;
         for(i=0;i<CW_API_WORDS-1;i++)if(plan.api_mask_high[i]&~api_words[i])status=CW_API;
@@ -138,6 +149,7 @@ void main(int argc,char **argv) {
     if(!ryzmem_charge(&memory,plan.image_bytes) ||
        !ryzmem_charge(&memory,CW_STACK+4096) ||
        !ryzmem_charge(&memory,heap_limit) ||
+       (input_count && !ryzmem_charge(&memory,input_count*CW_FILE_LIMIT)) ||
        (pool && !ryzmem_charge(&memory,pool)))sysfatal("guest memory admission");
     m=mallocz(sizeof(*m),1);s=mallocz(sizeof(*s),1);launch=mallocz(sizeof(*launch),1);
     arena=malloc((size_t)plan.image_bytes+CW_STACK);heap=malloc(heap_limit);
@@ -159,7 +171,7 @@ void main(int argc,char **argv) {
            !cw_launch_text(values[j],launch->environment[j].value,256))
             sysfatal("invalid UTF-8 or Windows environment entry too long");
     }
-    status=cw_load_app(&input,0,arena,(size_t)plan.image_bytes+CW_STACK,m,profile,console);
+    status=cw_load_app(&input,0,arena,(size_t)plan.image_bytes+CW_STACK,m,profile,bindings);
     if(!status)status=cw_attach_services(m,s,launch,heap,heap_limit);
     if(!status && (capture || stream)) {
         const char *error=stream?cw_stream_stdio(m,stream):cw_capture_stdin(m,0);
@@ -167,6 +179,10 @@ void main(int argc,char **argv) {
     }
     if(!status && console)s->standard_input->console=1;
     if(!status && pool)status=records?cw_crt_record_open(m):cw_crt_pool_open(m,pool);
+    if(!status && input_count){
+        const char *error=cw_attach_inputs(m,inputs,input_count);
+        if(error)sysfatal("%s",error);
+    }
     if(root && !status) {
         ns=mallocz(sizeof(*ns),1);if(!ns)sysfatal("namespace state");
         if(syncpath) {
@@ -188,6 +204,7 @@ void main(int argc,char **argv) {
         else status=cw_run(m,budget);
     }
     if(randomfd>=0)close(randomfd);
+    if(input_count)cw_release_inputs(m);
     if(pool)cw_crt_pool_close(s);
     if(stream && s->standard_input && s->standard_input->fault)
         sysfatal("%s",s->standard_input->fault);

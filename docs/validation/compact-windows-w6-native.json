@@ -380,7 +380,7 @@
   "arm64_windows_qualified": false,
   "general_windows_compatibility": false,
   "evidence": {
-    "workflow_run": "https://github.com/RyzovaTech/Ryzova-Kernal/actions/runs/41266387859",
+    "workflow_run": "https://github.com/Ryzova/Ryzova-Kernel/actions/runs/41266387859",
     "tested_branch_head": "f4ac8d6de71b973280c6bdd8ed1d931fc1242309",
     "tested_pull_request_merge": "a93fb0436ede5c099fea6180550f8ee116ede196",
     "artifact_id": 13067232383

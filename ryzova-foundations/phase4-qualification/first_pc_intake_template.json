@@ -1,0 +1,25 @@
+{
+  "schema": "ryzova-physical-evidence-intake/v1",
+  "qualified": false,
+  "environment": "uncollected",
+  "instructions": [
+    "1. On the physical Windows PC, run: .\\scripts\\collect-windows-hardware.ps1 -MachineLabel first-pc",
+    "2. Boot the exact source-built AMD64 kernel from a spare USB/scratch disk (do NOT touch main OS disk).",
+    "3. Capture read-only #Z/version, #Z/abi, /dev/sysstat, /dev/swap, #P/drivercandidates, storage readback SHA-256, USB input, and NIC transfer logs.",
+    "4. Validate the filled record with: python3 ryzova-foundations/hw/validate_physical_evidence.py"
+  ],
+  "record_template": {
+    "pci_id": "",
+    "kernel_commit_sha": "",
+    "log_sha256": "",
+    "operator": "",
+    "date": "",
+    "environment": "physical",
+    "checks": {
+      "boot": false,
+      "io_integrity": false,
+      "recovery": false,
+      "stress": false
+    }
+  }
+}

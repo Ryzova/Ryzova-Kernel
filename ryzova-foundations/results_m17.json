@@ -1,0 +1,18 @@
+{
+  "schema": "ryzova-compact-macos-m17/v1",
+  "status": "PASS",
+  "tests_passed": 4,
+  "tests_total": 4,
+  "asan_ubsan": "clean",
+  "objc_msgsend_calls": 1000000,
+  "objc_elapsed_ms": 24.380,
+  "objc_ns_per_msg": 24.38,
+  "objc_cache_hits": 999999,
+  "objc_cache_misses": 1,
+  "arc_dealloc_verified": true,
+  "cf_dict_verified": true,
+  "gcd_serial_fifo_verified": true,
+  "gcd_concurrent_workers": 4,
+  "gcd_barrier_sum": 2080,
+  "apple_objc_abi_qualified": false
+}

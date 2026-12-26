@@ -52,6 +52,94 @@ static void lifecycle(void)
 	assert(strstr(line,"stdout=65536 stderr=65536 out_cut=1 err_cut=1 elapsed_ms=391\n"));
 }
 
+/* Simulate a busy sample while three lanes are occupied, then recover.
+ * Keep the worker on the high lane running through both transitions. */
+static void pressure(void)
+{
+	K6Batch *b;
+	K7Sample s = {4, 0, 80, 16, 64};
+	K6Task *a, *c, *d;
+	int i;
+
+	b = calloc(1, sizeof *b);
+	assert(b);
+	b->adaptive = b->refresh = 1;
+	b->width = 4;
+	b->budget = 64;
+	b->count = 7;
+	for(i=0; i<b->count; i++){
+		b->tasks[i].mib = 16;
+		b->order[i] = i;
+	}
+	assert(!k6take(b));
+	assert(k7update(b, NULL));
+	s.usable = 15;
+	assert(k7update(b, &s) && !b->next);
+	b->samples = 0;
+	s.usable = 64;
+	assert(!k7update(b, &s));
+	a = k6take(b);
+	c = k6take(b);
+	d = k6take(b);
+	assert(a->lane==0 && c->lane==1 && d->lane==2);
+	k6finish(b, a);
+	assert(!k6take(b));
+	s.load = 5000;
+	s.usable = 8;
+	assert(!k7update(b, &s) && b->limit==1 && b->room==8);
+	assert(!k6take(b) && b->used==32 && b->active==2);
+	k6finish(b, c);
+	s.load = 0;
+	assert(!k7update(b, &s) && b->limit==2 && !k6take(b));
+	k6finish(b, d);
+	assert(k7update(b, &s) && !b->active && !b->used && !b->lanes);
+	free(b);
+
+	b = calloc(1, sizeof *b);
+	assert(b);
+	b->adaptive = b->refresh = 1;
+	b->count = b->width = 4;
+	b->budget = 32;
+	for(i=0; i<b->count; i++){
+		b->order[i] = i;
+		b->tasks[i].mib = 8;
+	}
+	s.usable = 1024;
+	s.cpus = 0;
+	b->pin = 1;
+	assert(k7update(b, &s) && !b->next);
+	b->pin = 0;
+	assert(!k7update(b, &s) && b->fallbacks==1 && b->room==32);
+	a = k6take(b);
+	assert(a && !k6take(b));
+	k6finish(b, a);
+	s.cpus = 4;
+	assert(!k7update(b, &s) && b->limit==2);
+	a = k6take(b);
+	c = k6take(b);
+	assert(a && c && !k6take(b));
+	k6finish(b, a);
+	assert(!k7update(b, &s) && b->limit==3);
+	d = k6take(b);
+	assert(d && d->lane!=c->lane);
+	k6finish(b, c);
+	k6finish(b, d);
+	assert(!b->used && !b->active && !b->lanes && !b->refresh);
+	free(b);
+}
+
+static int capacity(char *stat, char *swap)
+{
+	K7Sample s = {0};
+
+	s.cpus = k7cpus(&s, stat);
+	if(!k7memory(&s, swap))
+		return 1;
+	printf("%d %d %d %d %d %d\n", s.cpus, s.load, k7width(&s),
+		s.available, s.reserve, s.usable);
+	return 0;
+}
+
 /* Drive the same admission and completion code as the native command.
  * Complete the newest admitted worker first, then deliver its readers
  * out of order. The scheduler must not reuse its lane prematurely. */
@@ -60,6 +148,7 @@ static int parallel(int argc, char **argv)
 	K6Batch *b;
 	K6Task *t;
 	char *err, *cpus;
+	K7Sample s = {0};
 	int i, j, id, used, active;
 
 	b = calloc(1, sizeof *b);
@@ -71,14 +160,20 @@ static int parallel(int argc, char **argv)
 		k6free(b);
 		return 1;
 	}
+	s.cpus = cpus ? atoi(cpus) : 2;
+	s.usable = RyzMemMaxMiB;
 	while(b->next < b->count || b->active){
+		if(b->refresh)
+			assert(!k7update(b, &s));
 		while((t=k6take(b)) != NULL){
 			assert(b->used <= b->budget && b->active <= b->width);
 			for(j=0; j<3; j++)
 				t->pid[j] = 3*b->next+j;
 		}
 		assert(b->active);
-		for(i=b->next-1; i>=0 && !b->tasks[i].pid[0]; i--);
+		for(j=b->next-1; j>=0 && !b->tasks[b->order[j]].pid[0]; j--);
+		assert(j>=0);
+		i = b->order[j];
 		assert(i>=0);
 		t = &b->tasks[i];
 		active = b->active;
@@ -98,6 +193,8 @@ static int parallel(int argc, char **argv)
 	printf("%d %d %d %d %d\n", b->width, b->peak, b->peakmib, b->pin, b->stats);
 	for(i=0; i<b->count; i++){
 		t = &b->tasks[i];
+		if(b->adaptive)
+			printf("%d %d ", t->rank, t->skipped);
 		printf("%s %d %d\n", t->target, t->lane, t->mib);
 		for(j=0; t->v[j]; j++)
 			fwrite(t->v[j], 1, strlen(t->v[j])+1, stdout);
@@ -117,6 +214,11 @@ int main(int argc,char **argv)
 		lifecycle();
 		return 0;
 	}
+	if(argc==2 && !strcmp(argv[1],"pressure")){
+		pressure();
+		return 0;
+	}
+	if(argc==4 && !strcmp(argv[1],"capacity"))return capacity(argv[2],argv[3]);
 	if(!strcmp(argv[1],"parallel"))return parallel(argc-1,argv+1);
 	if(strcmp(argv[1],"start") && strcmp(argv[1],"hold"))return 1;
 	err=k4prepare(&p,argc-1,argv+1,&v);

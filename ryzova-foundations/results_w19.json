@@ -1,0 +1,40 @@
+{
+  "schema": "ryzova-compact-windows-w19/v1",
+  "status": "PASS",
+  "local_foundation_gates": {
+    "w14_streaming_pe64_delay_load": true,
+    "w15_100gib_pager_and_swap": true,
+    "w16_win64_abi_and_wx_trampoline": true,
+    "w17_multiprocess_ipc_and_sync": true,
+    "w18_gui_msgloop_and_compositor": true
+  },
+  "local_passed": 5,
+  "local_total": 5,
+  "repro_bit_for_bit": true,
+  "repro_objects_matched": 5,
+  "repro_objects_total": 5,
+  "repro_matches": {
+    "ryz_pe64_w14.o": true,
+    "ryz_pager_w15.o": true,
+    "ryz_win64_w16.o": true,
+    "ryz_ipc_w17.o": true,
+    "ryz_gui_w18.o": true
+  },
+  "staged_ladder": {
+    "stage_1_dev_cli_toolchain": "FOUNDATIONS-READY-REQUIRES-FULL-CHECKOUT",
+    "stage_2_light_win32_gui": "OPEN-REQUIRES-USER32-GDI32-SURFACE",
+    "stage_3_vscode_electron": "OPEN-REQUIRES-CODE-EXE-V8-AND-GPU",
+    "stage_4_100gb_workspace": "OPEN-REQUIRES-PHYSICAL-NVME-SWAP"
+  },
+  "open_real_world_blockers": [
+    "missing_488_normal_and_735_delay_win32_apis",
+    "full_9front_mk_kernel_integration",
+    "real_node_rg_esbuild_cli_replay",
+    "real_vscode_code_exe_chromium_v8_execution",
+    "hardware_vulkan_or_virtio_gpu_compositor",
+    "physical_nvme_50_to_100gb_swap_benchmark"
+  ],
+  "code_exe_qualified": false,
+  "scale_100gb_production_qualified": false,
+  "verdict": "FOUNDATIONS-VERIFIED-REAL-APP-GATES-OPEN"
+}

@@ -32,6 +32,50 @@ k6cpus(void)
 	return cpus;
 }
 
+/* One read per device keeps a sample within a single native snapshot.
+ * A large sysstat may have more rows than our 16-slot prefix. */
+static int
+k7read(char *path, char *data, int size)
+{
+	int fd, n;
+
+	fd = open(path, OREAD);
+	if(fd < 0)
+		return 0;
+	n = read(fd, data, size-1);
+	close(fd);
+	if(n<=0 || memchr(data, 0, n))
+		return 0;
+	data[n] = 0;
+	return 1;
+}
+
+static K7Sample*
+k7sample(K7Sample *s)
+{
+	char data[4096];
+
+	memset(s, 0, sizeof *s);
+	if(k7read("#c/sysstat", data, sizeof data))
+		s->cpus = k7cpus(s, data);
+	if(!k7read("/dev/swap", data, sizeof data) || !k7memory(s, data))
+		return nil;
+	return s;
+}
+
+static void
+k7capacity(int argc)
+{
+	K7Sample s;
+
+	if(argc != 1)
+		sysfatal("expected proc capacity");
+	if(!k7sample(&s))
+		sysfatal("adaptive memory sample unavailable");
+	print("K7 cpus=%d load_milli=%d lanes=%d available_mib=%d reserve_mib=%d usable_mib=%d\n",
+		s.cpus, s.load, k7width(&s), s.available, s.reserve, s.usable);
+}
+
 /* The child is still behind its gate. Use only the PID returned by
  * rfork, never a user-provided name or PID. */
 static int
@@ -106,20 +150,26 @@ failed:
 }
 
 static int
-k6run(K6Batch *b)
+k6run(K6Batch *b, char **reason)
 {
 	int first, i, ok;
 	K6Task *t;
 	Waitmsg *w;
+	K7Sample sample;
 	char err[ERRMAX];
 
 	ok = 1;
 	while(b->active || (ok && b->next < b->count)){
 		first = b->next;
+		if(ok && b->refresh){
+			*reason = k7update(b, k7sample(&sample));
+			if(*reason)
+				ok = 0;
+		}
 		while(ok && (t=k6take(b)) != nil)
 			ok = k6stage(b, t);
 		for(i=first; i<b->next; i++){
-			t = &b->tasks[i];
+			t = &b->tasks[b->order[i]];
 			if(t->gate < 0)
 				continue;
 			if(ok && write(t->gate, "1", 1) != 1)
@@ -175,13 +225,17 @@ k6command(int argc, char **argv)
 		sysfatal("parallel stdin");
 	if(fd != 0)
 		close(fd);
-	ok = k6run(b);
+	ok = k6run(b, &err);
 	failed = 0;
-	for(i=0; i<b->next; i++){
+	for(i=0; i<b->count; i++){
 		t = &b->tasks[i];
+		if(!t->rank)
+			continue;
 		if(!k6emit(1, &t->out) || !k6emit(2, &t->err))
 			ok = 0;
 		failed += t->failed;
+		if(b->stats && b->adaptive)
+			fprint(2, "K7 task=%d order=%d bypassed=%d\n", i+1, t->rank, t->skipped);
 		if(b->stats || t->failed)
 			fprint(2, "K6 task=%d target=%s lane=%d cpu=%d mib=%d state=%s out_cut=%d err_cut=%d\n",
 				i+1, t->target, t->lane, b->pin ? t->lane : -1, t->mib,
@@ -190,7 +244,12 @@ k6command(int argc, char **argv)
 	if(b->stats)
 		fprint(2, "K6 jobs=%d lanes=%d peak=%d peak_mib=%d failed=%d\n",
 			b->next, b->width, b->peak, b->peakmib, failed);
+	if(b->stats && b->adaptive)
+		fprint(2, "K7 samples=%d limited=%d fallbacks=%d bypasses=%d lanes=%d budget_mib=%d\n",
+			b->samples, b->limited, b->fallbacks, b->bypasses, b->limit, b->room);
 	k6free(b);
+	if(err)
+		sysfatal("%s", err);
 	if(!ok)
 		sysfatal("parallel setup or I/O failure");
 	if(failed)

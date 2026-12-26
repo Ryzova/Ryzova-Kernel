@@ -698,7 +698,17 @@ static int tick(CwMachine *m,int windows_bootstrap,CwPageIO *pages,const unsigne
             return CW_OK;
         }
         if(d.prefix==0xf3 && second!=0x6f && second!=0x7f && second!=0x7e && second!=0xe6)return CW_OPCODE;
-        if(d.prefix==0xf2){
+        if(windows_bootstrap && d.prefix==0xf2 && second==0x12){
+            /* MOVDDUP xmm, xmm/m64. Read only the low lane before changing either. */
+            unsigned char lane[8];
+            o=operand(&d,&reg,&group,8);
+            d.error=xmm_read(&d,o,lane,8);
+            if(!d.error){
+                memcpy(m->xmm[reg],lane,8);
+                memcpy(m->xmm[reg]+8,lane,8);
+            }
+        }
+        else if(d.prefix==0xf2){
             if(second!=0x10 && second!=0x11 && second!=0x2a && second!=0x2c &&
                second!=0x58 && second!=0x59 && second!=0x5c && second!=0x5d &&
                second!=0x5e && second!=0x5f)return CW_OPCODE;
@@ -1008,7 +1018,8 @@ int cw_run_slices(CwMachine *m,uint32_t budget,uint32_t slices) {
     CwServices *s;
     CwStdin *in;
     if(!m || !slices || cw_present ||
-       !(s=m->services) || s->bound_machine!=m || s->files || m->instructions ||
+       !(s=m->services) || s->bound_machine!=m ||
+       (s->files && !cw_inputs_attached(m)) || m->instructions ||
        m->status || m->exited || !(in=s->standard_input) || !in->stream_limit ||
        in->received || in->sent || in->lines_left || in->fault)return CW_API;
     if(in->pool.large_records){

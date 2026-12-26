@@ -6,16 +6,21 @@ typedef struct K6Task K6Task;
 typedef struct K6Batch K6Batch;
 struct K6Task {
 	char *target, **v;
-	int mib, lane, failed;
+	int mib, lane, failed, rank, skipped;
 	int pid[K6Children], gate;
 	K4Stream out, err;
 };
 struct K6Batch {
 	int count, width, budget, stats, pin;
 	int next, active, used, peak, peakmib;
+	int adaptive, refresh, limit, room;
+	int samples, limited, fallbacks, bypasses;
+	int order[K4Slots];
 	unsigned lanes;
 	K6Task tasks[K4Slots];
 };
+
+#include "adaptive.h"
 
 static void
 k6free(K6Batch *b)
@@ -87,6 +92,7 @@ k6add(K6Batch *b, int n, char **args)
 	t->target = p.image.target;
 	t->v = v;
 	t->gate = -1;
+	b->order[b->count] = b->count;
 	b->count++;
 	return 0;
 }
@@ -106,6 +112,10 @@ k6plan(K6Batch *b, int argc, char **argv, int cpus)
 		}else if(!strcmp(argv[i], "--budget")){
 			if(budget || ++i == argc || !(budget = ryzmem_mib(argv[i])))
 				return "expected one --budget MIB (1-4112)";
+		}else if(!strcmp(argv[i], "--adaptive")){
+			if(b->adaptive)
+				return "duplicate --adaptive";
+			b->adaptive = b->refresh = 1;
 		}else if(!strcmp(argv[i], "--stats")){
 			if(b->stats)
 				return "duplicate --stats";
@@ -123,8 +133,8 @@ k6plan(K6Batch *b, int argc, char **argv, int cpus)
 		cpus = 1;
 	if(!width)
 		width = K6Default;
-	b->width = width < cpus ? width : cpus;
-	b->budget = budget ? budget : RyzMemMaxMiB;
+	b->limit = b->width = width < cpus ? width : cpus;
+	b->room = b->budget = budget ? budget : RyzMemMaxMiB;
 	for(start=i; i<=argc; i++){
 		if(i<argc && strcmp(argv[i], "::"))
 			continue;
@@ -134,24 +144,41 @@ k6plan(K6Batch *b, int argc, char **argv, int cpus)
 		start = i+1;
 	}
 	if(b->count < 2)
-		return "expected parallel [--jobs N] [--budget MIB] APP [ARGS] :: APP [ARGS]";
+		return "expected parallel [--adaptive] [--jobs N] [--budget MIB] APP [ARGS] :: APP [ARGS]";
 	return 0;
 }
 
-/* FIFO admission. A later small task cannot starve an older large one.
- * Slots are returned by completion, independently of output order. */
+/* Keep captures and worker identities fixed. Only the dispatch indices
+ * move. Each waiting application can be passed at most once. */
 static K6Task*
 k6take(K6Batch *b)
 {
 	K6Task *t;
-	int lane;
+	int lane, i, j, index;
 
-	if(b->next == b->count || b->active == b->width)
+	if(b->refresh || b->active >= b->limit)
 		return 0;
-	t = &b->tasks[b->next];
-	if(t->mib > b->budget-b->used)
+	for(i=b->next; i<b->count; i++){
+		t = &b->tasks[b->order[i]];
+		if(t->mib <= b->room-b->used)
+			break;
+		if(!b->adaptive || !b->active || t->skipped)
+			return 0;
+	}
+	if(i == b->count)
 		return 0;
-	for(lane=0; lane<b->width; lane++)
+	index = b->order[i];
+	t = &b->tasks[index];
+	if(i>b->next){
+		b->bypasses++;
+		for(j=i; j>b->next; j--){
+			b->order[j] = b->order[j-1];
+			b->tasks[b->order[j]].skipped = 1;
+		}
+		b->order[b->next] = index;
+	}
+	t->rank = b->next+1;
+	for(lane=0; lane<b->limit; lane++)
 		if(!(b->lanes & (1U<<lane)))
 			break;
 	t->lane = lane;
@@ -171,6 +198,7 @@ k6finish(K6Batch *b, K6Task *t)
 {
 	b->lanes &= ~(1U<<t->lane);
 	b->active--;
+	b->refresh = b->adaptive && b->next < b->count;
 	b->used -= t->mib;
 	if(t->out.error || t->err.error || t->out.cut || t->err.cut)
 		t->failed = 1;
@@ -187,7 +215,7 @@ k6reap(K6Batch *b, int pid, int failed)
 	if(pid <= 0)
 		return 0;
 	for(i=0; i<b->next; i++){
-		t = &b->tasks[i];
+		t = &b->tasks[b->order[i]];
 		for(j=0; j<K6Children; j++){
 			if(t->pid[j] != pid)
 				continue;

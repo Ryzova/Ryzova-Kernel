@@ -1,0 +1,40 @@
+{
+  "phase": "phase-0",
+  "mode": "check",
+  "status": "PASS",
+  "canonical_repo": "https://github.com/Ryzova/Ryzova-Kernel",
+  "url_replacements": 0,
+  "url_files_changed": 0,
+  "spdx_replacements": 0,
+  "spdx_files_changed": 0,
+  "remaining_url_drift": [],
+  "remaining_spdx_agpl": [],
+  "manifest_file_count": 18,
+  "baseline_manifest_sha256": "0225875adf126d84685048b1b9481a0bce01213ba897864228e32d9b04469535",
+  "manifest": {
+    "README.md": "18470e19e23a413784dd941ae2ca57089afd8209d73307a744a6e8faa9627906",
+    "SECURITY.md": "785c35fe2c7c3af7e5c69185e992dd7e2301f2f41d67e8575e2bdae0e5531b42",
+    "LICENSE.md": "a4555e87f0479f8256d96430eb73f231873424ac23b2990cb1b8b40114007e97",
+    "docs/Q0-QUALIFICATION.md": "89afed4b58a617c45586b56a611464c1e90922af1bfd98a9748a94c5bf5edb5c",
+    "docs/drivers/D-SERIES-RELEASE-GATES.md": "51e902ad068cec2b5dabec2c76d7aa3f9b3430bf8be11d6e1003a2e54fe750a2",
+    "docs/validation/compact-linux-v1-phase1-audit.json": "75f103467fe60b45b63dac66b4142221b349f1702f05bacce2781f018d231bac",
+    "docs/validation/compact-linux-v1-phase2-acceptance.json": "c020af8d75e088f6b5300cb65c9ad33839fcd1326ae313e50b9fe28b3959d4ef",
+    "docs/validation/compact-windows-w1-audit.json": "23a69a58def42dbaabd152bede6557c7b16de996b86d7878f336ad5dfa58f630",
+    "docs/validation/compact-windows-w6-native.json": "92b872ae8fa8fde6dee8d5c764e5ff61f456ed6b7e7ce78048e1dddc3fbe1a2f",
+    "docs/validation/phase9-10-local-native.json": "6e1ef14d99b1cc79bb230d9da4917098758c1e1ff81fc65fa379356c1b139c2d",
+    "docs/validation/phase9-11-ci-native.json": "a9ed2f9958015e3d6921d54bd521e247cfe62fc7857f6f6578b8bc93d69bd506",
+    "docs/validation/phase9-12-ci-native.json": "b0ef95067aa16c267a81f3d52fb808f3608c80a3b85d6367af0571fb541ad8eb",
+    "docs/validation/phase9-14-ci-native.json": "c423b9b2e982fad2b1dd123e42256a74383ead0074daadc1b09fcd7289e437ca",
+    "docs/validation/phase9-15-ci-native.json": "d6416c2f4f24b18f296f4f93ff68bb1bed49a9c069ff628857798c5fe7bc0f82",
+    "docs/validation/phase9-6-local-native.json": "9ddc232950d9d45892bebfe190471c46b08ef748096e5c77bad6e4ae6a156397",
+    "docs/validation/phase9-7-local-native.json": "7dee63a10ace7e5114c537317c016a15d546cd5806947aa97b83b146de1255cc",
+    "docs/validation/phase9-8-local-native.json": "0706655e9fc163cd5fd714f88b581b1b4a4f205b2ed16ec3ab25025ea6a053dd",
+    "docs/validation/phase9-9-local-native.json": "3a29e794c2173eb929c2e49e7aa531bc8377b0bc6cb1883e6c5ae5f09ec716d4"
+  },
+  "owner_actions_open": [
+    "Enable GitHub Private Vulnerability Reporting in repository Settings -> Security",
+    "Publish verified private security contact address in SECURITY.md",
+    "Reconcile full checkout (sys/, ryzova/, scripts/, tests/) for #Z/version baseline build",
+    "Complete third-party/asset license review prior to any public binary/ISO release"
+  ]
+}

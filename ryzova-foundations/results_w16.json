@@ -1,0 +1,17 @@
+{
+  "schema": "ryzova-compact-windows-w16/v1",
+  "status": "PASS",
+  "tests_passed": 6,
+  "tests_total": 6,
+  "asan_ubsan": "clean",
+  "teb_peb_offsets_verified": true,
+  "tls_slots": 64,
+  "traversal_blocked": true,
+  "delay_load_lazy_bind_verified": true,
+  "wx_enforced_rx_only": true,
+  "trampoline_calls": 1000000,
+  "trampoline_elapsed_ms": 3.097,
+  "trampoline_ns_per_call": 3.10,
+  "trampoline_checksum": "0x0000025cf4fbd9a0",
+  "real_v8_electron_qualified": false
+}

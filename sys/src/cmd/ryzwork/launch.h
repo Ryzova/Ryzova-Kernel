@@ -7,6 +7,8 @@ struct CorePlan {
 	char *display, *dir, *alias, *file, *libs, *pages, *key, *value;
 	Dependencies *objects;
 	int input, stream;
+	int ndll;
+	char *dll[K9Libraries];
 	char *memory, *scope;
 	int memory_mib, page_mib;
 	char arena_bytes[16];
@@ -106,6 +108,10 @@ coreparse(CorePlan *p, int argc, char **argv)
 			p->file = argv[++i];
 			if(!corename(p->alias, 0))
 				return "invalid read-only guest basename";
+		}else if(!strcmp(s, "--dll")){
+			if(p->ndll == K9Libraries || ++i >= argc || !*argv[i] || strlen(argv[i]) >= WorkPath)
+				return "expected up to four --dll PATH grants";
+			p->dll[p->ndll++] = argv[i];
 		}else if(!strcmp(s, "--libs")){
 			if(p->libs || ++i >= argc)
 				return "expected one --libs DIR";
@@ -218,6 +224,8 @@ corecheck(CorePlan *p, char *requested)
 		if(!strcmp(requested, "macos"))return "expected 64-bit little-endian Mach-O";
 		return "unknown Compact target";
 	}
+	if(p->ndll && (!w->demand || strcmp(target, "windows")))
+		return "--dll requires Windows --demand";
 	if(w->demand){
 		if(p->display || p->libs || p->dir || p->file || p->key || p->input || p->stream ||
 		   w->base || w->bundle || strcmp(w->cpu, "amd64"))
@@ -229,6 +237,16 @@ corecheck(CorePlan *p, char *requested)
 
 			if(p->argc)
 				return "paged PE and Mach-O accept no arguments";
+			if(p->ndll){
+				K9Link *graph;
+
+				graph = k9plan(w->fd, w->bytes, p->ndll, p->dll);
+				if(!graph)
+					return "unsupported private PE dependency graph";
+				k9drop(graph);
+				w->mode = "demand-linked";
+				return corememory(p);
+			}
 			if(!fetch(w, 0, header, w->bytes < PgSize ? (unsigned)w->bytes : PgSize) ||
 			   !dm_plan(&image, !strcmp(target, "macos"), header, w->bytes))
 				return "unsupported freestanding demand image";
@@ -311,6 +329,10 @@ corevector(CorePlan *p, char ***result)
 		         "/amd64/bin/compact-macos-m8";
 		v[n++] = "--demand";
 		v[n++] = p->pages;
+		for(i=0; i<p->ndll; i++){
+			v[n++] = "--dll";
+			v[n++] = p->dll[i];
+		}
 	}else if(!strcmp(target, "linux")){
 		v[n++] = "/amd64/bin/compact-linux";
 		if(p->display)v[n++] = "-G";
@@ -448,13 +470,13 @@ corelaunch(int argc, char **argv, int preview)
 		return err;
 	if(preview){
 		/* Only fixed tokens, validated numbers and counts. No paths or argv. */
-		workprint("core=1 target=%s format=%s cpu=%s mode=%s display=%s read=%s libs=%d env=%d paged_mib=%s%s%s%s%s%s args=%d check=header\n",
+		workprint("core=1 target=%s format=%s cpu=%s mode=%s display=%s read=%s libs=%d env=%d paged_mib=%s%s%s%s%s%s args=%d check=%s\n",
 			p.image.target, p.image.format, p.image.cpu, p.image.mode,
 			p.display ? p.display : "off", p.dir ? "dir" : p.file ? "file" : "none",
-			p.objects ? (int)p.objects->n : 0, p.key != 0, p.pages ? p.pages : "0",
+			p.objects ? (int)p.objects->n : p.ndll, p.key != 0, p.pages ? p.pages : "0",
 			p.stream ? " stream=1048576" : p.input ? " stdin=65536" : "",
 			p.memory ? " memory_mib=" : "", p.memory ? p.memory : "",
-			p.memory ? " scope=" : "", p.memory ? p.scope : "", p.argc);
+			p.memory ? " scope=" : "", p.memory ? p.scope : "", p.argc, p.ndll ? "imports" : "header");
 		free(v);
 		return 0;
 	}

@@ -87,6 +87,7 @@ class WorkspaceShellTests(WorkspaceShellCase):
         body += '\n' + (ROOT / 'tests/tos1_k4_guest.rc').read_text()
         body += '\n' + (ROOT / 'tests/tos1_k5_guest.rc').read_text()
         body += '\n' + (ROOT / 'tests/tos1_k6_guest.rc').read_text()
+        body += '\n' + (ROOT / 'tests/tos1_k7_guest.rc').read_text()
         p = self.shell('fn guestproof {\n' + body + '\n}\necho parsed')
         self.assertEqual((p.stdout, p.stderr), ('parsed\n', ''))
 
@@ -144,7 +145,9 @@ class WorkspaceShellTests(WorkspaceShellCase):
             ryz proc parallel --jobs 2 'demo app' 'a ; $b' :: next ''
         """)
         self.assertEqual(result.stdout, 'passed\n')
-        self.assertIn('ryz proc parallel', self.shell('ryz help proc').stdout)
+        help_text = self.shell('ryz help proc').stdout
+        self.assertIn('ryz proc parallel [--adaptive]', help_text)
+        self.assertIn('ryz proc capacity', help_text)
 
     def test_bare_and_scripted_list(self):
         self.assertEqual(self.shell('ryz work list').stdout, '')
