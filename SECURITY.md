@@ -16,8 +16,8 @@ No paid security support, response-time SLA, bounty program or vulnerability-fix
 
 **Please do not post exploit details, credentials, sensitive traces, or a working exploit in a public GitHub Issue, Discussion or Pull Request.**
 
-1. Prefer GitHub's **Report a vulnerability** workflow under [Security → Advisories](https://github.com/RyzovaTech/Ryzova-Kernel/security/advisories), **if private vulnerability reporting has been enabled by the repository owner**.
-2. If the private-reporting action is unavailable, there is **no verified private contact address published by this policy**. Maintainers should enable GitHub Private Vulnerability Reporting (repository Settings → Security / Code security settings) or publish a trustworthy private disclosure channel before requesting sensitive vulnerability details.
+1. Prefer GitHub's **Report a vulnerability** workflow under [Security → Advisories](https://github.com/Ryzova/Ryzova-Kernel/security/advisories), **if private vulnerability reporting has been enabled by the repository owner**.
+2. If the private-reporting action is unavailable, there is **no verified private contact address published by this policy**. **Phase 0 owner action:** enable GitHub Private Vulnerability Reporting (repository Settings → Security / Code security settings) and publish a verified private disclosure address here before public release.
 3. Do not disclose a sensitive proof of concept publicly just to obtain an acknowledgement. If disclosure cannot be made privately here, use an appropriate upstream or coordinated disclosure route where relevant.
 
 The reporting route should be checked on GitHub before sending sensitive details; this document does not claim that private reporting is currently enabled.

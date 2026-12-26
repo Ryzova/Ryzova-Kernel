@@ -351,6 +351,30 @@ def check_stream(lib, arch, image):
     return results
 
 
+def check_dyld(lib, arch, reference, receipt):
+    import compact_macos_m14_dyld as dyld
+
+    class Library(C.Structure):
+        _fields_ = [('bytes', C.c_char_p), ('size', C.c_uint)]
+
+    exe, obj = dyld.verify(arch, reference, receipt)
+    library = Library(obj, len(obj))
+    argv = (C.c_char_p*1)(b'probe')
+    lib.mac14_run.argtypes = lib.mac8_run.argtypes[:-3]+[
+        C.POINTER(Library), C.c_uint, C.POINTER(C.c_char_p), C.POINTER(Stop)]
+    arena = C.create_string_buffer(ARENA)
+    for _ in range(2):
+        stop = Stop()
+        error = C.c_char_p()
+        status = lib.mac14_run(exe, len(exe), arena, ARENA, GUARD, 1, argv, 16777216,
+                               C.byref(library), 1, C.byref(error), C.byref(stop))
+        if (status, stop.exit_code, bytes(stop.stdout_data[:stop.stdout_bytes]),
+                stop.stderr_bytes, error.value)!=(2, 0, dyld.OUTPUT, 0, None):
+            raise ValueError(f'{arch}: dyld failed status={status} error={error.value} '
+                             f'pc={stop.last_pc:#x} import={stop.name} steps={stop.steps}')
+    return dict(**receipt, steps=stop.steps, arena_replays=2)
+
+
 def check_probe(lib, arch, reference, key):
     name, _, _, payload = PROBES[key]
     image = (reference/name).read_bytes()
@@ -485,6 +509,9 @@ def main():
         report[arch]['launcher'] = check_launcher(lib, arch, image)
         report[arch]['stdin'] = check_stdin(lib, arch, image)
         report[arch]['stream'] = check_stream(lib, arch, image)
+        if 'dyld_probe' in receipt:
+            report[arch]['dyld'] = check_dyld(lib, arch, reference, receipt['dyld_probe'])
+            print(f'{arch}: matched two Darwin executable and dylib launches.')
         # Historical references only have the earlier probes. The current
         # admission audit and native verifier independently require all current probes.
         for key, field in [('fd_probe', 'descriptors'), ('event_probe', 'events'),

@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Original fixed-base PE images exercising the private demand linker."""
+import struct
+from pathlib import Path
+
+from compact_windows_w2 import pe, PREFERRED
+
+VIRTUAL = 240087040  # W13 pinned desktop image SizeOfImage
+IMPORTS = 537        # W13 ordinary import slots
+OPT = 0x98
+DATA = 0x2000
+IAT = 0x3000
+RAW = 1024
+
+
+def call(code, slot):
+    code.extend(b'\xff\x15' + struct.pack('<i', IAT + 8*slot - (0x1000 + len(code) + 6)))
+
+
+def image(base, name=None, dep=None, imports=1, exports=1, pressure=False):
+    code = bytearray()
+    data = bytearray(IAT-DATA)
+    directories = {}
+
+    def alloc(payload, align=1):
+        data.extend(bytes(-len(data) % align))
+        rva = DATA + len(data)
+        data.extend(payload)
+        return rva
+
+    if dep:
+        directories[1] = (DATA, 40)
+        directories[12] = (IAT, (imports+1)*8)
+        data[160:161+len(dep)] = dep.upper().encode() + b'\0'
+        first = alloc(bytes(8*(imports+1)))
+        lookup = alloc(bytes(8*(imports+1)))
+        struct.pack_into('<5I', data, 0, lookup, 0, 0, DATA+160, first)
+        for i in range(imports):
+            # The last client slot is an ordinal, the others are import-by-name.
+            value = (1 << 63 | (i+1) if i and i == imports-1
+                     else alloc(b'\0\0' + f'func{i:04d}'.encode() + b'\0', 2))
+            for table in first, lookup:
+                struct.pack_into('<Q', data, table-DATA+8*i, value)
+        code.extend(bytes.fromhex('4883ec28'))
+        call(code, 0)
+        if pressure:
+            # Check the nested call. Displace both the clean IAT and library
+            # text by reading 2048 fresh pages, then execute the call again.
+            code.extend(bytes.fromhex('83f82a 7401 cc b900080000 48ba'))
+            code.extend(struct.pack('<Q', base+(1 << 20)))
+            code.extend(bytes.fromhex('8b02 4881c200100100 ffc9 75f3'))
+            call(code, 0)
+            code.extend(bytes.fromhex('83f82a 7401 cc'))
+            call(code, imports-1)
+        code.extend(bytes.fromhex('4883c428'))
+        code.extend(bytes.fromhex('83c001' if name else '83e82a'))
+    else:
+        code.extend(bytes.fromhex('b829000000'))
+    code.append(0xc3)
+    if name:
+        directories[0] = (DATA+64, 40)
+        data[128:129+len(name)] = name.encode() + b'\0'
+        funcs = alloc(struct.pack('<I', 0x1000)*exports, 4)
+        names = [alloc(f'func{i:04d}'.encode()+b'\0') for i in range(exports)]
+        pointers = alloc(struct.pack(f'<{exports}I', *names), 4)
+        ordinals = alloc(struct.pack(f'<{exports}H', *range(exports)), 2)
+        struct.pack_into('<7I', data, 64+12, DATA+128, 1, exports, exports,
+                         funcs, pointers, ordinals)
+    result = bytearray(pe(code, data))
+    if name:
+        struct.pack_into('<H', result, 0x96, 0x2022)
+        struct.pack_into('<I', result, OPT+16, 0)
+    struct.pack_into('<Q', result, OPT+24, base)
+    struct.pack_into('<I', result, OPT+56, VIRTUAL)
+    struct.pack_into('<I', result, 0x188+40+8, VIRTUAL-DATA)
+    struct.pack_into('<I', result, 0x188+40+36, 0x40000040)
+    for i, bounds in directories.items():
+        struct.pack_into('<II', result, OPT+112+8*i, *bounds)
+    return result
+
+
+def images(folder, pressure=True):
+    (folder/'client.exe').write_bytes(image(PREFERRED, dep='bridge.dll',
+                                             imports=IMPORTS, pressure=pressure))
+    (folder/'bridge.dll').write_bytes(image(0x180000000, 'bridge.dll', 'leaf.dll',
+                                              exports=IMPORTS))
+    (folder/'leaf.dll').write_bytes(image(0x1c0000000, 'leaf.dll'))
+
+
+def gnu_images(folder):
+    """Exercise actual GNU PE tables without rewriting any linker output."""
+    import subprocess
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        def run(*args, source=None):
+            subprocess.run(args, cwd=tmp, check=True, text=True, input=source)
+
+        run('cc', '-x', 'assembler', '-c', '-', '-o', 'lib.o',
+            source='.global answer\nanswer: mov $42,%eax\nret\n')
+        run('cc', '-x', 'assembler', '-c', '-', '-o', 'main.o',
+            source='.global start\nstart: sub $40,%rsp\ncall *__imp_answer(%rip)\n'
+                   'add $40,%rsp\nsub $42,%eax\nret\n')
+        linker = ['ld', '-mi386pep', '--disable-reloc-section', '--disable-dynamicbase',
+                  '--no-insert-timestamp', '--subsystem', 'console']
+        run(*linker, '--image-base', '0x180000000', '--dll', '--export-all-symbols',
+            '--out-implib', 'answer.a', '-e', '0', '-o', 'answer.dll', 'lib.o')
+        run(*linker, '--image-base', '0x400000', '-e', 'start', '-o', 'linked.exe',
+            'main.o', 'answer.a')
+        for name in ('answer.dll', 'linked.exe'):
+            (folder/name).write_bytes((Path(tmp)/name).read_bytes())

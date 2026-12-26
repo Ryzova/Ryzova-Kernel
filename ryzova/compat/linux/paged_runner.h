@@ -227,6 +227,15 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
             group.mtforks,group.deaths,group.walks,group.ownerwakes,group.requeues,
             group.wakeops,group.sweeps,group.relieved);
     }
+    if(group.sched_changes || group.pi_locks || group.pi_waits || group.batches || group.resizes || group.populated){
+#ifdef RYZ_PLAN9
+        fprint(2,"L12_SCHED policies=%ud boosted=%ud pi_locks=%ud pi_waits=%ud handoffs=%ud batches=%ud parallel_steps=%ud moves=%ud resizes=%ud populated=%ud\n",
+#else
+        fprintf(stderr,"L12_SCHED policies=%u boosted=%u pi_locks=%u pi_waits=%u handoffs=%u batches=%u parallel_steps=%u moves=%u resizes=%u populated=%u\n",
+#endif
+            group.sched_changes,group.boosted,group.pi_locks,group.pi_waits,group.handoffs,
+            group.batches,group.parallel_steps,group.moves,group.resizes,group.populated);
+    }
     if(group.live || group.pins || group.objects || pool.live || pool.packed || status!=RYZ_VM_OK || !result.exited)return 65;
     return result.exit_status;
 }

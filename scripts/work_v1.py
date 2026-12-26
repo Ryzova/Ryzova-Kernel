@@ -8,6 +8,7 @@ from pathlib import Path
 from work_pages import build as build_paged
 from phase9_process import FLAGS as LINUX_FLAGS
 from core_demand import guest_images
+from core_link import images as link_images, gnu_images
 from core_engine import images as engine_images
 from work_gui import INITIAL
 from compact_windows_w2 import pe
@@ -35,11 +36,13 @@ def integration_checks(files, url, out):
         fixture = f'tos1_t{level}_guest.rc'
         (files / fixture).write_bytes((Path('tests') / fixture).read_bytes())
     guest_images(files)
+    link_images(files)
+    gnu_images(files)
     engine_images(files)
     subprocess.run(['cc', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
                     'tests/fixtures/core_process.S', '-o', files / 'k4-io'], check=True)
     (files / 'k4.rc').write_bytes(Path('tests/tos1_k4_guest.rc').read_bytes())
-    for level in (5, 6):
+    for level in (5, 6, 7):
         (files / f'k{level}.rc').write_bytes(Path(f'tests/tos1_k{level}_guest.rc').read_bytes())
     for name, fixture in [('fork7', 'l7_fork'), ('memory8', 'l8_memory'),
                           ('ipc9', 'l9_ipc'), ('vm10', 'l10_vm'), ('sync11', 'l11_sync')]:
@@ -111,6 +114,16 @@ def integration_script(url):
         '    if(~ $app k3-elf) grep -s WORK_TAGS_OK result || exit k3tags',
         '}',
         'ryz open /tmp/built-linux recovered >result && cmp expected result && echo K3_DEMAND_OK || exit k3recovery',
+        f'for(app in client.exe bridge.dll leaf.dll linked.exe answer.dll) hget {url}/$app >$app || exit k9get',
+        'if(ryz plan --demand 1 --dll bridge.dll client.exe >[2]error) exit k9grant',
+        "grep -s 'unsupported private PE dependency graph' error || exit k9reason",
+        'ryz open --demand 1 --dll answer.dll linked.exe >[2]receipt || exit k9gnu',
+        "grep 'K9_LINK libs=1 imports=1 ' receipt && grep -s 'remaining=0 steps=7 code=0' receipt || exit k9result",
+        'ryz plan --memory 1 --demand 1 --dll bridge.dll --dll leaf.dll client.exe >plan || exit k9plan',
+        "grep 'mode=demand-linked' plan && grep -s 'libs=2' plan || exit k9mode",
+        'ryz open --memory 1 --demand 1 --dll leaf.dll --dll bridge.dll client.exe >[2]receipt || exit k9run',
+        "grep 'K9_LINK libs=2 imports=538 ' receipt && grep -s 'iat_fills=[4-9]' receipt || exit k9link",
+        "grep 'charged_peak=256 ' receipt && grep -s 'remaining=0' receipt && echo K9_LINK_OK || exit k9usage",
         f'hget {url}/k4-io >k4-io && hget {url}/k4.rc >k4.rc && . ./k4.rc || exit k4',
         'for(app in k5-elf k5-win k5-mac k5-pe k5-mach k5-fault){',
         f'    hget {url}/$app >$app || exit k5get',
@@ -129,11 +142,12 @@ def integration_script(url):
         'echo K5_PAGING_OK',
         'if(ryz open k5-fault >result >[2]receipt) exit k5fault',
         "grep -s 'unsupported-opcode' receipt && ryz open k5-win && echo K5_RETURN_OK || exit k5recovery",
-        'for(app in fork7 memory8 ipc9 channel9 vm10 threads10 sync11 team11 k5.rc k6.rc){',
+        'for(app in fork7 memory8 ipc9 channel9 vm10 threads10 sync11 team11 k5.rc k6.rc k7.rc){',
         f'    hget {url}/$app >$app || exit k5fixture',
         '}',
         '. ./k5.rc || exit k5team',
         '. ./k6.rc || exit k6team',
+        '. ./k7.rc || exit k7team',
         '} || exit integration',
     ]
 

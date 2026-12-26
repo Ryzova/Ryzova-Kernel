@@ -1,0 +1,16 @@
+{
+  "schema": "ryzova-compact-macos-m16/v1",
+  "status": "PASS",
+  "tests_passed": 5,
+  "tests_total": 5,
+  "asan_ubsan": "clean",
+  "timeline_span_gib": 120,
+  "slab_size_kib": 64,
+  "ram_cap_kib": 1024,
+  "peak_slabs": 16,
+  "seq_playback_hits": 62,
+  "seq_prefetches": 64,
+  "corruption_rejected": true,
+  "quota_enforced": true,
+  "physical_nvme_4k_qualified": false
+}

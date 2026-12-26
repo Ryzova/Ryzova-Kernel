@@ -5,7 +5,7 @@
   "native_checkout_commit": "85e2498c980e569925a2f6fced8c19f146eee41b",
   "workflow_run": 40833012739,
   "job": 123311284752,
-  "workflow_url": "https://github.com/RyzovaTech/Ryzova-Kernal/actions/runs/40833012739",
+  "workflow_url": "https://github.com/Ryzova/Ryzova-Kernel/actions/runs/40833012739",
   "latest_workflows": 31,
   "all_workflows_passed": true,
   "native_socket_gate_passed": true,

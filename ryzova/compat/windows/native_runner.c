@@ -32,6 +32,7 @@ static void reportadmission(const unsigned char *file,size_t size,int status) {
     if(machine!=0x8664)sysfatal("unsupported PE machine 0x%ux: expected AMD64",machine);
     sysfatal("Windows PE admission: %s",cw_status_name(status));
 }
+int cw_scale(int,char **);
 void main(int argc,char **argv) {
     CwMachine *m;CwServices *s;CwLaunch *launch;CwFileNamespace *ns=nil;CwFileNative *provider=nil;
     CwDirectoryGrant grant;CwPlan plan;CwInput input;unsigned char *arena,*heap;size_t owned;
@@ -52,9 +53,18 @@ void main(int argc,char **argv) {
     uint32_t budget=CW_MAX_STEPS,rights=31,apis=CW_LEGACY_APIS,api_hi=0,api_words[CW_API_WORDS-1]={0},profile=0,heap_limit,word,committed=0;int imagearg,useargv=0,stdio=0,status,syncfd=-1,randomfd=-1,i=1;char *root=nil,*syncpath=nil,*end,*command="flex.exe --w3-test two words",capability[512];
     char *names[CW_ENV_COUNT],*values[CW_ENV_COUNT],*p;
     unsigned int envc=0,j;
+    if(argc>3 && !strcmp(argv[1],"-G") && !strcmp(argv[2],"-scale")){
+        cw_present=ryzdisplay;
+        i=2;
+    }
+    if(argc>i && !strcmp(argv[i],"-scale")){
+        if(rfork(RFNAMEG|RFENVG)<0)sysfatal("private namespace: %r");
+        if(cw_scale(argc-i-1,argv+i+1))exits("Windows scale");
+        exits(nil);
+    }
     if(argc>=2 && !strcmp(argv[1],"--demand")){
-        if(argc!=4)sysfatal("expected --demand MIB IMAGE");
-        if(dm_run(0,argv[2],argv[3]))exits("demand");
+        if(argc<4)sysfatal("expected --demand MIB [--dll PATH ...] IMAGE");
+        if(dm_run(0,argc-2,argv+2))exits("demand");
         exits(nil);
     }
     if(argc>2 && !strcmp(argv[1],"-G")){cw_present=ryzdisplay;i++;}

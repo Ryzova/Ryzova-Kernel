@@ -1,0 +1,16 @@
+{
+  "schema": "ryzova-compact-windows-w17/v1",
+  "status": "PASS",
+  "tests_passed": 4,
+  "tests_total": 4,
+  "asan_ubsan": "clean",
+  "threads_verified": 4,
+  "cs_counter_total": 200000,
+  "event_timeout_verified": true,
+  "handle_attenuation_verified": true,
+  "cross_pid_forgery_blocked": true,
+  "shm_ipc_bytes": 65536,
+  "renderer_child_exit": 0,
+  "shm_checksum": "0x8d3f2d41d7a82325",
+  "electron_multi_proc_qualified": false
+}

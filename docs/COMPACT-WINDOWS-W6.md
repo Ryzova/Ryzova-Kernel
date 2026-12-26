@@ -7,7 +7,7 @@ W1-W5 hosted comparisons continue as regressions.
 
 ## Verified result
 
-[CI run 41266387859](https://github.com/RyzovaTech/Ryzova-Kernal/actions/runs/41266387859)
+[CI run 41266387859](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/41266387859)
 passed all three jobs: 115 hosted regressions, Windows reference builds/results,
 and 19 native QEMU cases. The tested branch head is
 `f4ac8d6de71b973280c6bdd8ed1d931fc1242309`; GitHub's tested PR merge commit is
@@ -109,7 +109,7 @@ provides no such hardware evidence. The branch remains reviewable without merge.
 
 ## Hard-cut scope: boot filesystem versus dedicated acknowledged disk
 
-The native QEMU run [41287084806](https://github.com/RyzovaTech/Ryzova-Kernal/actions/runs/41287084806)
+The native QEMU run [41287084806](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/41287084806)
 completed the source-built Windows W4 PE with two nonce-acknowledged
 \`cw-hjfs\` barriers, then SIGKILLed QEMU. A fresh kernel boot recovered
 the exact expected W4 payload SHA-256
@@ -131,7 +131,7 @@ must still pass before native W6's bounded barrier may be qualified.
 
 ## W6 fault-stage executable provenance across unbarriered boot OS reboot
 
-QEMU run [41287959299](https://github.com/RyzovaTech/Ryzova-Kernal/actions/runs/41287959299)
+QEMU run [41287959299](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/41287959299)
 passed real acknowledged flushes, kernel/runtime identity and exact dedicated
 resource-disk payload recovery after SIGKILL. The later injected fault case
 could not start because the test's original MSVC-built `/tmp/cw-file.exe`
@@ -148,7 +148,7 @@ does not claim physical power-loss durability or boot hjfs crash recovery.
 
 ## Bounded native AMD64/QEMU phase — achieved and separately gated
 
-Native qualification run [41288431721](https://github.com/RyzovaTech/Ryzova-Kernal/actions/runs/41288431721) completed
+Native qualification run [41288431721](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/41288431721) completed
 **all six W1–W6 exact-head workflows successfully**, including the W6
 Windows-host reference and hosted regression jobs and native source-built
 Ryzova AMD64 kernel boot. The 22 native cases cover W3 console/API, W4

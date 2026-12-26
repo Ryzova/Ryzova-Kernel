@@ -52,6 +52,9 @@ packed records. Hash indexes, allocator bookkeeping and interpreter state
 are outside the guest payload budget. Host RSS can exceed the requested
 budget.
 
+[K8](TOS1-K8.md) reduces each packed record to 24 bytes on AMD64.
+The original qualification budgets below still run in regression tests.
+
 ## Reproduce on AMD64 Linux
 
 ```sh

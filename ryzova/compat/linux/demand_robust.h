@@ -1,10 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* AMD64 non-PI robust lists. All links are untrusted guest addresses. */
+/* AMD64 robust lists. All links are untrusted guest addresses. */
 #ifndef RYZ_LINUX_DEMAND_ROBUST_H
 #define RYZ_LINUX_DEMAND_ROBUST_H
-#define DM_WAITERS UINT32_C(0x80000000)
-#define DM_DIED UINT32_C(0x40000000)
-#define DM_OWNER UINT32_C(0x3fffffff)
 
 static int64_t
 dm_robust_call(DmTask *t,const RyzLinuxRegs *r)
@@ -32,7 +29,7 @@ dm_robust_call(DmTask *t,const RyzLinuxRegs *r)
 }
 
 static int
-dm_owner_died(DmTask *t,uint64_t node,uint64_t offset,int pending)
+dm_owner_died(DmTask *t,uint64_t node,uint64_t offset,int pending,int pi)
 {
     uint64_t word=node+offset;
     unsigned value;
@@ -45,6 +42,7 @@ dm_owner_died(DmTask *t,uint64_t node,uint64_t offset,int pending)
         t->group->deaths++;
         if(!(value&DM_WAITERS))return 1;
     }else if(!pending || (value&DM_OWNER))return 1;
+    if(pi)return 1;
     key=dm_key(t,&word,0);
     t->group->ownerwakes+=dm_wake(t->group,key,word,~0U,1);
     return 1;
@@ -58,6 +56,7 @@ dm_robust_exit(DmTask *t)
     RyzVmResult *result=t->cpu.result;
     uint64_t head=t->robust,h[3],node,next;
     unsigned n;
+    dm_pi_exit(t);
     t->robust=0;
     if(!head || !dm_transfer(t,head,(unsigned char *)h,sizeof h,PgR))return;
     for(n=0;n<2048;n++){
@@ -67,10 +66,10 @@ dm_robust_exit(DmTask *t)
         result->executed_steps++;
         t->group->walks++;
         if(!dm_transfer(t,node,(unsigned char *)&next,8,PgR))break;
-        if(!(h[0]&1) && node!=(h[2]&~UINT64_C(1)) &&
-           !dm_owner_died(t,node,h[1],0))break;
+        if(node!=(h[2]&~UINT64_C(1)) &&
+           !dm_owner_died(t,node,h[1],0,h[0]&1))break;
         h[0]=next;
     }
-    if(h[2] && !(h[2]&1))dm_owner_died(t,h[2],h[1],1);
+    if(h[2])dm_owner_died(t,h[2]&~UINT64_C(1),h[1],1,h[2]&1);
 }
 #endif

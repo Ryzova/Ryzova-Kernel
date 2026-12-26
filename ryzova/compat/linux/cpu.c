@@ -576,6 +576,38 @@ static void guest_cpuid(Cpu *c)
 #include "../../../sys/include/ryzexec.h"
 #endif
 
+/* Workers see a copy of resident executable bytes. A memory access,
+ * syscall, clock read or unsupported instruction stops before retirement. */
+unsigned
+ryz_cpu_burst(RyzBurst *b,unsigned budget)
+{
+#ifdef RYZ_K5_SCALAR
+    (void)b;
+    (void)budget;
+    return 0;
+#else
+    Cpu local;
+    unsigned done=0,n;
+    uint64_t off;
+    if(b->span>sizeof b->code)return 0;
+    memset(&local,0,sizeof local);
+    memcpy(local.r,b->r,sizeof b->r);
+    local.ip=b->ip;
+    local.flags=b->flags;
+    while(done<budget){
+        off=local.ip-b->base;
+        if(off>=b->span)break;
+        n=k5execute(&local,b->code+off,b->span-(unsigned)off,budget-done,&b->last);
+        if(!n)break;
+        done+=n;
+    }
+    memcpy(b->r,local.r,sizeof b->r);
+    b->ip=local.ip;
+    b->flags=local.flags;
+    return done;
+#endif
+}
+
 static int step(Cpu *c,unsigned *counted)
 {
     unsigned int op, op2=0, n, reg=0, group=0, size, type, count;

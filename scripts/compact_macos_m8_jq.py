@@ -11,6 +11,8 @@ import subprocess
 import tempfile
 from urllib.request import urlopen
 
+import compact_macos_m14_dyld as dyld
+
 from compact_c1_jq_contract import INPUT, INPUT_NAME, QUERY_ARGS, QUERY_STDOUT, RELEASE, VERSION_STDOUT
 TARGETS = {
     'x86_64': ('jq-macos-amd64', 855272, 'e80dbe0d2a2597e3c11c404f03337b981d74b4a8504b70586c354b7697a7c27f', 0x01000007, '--dynamic'),
@@ -182,6 +184,7 @@ def capture(arch, out):
               source_commit=source_head(), architecture=arch, platform=platform.platform(),
               sha256=digest, input_sha256=sha256(INPUT), cases=cases, inventory_sha256=hashes,
               stdin_cases=streams, stream_cases=live,
+              dyld_probe=dyld.capture(arch, out),
               **{key: capture_probe(arch, out, key) for key in PROBES},
               **plist_hashes))
 
@@ -194,6 +197,7 @@ def audit(references, runner, out, limits):
         binary = directory/name
         verified_image(arch, binary.read_bytes())
         receipt = json.loads((directory/'reference.json').read_text())
+        dyld.verify(arch, directory, receipt['dyld_probe'])
         for key, (probe_name, _, _, _) in PROBES.items():
             verify_probe(arch, key, (directory/probe_name).read_bytes(), receipt[key])
         inventory = {key: (directory/f'{key}.txt').read_bytes() for key in TOOLS}

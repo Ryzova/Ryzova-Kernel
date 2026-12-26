@@ -38,8 +38,8 @@ dm_trim(PgSpace *s,uint64_t size)
         if(p->address==page)memset(p->frame->data+off,0,PgSize-off);
     if(!s->packed)return;
     for(q=s->packed[pg_bucket(s,page,s->packed_buckets)];q;q=q->next)
-        if(q->address==page)for(i=0;i<sizeof q->data;i++)
-            if(q->offset+i>=off)q->data[i]=0;
+        if(pg_packed_page(q)==page)for(i=0;i<sizeof q->data;i++)
+            if(q->location+i>=size)q->data[i]=0;
 }
 
 static int64_t

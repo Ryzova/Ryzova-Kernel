@@ -1,0 +1,17 @@
+{
+  "schema": "ryzova-compact-windows-w18/v1",
+  "status": "PASS",
+  "tests_passed": 5,
+  "tests_total": 5,
+  "asan_ubsan": "clean",
+  "resolution": "1280x720",
+  "full_frame_bytes": 3686400,
+  "partial_damage_bytes": 576,
+  "messages_dispatched": 4,
+  "unicode_wm_char_verified": true,
+  "display_cap_enforced": true,
+  "queue_overflow_guarded": true,
+  "fb_checksum": "0x2674946f7e75c065",
+  "gpu_hw_accel_qualified": false,
+  "win32_gui_apps_qualified": false
+}

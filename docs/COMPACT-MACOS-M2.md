@@ -1,7 +1,7 @@
 # Compact macOS M2
 
 The M2 launch command accepts the exact project-owned x86-64 executable from
-[M1's macOS 15.7.9 reference job](https://github.com/RyzovaTech/Ryzova-Kernal/actions/runs/41956142576/artifacts/13383002795).
+[M1's macOS 15.7.9 reference job](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/41956142576/artifacts/13383002795).
 Its source is `tests/fixtures/macos_m1_reference.c`. The checked-in fixture
 retains the original bytes and the launcher gates admission by the whole-file
 SHA-256. A rebuild requires independent qualification and a profile update.

@@ -69,6 +69,25 @@ h2recv(int fd, unsigned char *data, int n)
 
 #include "isolate9.h"
 
+#ifdef H9_RUNTIME
+/* A watch timeout is a polling tick. EOF ends the foreground command. */
+int
+h9input(char *buf, int size)
+{
+	int n, before;
+
+	before = timeouts;
+	alarm(250);
+	n = read(0, buf, size);
+	alarm(0);
+	if(n > 0)
+		return n;
+	if(n < 0 && before != timeouts)
+		return 0;
+	return n == 0 ? -1 : -2;
+}
+#endif
+
 #ifdef H2_QEMU
 /* An alarm must discard even a concurrent successful read. */
 int
@@ -207,8 +226,10 @@ main(int argc, char **argv)
 	if(!atnotify(note, 1) || !h3main(argc, argv) || unaccounted)
 		sysfatal("H3 broker rejected");
 #ifdef H5_RUNTIME
+#ifndef H9_RUNTIME
 	if(timeouts != (argc == 1))
 		sysfatal("unexpected H5 timeout count");
+#endif
 #endif
 	for(i = 0; i < H2Slots; i++)
 		if(children[i].pid)

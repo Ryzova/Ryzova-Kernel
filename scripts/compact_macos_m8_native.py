@@ -13,6 +13,7 @@ import tarfile
 import threading
 
 from compact_macos_m2_native import digest_line
+import compact_macos_m14_dyld as dyld
 from compact_c1_jq_contract import INPUT, INPUT_NAME, QUERY
 from compact_c2_file_contract import CANARY, CANARY_NAME, CANARY_SHA256, CREATED_NAME, MUTATION_OPERATIONS, PARENT_ESCAPE
 from compact_c2_macos_fixture import fixture as mutation_fixture
@@ -304,6 +305,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
             cases_by_arch[arch] = dict(receipt['cases'], disk_read=receipt['file_reference']['cases']['reopen'])
             binaries[arch] = name, digest
     else:
+        dyld_probes = {}
         probes = {key: {} for key in PROBES}
         (output/INPUT_NAME).write_bytes(INPUT)
         (output/CANARY_NAME).write_bytes(CANARY)
@@ -316,6 +318,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
             (output/mutation_name).write_bytes(mutation)
             mutations[arch] = mutation_name, hashlib.sha256(mutation).hexdigest()
             receipt = json.loads((ref/'reference.json').read_text())
+            dyld_probes[arch] = receipt['dyld_probe']
             cases = receipt['cases']
             if (receipt['source_commit'], receipt['sha256'], receipt['architecture'], cases) != (
                     commit, digest, arch, expected_cases()):
@@ -449,6 +452,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
                 bundle_hashes = bundle_checks(commands, markers, output, url, binaries, plists)
                 stdin_hashes = stdin_checks(commands, markers, output, url)
                 stream_hashes = stream_checks(commands, markers, output, url)
+                dyld.guest_checks(commands, markers, output, url, references, dyld_probes)
                 for key in PROBES:
                     probe_checks(commands, markers, output, url, key, probes[key])
                 commands.append(f'if(! test -e /tmp/c2m/{CREATED_NAME}) echo M8_C2_CREATED_ABSENT')
@@ -612,6 +616,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
         receipt['tos1_m4']['executable'] = M4_EXECUTABLE
         receipt['tos1_m5'] = stdin_receipt(run, formats, stdin_hashes)
         receipt['tos1_m6'] = stream_receipt(run, stream_hashes)
+        receipt['tos1_m14'] = dyld.guest_receipt(run, dyld_probes, digest_line)
         for key, (_, _, label, _) in PROBES.items():
             receipt[label.lower()] = probe_receipt(run, key, probes[key])
         input_digest = hashlib.sha256(INPUT).hexdigest()

@@ -64,6 +64,8 @@ dm_thread(DmTask *t,const RyzLinuxRegs *r)
         return -12;
     }
     memset(child,0,sizeof *child);
+    child->policy=t->policy;
+    child->priority=t->priority;
     child->group=g;
     child->owner=leader;
     child->proc=t->proc;
@@ -104,7 +106,7 @@ static int64_t
 dm_clock(DmTask *t,const RyzLinuxRegs *r)
 {
     uint64_t ts[2],now=dm_now(t);
-    if(r->rdi!=1)return -22;
+    if(r->rdi>1)return -22;
     ts[0]=now/DM_SEC;
     ts[1]=now%DM_SEC;
     return dm_transfer(t,r->rsi,(unsigned char *)ts,sizeof ts,PgW)?0:-14;
@@ -129,6 +131,7 @@ dm_unqueue(DmTask *t,int result)
         t->group->pins--;
         t->pin=NULL;
     }
+    t->pi=0;
     t->key=NULL;
     t->deadline=0;
     t->woken=result;
@@ -166,11 +169,13 @@ dm_first(DmGroup *g,void *key,uint64_t word,unsigned mask)
     unsigned i;
     for(i=0;i<DM_TASKS;i++){
         t=g->task[i];
-        if(t && t->key==key && t->word==word && (t->mask&mask) &&
+        if(t && !t->pi && t->key==key && t->word==word && (t->mask&mask) &&
            (!first || t->ticket<first->ticket))first=t;
     }
     return first;
 }
+
+#include "demand_pi.h"
 
 static unsigned
 dm_wake(DmGroup *g,void *key,uint64_t word,unsigned mask,unsigned count)
@@ -204,7 +209,9 @@ dm_wake_op(DmTask *t,const RyzLinuxRegs *r,void *key,uint64_t word,unsigned op)
         kind&=7;
     }else if(arg>=2048)arg-=4096;
     if(cmp>5 || kind>4)return -38;
-    if(!dm_transfer(t,to,(unsigned char *)&old,4,PgR))return -14;
+    second=dm_key(t,&to,op);
+    if(dm_pi_first(t->group,second,to))return -22;
+    if(!dm_transfer(t,r->r8,(unsigned char *)&old,4,PgR))return -14;
     a=(int32_t)old;
     switch(kind){
     case 0:value=arg;break;
@@ -221,8 +228,7 @@ dm_wake_op(DmTask *t,const RyzLinuxRegs *r,void *key,uint64_t word,unsigned op)
     case 4:yes=a>b;break;
     default:yes=a>=b;break;
     }
-    if(!dm_transfer(t,to,(unsigned char *)&value,4,PgW))return -14;
-    second=dm_key(t,&to,op);
+    if(!dm_transfer(t,r->r8,(unsigned char *)&value,4,PgW))return -14;
     t->group->wakeops++;
     done=dm_wake(t->group,key,word,~0U,(unsigned)r->rdx);
     if(yes)done+=dm_wake(t->group,second,to,~0U,(unsigned)r->r10);
@@ -248,7 +254,10 @@ dm_futex(DmTask *t,const RyzLinuxRegs *r,int64_t *answer)
     }
     dm_expire(g,dm_now(t));
     *answer=-95;
-    if(r->rsi!=op || (cmd!=0 && cmd!=1 && !requeue && cmd!=5 && cmd!=9 && cmd!=10))return RYZ_VM_OK;
+    if(r->rsi!=op)return RYZ_VM_OK;
+    if(cmd==6 || cmd==7 || cmd==8 || cmd==13 || cmd==(13|256))
+        return dm_pi_call(t,r,cmd&127,answer);
+    if((cmd!=0 && cmd!=1 && !requeue && cmd!=5 && cmd!=9 && cmd!=10))return RYZ_VM_OK;
     if(cmd==9 || cmd==10)mask=(unsigned)r->r9;
     *answer=-22;
     if(!mask || (word&3) || (requeue && (to&3)))return RYZ_VM_OK;
@@ -259,6 +268,7 @@ dm_futex(DmTask *t,const RyzLinuxRegs *r,int64_t *answer)
     *answer=-14;
     if(!dm_transfer(t,word,NULL,4,PgR))return RYZ_VM_OK;
     key=dm_key(t,&word,op);
+    if(dm_pi_first(g,key,word)){*answer=-22;return RYZ_VM_OK;}
     if(cmd==5){
         *answer=dm_wake_op(t,r,key,word,op);
         return RYZ_VM_OK;
@@ -266,6 +276,7 @@ dm_futex(DmTask *t,const RyzLinuxRegs *r,int64_t *answer)
     if(requeue){
         if(!dm_transfer(t,to,NULL,4,PgR))return RYZ_VM_OK;
         target=dm_key(t,&to,op);
+        if(dm_pi_first(g,target,to)){*answer=-22;return RYZ_VM_OK;}
         /* A process-local destination cannot outlive its address space
          * when a waiter from another process is moved onto it. */
         if(target==dm_mm(t) && target!=key){*answer=-95;return RYZ_VM_OK;}

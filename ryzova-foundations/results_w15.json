@@ -1,0 +1,23 @@
+{
+  "schema": "ryzova-compact-windows-w15/v1",
+  "status": "PASS",
+  "tests_passed": 6,
+  "tests_total": 6,
+  "asan_ubsan": "clean",
+  "virtual_span_gib": 100,
+  "resident_ram_cap_kib": 256,
+  "sparse_record_bytes": 24,
+  "dense_pages_verified": 512,
+  "dense_working_set_kib": 2048,
+  "peak_frames": 64,
+  "sparse_packs": 7,
+  "sparse_restores": 7,
+  "swap_spills": 903,
+  "swap_restores": 448,
+  "swap_raw_bytes": 3698688,
+  "swap_stored_bytes": 1564447,
+  "compression_ratio": 2.36,
+  "corruption_rejected": true,
+  "quota_enforced": true,
+  "physical_nvme_qualified": false
+}

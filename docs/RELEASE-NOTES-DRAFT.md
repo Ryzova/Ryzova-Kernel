@@ -9,7 +9,7 @@ Status: **NOT RELEASED**. This template must not be presented as an official rel
 - `#Z` is read-only; 9P ramfs read/write, 9fat mount/read, /proc, /net, namespace bind and VirtIO HTTP traffic passed functional smoke tests.
 - Guest compiled file SHA256, guest bootfile SHA256 and independent host-extracted SHA256 matched.
 
-Evidence: https://github.com/RyzovaTech/Ryzova-Kernal/actions/runs/38708363099
+Evidence: https://github.com/Ryzova/Ryzova-Kernel/actions/runs/38708363099
 
 ## Values to fill and review before release
 

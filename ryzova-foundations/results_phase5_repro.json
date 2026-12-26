@@ -1,0 +1,20 @@
+{
+  "status": "PASS",
+  "reproducible_bit_for_bit": true,
+  "objects_checked": 3,
+  "build_a_sha256": {
+    "ryzgrant.o": "822484756b595c13fe4d195417ae43bfec3e921c5f26df111cceb63d86bdb011",
+    "ryzabi.o": "dca94b26c2691aefbd401bf66cf050754544f08c98b5b6a27d5f14ae7a79054e",
+    "ryzexec_k5.o": "7eb1ac6f04e91acae53cddfea5b17db0793dcde6a1eccc563000b140c45b2da3"
+  },
+  "build_b_sha256": {
+    "ryzgrant.o": "822484756b595c13fe4d195417ae43bfec3e921c5f26df111cceb63d86bdb011",
+    "ryzabi.o": "dca94b26c2691aefbd401bf66cf050754544f08c98b5b6a27d5f14ae7a79054e",
+    "ryzexec_k5.o": "7eb1ac6f04e91acae53cddfea5b17db0793dcde6a1eccc563000b140c45b2da3"
+  },
+  "matches": {
+    "ryzgrant.o": true,
+    "ryzabi.o": true,
+    "ryzexec_k5.o": true
+  }
+}
