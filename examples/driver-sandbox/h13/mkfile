@@ -4,7 +4,9 @@
 H13=../h13
 H13FLAGS=$H12FLAGS -DH13_RUNTIME
 H13HEADERS=$H13/h13.h $H12HEADERS
-H13USB=h13main.$O h13watch.$O h13read.$O h13broker.$O h13names.$O h12framework.$O h12status.$O h9native.$O h11storage.$O h11capacity.$O h11decode.$O h11usb.$O h11control.$O h9port.$O h9broker.$O h8config.$O h7session.$O h6class.$O qemumouse.$O dev.$O dump.$O parse.$O
+H13FILES=h13main.$O h13watch.$O h13read.$O h13broker.$O h13names.$O
+H13COMMON=h12status.$O h9native.$O h11storage.$O h11capacity.$O h11decode.$O h11usb.$O h11control.$O h9port.$O h9broker.$O h8config.$O h7session.$O h6class.$O qemumouse.$O dev.$O dump.$O parse.$O
+H13USB=$H13FILES h12framework.$O $H13COMMON
 
 h13main.$O: native.c $H13HEADERS
 	$CC $H13FLAGS -DH2_QEMU -o $target native.c

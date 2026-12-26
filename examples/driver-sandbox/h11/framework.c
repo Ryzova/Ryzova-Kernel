@@ -13,6 +13,10 @@
 #include "../h12/h12.h"
 #endif
 
+#ifdef H15_RUNTIME
+#include "../h15/h15.h"
+#endif
+
 static int
 hidprobe(H11Probe *p, H11Match *m)
 {
@@ -72,6 +76,10 @@ h3main(int argc, char **argv)
 	H11Match m;
 	int scan, id, ok;
 
+#ifdef H15_RUNTIME
+	if(argc > 1 && (!strcmp(argv[1], "list") || !strcmp(argv[1], "find") || !strcmp(argv[1], "select")))
+		return h15command(argc, argv);
+#endif
 #ifdef H12_RUNTIME
 	if(argc > 1 && !strcmp(argv[1], "watch"))
 		return h12watch(argc, argv);
