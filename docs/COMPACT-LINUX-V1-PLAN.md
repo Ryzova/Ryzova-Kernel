@@ -16,7 +16,7 @@ New CLX phase numbers are distinct from historical Phase 9.1–9.16 PR numbering
 - All sixteen PR heads #60–#75 occur in that reference history, 48 commits ahead
   of main. They are drafts targeting main; no automatic merge is authorized.
 - Reference CI: 31 successful workflows, 109 Phase 9 plus 63 Phase 5 methods.
-  Its source-built native run is [41000789638](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/41000789638).
+  Its source-built native run is [41000789638](https://github.com/RyzovaTech/Ryzova-Kernel/actions/runs/41000789638).
   This is bounded-runtime evidence, not proof of the V1 application targets.
 - [Audit snapshot](validation/compact-linux-v1-phase1-audit.json) records every
   PR head and observed workflow. Green CI does not establish branch-protection

@@ -10,8 +10,8 @@ extern "C" {
 #endif
 
 /* W14 raises structural limits from W13's 4 MiB / 256-slot / 4-DLL ceilings
- * to bounded streaming admission supporting 128 GiB+ virtual images. */
-#define RYZ_W14_DEFAULT_MAX_VIRTUAL_IMAGE  (128ULL * 1024ULL * 1024ULL * 1024ULL)
+ * to bounded streaming admission for PE32+ (32-bit SizeOfImage). */
+#define RYZ_W14_DEFAULT_MAX_VIRTUAL_IMAGE  0xffffffffULL
 #define RYZ_W14_MAX_SECTIONS               96U
 #define RYZ_W14_MAX_IMPORT_MODULES         256U
 #define RYZ_W14_MAX_IMPORT_SLOTS           16384U
@@ -19,7 +19,7 @@ extern "C" {
 #define RYZ_W14_MAX_DELAY_SLOTS            16384U
 #define RYZ_W14_MAX_RELOC_BLOCKS           65536U
 #define RYZ_W14_MAX_PDATA_ENTRIES          524288U
-#define RYZ_W14_MAX_NAME_LEN               96U
+#define RYZ_W14_MAX_NAME_LEN               256U
 
 /* PE Data Directory indices */
 #define RYZ_PE_DIR_EXPORT      0U

@@ -47,6 +47,7 @@ fn ryz-help {
 		}
 	case inspect deps
 		echo ryz $1 FILE
+		if(~ $1 inspect) echo 'ryz inspect --large FILE (PE or Mach-O metadata only)'
 	case gui
 		echo 'ryz gui IMAGE [ARGS...] (foreground W10 app, Ctrl-Q closes)'
 	case proc
@@ -668,6 +669,7 @@ fn ryz {
 		}
 	case inspect deps
 		if(~ $#* 2) /amd64/bin/ryzwork $1 $2
+		if not if(~ $#* 3 && ~ $1 inspect && ~ $2 --large) /amd64/bin/ryzwork inspect --large $3
 		if not ryz-usage $1
 	case gui
 		if(~ $#* 1) ryz-usage gui

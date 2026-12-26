@@ -5,7 +5,7 @@
   "tests_total": 9,
   "asan_ubsan": "clean",
   "fixture_profile": "w13-shaped-synthetic-pe32plus",
-  "max_virtual_image_gib": 128,
+  "max_size_of_image_bytes": 4294967295,
   "file_size_bytes": 238351680,
   "size_of_image_bytes": 240087040,
   "sections": 15,

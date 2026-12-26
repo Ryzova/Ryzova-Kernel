@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: K10 foundations and large images
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/core-k10.yml'
+      - 'ryzova-foundations/**'
+      - 'sys/src/cmd/ryzwork/**'
+      - 'scripts/core_foundations.py'
+      - 'scripts/core_large.py'
+      - 'docs/evidence/q9/**'
+  pull_request:
+    paths:
+      - '.github/workflows/core-k10.yml'
+      - 'ryzova-foundations/**'
+      - 'sys/src/cmd/ryzwork/**'
+      - 'scripts/core_foundations.py'
+      - 'scripts/core_large.py'
+      - 'docs/evidence/q9/**'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Rebuild host experiments and exercise ryzwork with ASan and UBSan
+        run: python3 -B scripts/core_foundations.py --output "$RUNNER_TEMP/k10"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k10-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/k10/*.json
+          if-no-files-found: error

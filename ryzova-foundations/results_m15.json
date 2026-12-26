@@ -7,7 +7,7 @@
   "arch": "arm64",
   "page_size_bytes": 16384,
   "virtual_span_bytes": 335544320,
-  "metadata_bytes_read": 3848,
+  "metadata_bytes_read": 3872,
   "dylib_total": 50,
   "dylib_strong": 40,
   "dylib_weak": 6,

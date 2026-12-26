@@ -23,8 +23,8 @@ int main(void) {
     const uint64_t SPAN_100_GIB = 100ULL * ONE_GIB;
     const uint32_t FRAME_CAP = 64U; /* 256 KiB resident RAM budget */
 
-    const char *swap_path = "/tmp/ryz_w15_swap.bin";
-    int swap_fd = open(swap_path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+    const char *swap_path = "ryz_w15_swap.bin";
+    int swap_fd = open(swap_path, O_RDWR | O_CREAT | O_EXCL, 0600);
     assert(swap_fd >= 0);
 
     ryz_w15_pager_t *p = ryz_w15_create(SPAN_100_GIB, FRAME_CAP, -1, 0, swap_fd, 0);
@@ -93,7 +93,7 @@ int main(void) {
     ryz_w15_destroy(p);
 
     /* Test 5: Swap corruption detection (fail-closed checksum verification) */
-    int cfd = open("/tmp/ryz_w15_corrupt.bin", O_RDWR | O_CREAT | O_TRUNC, 0600);
+    int cfd = open("ryz_w15_corrupt.bin", O_RDWR | O_CREAT | O_EXCL, 0600);
     assert(cfd >= 0);
     ryz_w15_pager_t *pc = ryz_w15_create(16ULL * ONE_GIB, 2U, -1, 0, cfd, 0);
     assert(pc != NULL);
@@ -109,10 +109,10 @@ int main(void) {
     assert(ryz_w15_read_page(pc, 0, check) == RYZ_W15_ERR_CORRUPT_SWAP);
     ryz_w15_destroy(pc);
     close(cfd);
-    unlink("/tmp/ryz_w15_corrupt.bin");
+    unlink("ryz_w15_corrupt.bin");
 
     /* Test 6: Swap quota enforcement */
-    int qfd = open("/tmp/ryz_w15_quota.bin", O_RDWR | O_CREAT | O_TRUNC, 0600);
+    int qfd = open("ryz_w15_quota.bin", O_RDWR | O_CREAT | O_EXCL, 0600);
     assert(qfd >= 0);
     ryz_w15_pager_t *pq = ryz_w15_create(16ULL * ONE_GIB, 2U, -1, 0, qfd, 512ULL);
     assert(pq != NULL);
@@ -127,7 +127,7 @@ int main(void) {
     assert(quota_hit == 1);
     ryz_w15_destroy(pq);
     close(qfd);
-    unlink("/tmp/ryz_w15_quota.bin");
+    unlink("ryz_w15_quota.bin");
 
     close(swap_fd);
     unlink(swap_path);

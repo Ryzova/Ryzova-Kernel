@@ -174,7 +174,7 @@ class VSCodeAudit(unittest.TestCase):
     def test_guest_receipt_checks_order_diagnostics_and_both_hashes(self):
         runtime = b'1'*64
         image = audit.IMAGE[1].encode()+b'  Code.exe'
-        lines = [runtime+b'  /amd64/bin/compact-windows', image]
+        lines = [runtime+b'  /amd64/bin/compact-windows', image, b'K10_VSCODE_METADATA_OK']
         for tag, (_, reason) in guest.CASES.items():
             lines.extend([reason.encode(), b'W13_'+tag.encode()])
         lines.extend([b'W13_RECOVERED', image, b'W13_DONE'])

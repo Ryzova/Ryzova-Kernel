@@ -87,6 +87,9 @@ static void emit(uint8_t *buf, size_t *pos, const uint8_t *bytes, size_t n) {
  * writes back guest regs & flags, returns cleanly.
  */
 static int wx_jit_compile_loop(wx_jit_block_t *blk, const uint8_t *guest, size_t guest_len, uint64_t epoch) {
+    /* This benchmark emits only the exact fixed loop below. */
+    if (!guest || guest_len != sizeof(LOOP_CODE) || memcmp(guest, LOOP_CODE, guest_len))
+        return -1;
     blk->page_size = 4096;
     blk->page = (uint8_t *)mmap(NULL, blk->page_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (blk->page == MAP_FAILED) return -1;
@@ -221,6 +224,11 @@ int main(void) {
     /* 4. K5 W^X Micro-JIT (native x86-64 RX stub) */
     wx_jit_block_t jblk;
     memset(&jblk, 0, sizeof(jblk));
+    uint8_t changed[sizeof(LOOP_CODE)];
+    memcpy(changed, LOOP_CODE, sizeof(changed));
+    changed[0] ^= 1;
+    assert(wx_jit_compile_loop(&jblk, changed, sizeof(changed), 0) == -1);
+    assert(wx_jit_compile_loop(&jblk, LOOP_CODE, sizeof(LOOP_CODE)-1, 0) == -1);
     uint64_t t_compile = now_ns();
     assert(wx_jit_compile_loop(&jblk, LOOP_CODE, sizeof(LOOP_CODE), 0) == 0);
     double compile_ms = (double)(now_ns() - t_compile) / 1e6;
