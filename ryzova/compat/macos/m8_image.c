@@ -517,7 +517,7 @@ load_profile(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8Image
             bit=1;
             break;
         case Dylib:
-            if(size<24 || (o && libraries>=Mac14Libraries+1))return 0;
+            if(size<24 || (o && libraries>=Mac14Libraries+1+o->objc.enabled))return 0;
             if(load_path(cmd,size,24,"/usr/lib/libSystem.B.dylib")){
                 bit=2;
                 system=++libraries;

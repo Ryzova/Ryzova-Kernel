@@ -429,7 +429,14 @@ service_call(const Mac8Image *plan, unsigned char *arena, unsigned char *stack,
         int handled=dyld_service(plan,thread->space->dyld,arena,stack,name,a0,a1,result);
         if(handled)return handled;
     }
-    if(thread->redirected){
+    /* A linked Objective-C job gets only the three fixed channels. Do not
+     * turn on the descriptor, mapping or pthread profiles via redirection. */
+    if(thread->objc && thread->redirected){
+        if(!strcmp(name,"_read") || !strcmp(name,"_write")){
+            if(a0>2 || (thread->closed&(1U<<(unsigned int)a0)))return fd_fail(arena,result,FdBad);
+            return fd_transfer(plan,arena,stack,thread,out,a0,name[1]=='w',a1,a2,result);
+        }
+    }else if(thread->redirected){
         int handled = 0;
         if(name[1]=='m' || name[1]=='g')
             handled = mm_service(thread->space, arena, name, a0, a1, a2, a3, a4, a5, result);
@@ -2687,7 +2694,8 @@ run_image(const unsigned char *image, unsigned int length, unsigned char *arena,
     if(guard && image_capacity<ServiceExtent)
         return 0;
     if(dyld){
-        if(!guard || cw_present || live || redirected || database || input)return 0;
+        if(!guard || cw_present || live || database ||
+           (input && (!redirected || !dyld->object[0].objc.enabled)))return 0;
         *error=mac14_link(dyld,arena,image_capacity,&plan,resolve_data);
         if(*error)return 0;
         space.dyld=dyld;
@@ -2742,6 +2750,7 @@ run_image(const unsigned char *image, unsigned int length, unsigned char *arena,
         }
         memset(thread.objc,0,sizeof(*thread.objc));
         thread.objc->main_image=&dyld->object[0];
+        thread.objc->link=dyld;
         thread.objc->arena=arena;
         thread.objc->used=OcNames*OcWidth;
         if(!oc_register_image(thread.objc)){
@@ -2779,24 +2788,36 @@ run_image(const unsigned char *image, unsigned int length, unsigned char *arena,
 }
 
 
-int
-mac15_run(const unsigned char *image, unsigned int length, unsigned char *arena,
-          unsigned int capacity, Word guard, unsigned int argc, const char *const *argv,
-          unsigned int budget, const char **error, Mac8Stop *out)
+static int
+linked_run(const unsigned char *image, unsigned int length, unsigned char *arena,
+           unsigned int capacity, Word guard, unsigned int argc, const char *const *argv,
+           unsigned int budget, const Mac14Input *files, unsigned int count,
+           int objc, const unsigned char *input, unsigned int bytes,
+           const char **error, Mac8Stop *out)
 {
     Mac14Link *link;
     int status;
+    unsigned int i;
     if(!error)return 0;
-    *error="objc: no image storage";
+    *error="dyld: invalid library list";
+    if((!count && !objc) || count>Mac14Libraries || (count && !files))return 0;
+    for(i=0;i<count;i++)
+        if(!files[i].bytes || !files[i].size)return 0;
+    *error="dyld: invalid launch";
+    if(!image || !length || (!input && bytes) || bytes>Mac8StdinLimit)return 0;
     link=malloc(sizeof(*link));
-    if(!link)return 0;
+    if(!link){
+        *error="dyld: no link storage";
+        return 0;
+    }
     memset(link,0,sizeof(*link));
+    link->count=count;
     link->object[0].file.bytes=image;
     link->object[0].file.size=length;
-    link->object[0].objc.enabled=1;
-    *error="objc: invalid launch";
+    link->object[0].objc.enabled=objc;
+    for(i=0;i<count;i++)link->object[i+1].file=files[i];
     status=run_image(image,length,arena,capacity,guard,argc,argv,budget,
-                     0,0,0,0,0,0,link,error,out);
+                     0,input,bytes,0,input!=0,0,link,error,out);
     free(link);
     return status;
 }
@@ -2807,27 +2828,28 @@ mac14_run(const unsigned char *image, unsigned int length, unsigned char *arena,
           unsigned int budget, const Mac14Input *files, unsigned int count,
           const char **error, Mac8Stop *out)
 {
-    Mac14Link *link;
-    int status;
-    unsigned int i;
-    if(!error)return 0;
-    *error="dyld: invalid library list";
-    if(!files || !count || count>Mac14Libraries)return 0;
-    link=malloc(sizeof(*link));
-    if(!link){
-        *error="dyld: no link storage";
-        return 0;
-    }
-    memset(link,0,sizeof(*link));
-    link->count=count;
-    link->object[0].file.bytes=image;
-    link->object[0].file.size=length;
-    for(i=0;i<count;i++)link->object[i+1].file=files[i];
-    *error="dyld: invalid launch";
-    status=run_image(image,length,arena,capacity,guard,argc,argv,budget,
-                     0,0,0,0,0,0,link,error,out);
-    free(link);
-    return status;
+    return linked_run(image,length,arena,capacity,guard,argc,argv,budget,
+                      files,count,0,0,0,error,out);
+}
+
+int
+mac15_run(const unsigned char *image, unsigned int length, unsigned char *arena,
+          unsigned int capacity, Word guard, unsigned int argc, const char *const *argv,
+          unsigned int budget, const char **error, Mac8Stop *out)
+{
+    return linked_run(image,length,arena,capacity,guard,argc,argv,budget,
+                      0,0,1,0,0,error,out);
+}
+
+int
+mac19_run(const unsigned char *image, unsigned int length, unsigned char *arena,
+          unsigned int capacity, Word guard, unsigned int argc, const char *const *argv,
+          unsigned int budget, const Mac14Input *files, unsigned int count,
+          const unsigned char *input, unsigned int bytes,
+          const char **error, Mac8Stop *out)
+{
+    return linked_run(image,length,arena,capacity,guard,argc,argv,budget,
+                      files,count,1,input,bytes,error,out);
 }
 
 int

@@ -36,9 +36,9 @@ struct Mac14Object {
     /* Match Mach-O segment indices even when a dylib omits data segments. */
     unsigned int segments, index[Mac8Segments];
     unsigned int dependencies, system, tokens;
-    const char *need[Mac14Libraries+2];
-    unsigned int minimum[Mac14Libraries+2];
-    Mac14Object *provider[Mac14Libraries+2];
+    const char *need[Mac14Libraries+3];
+    unsigned int minimum[Mac14Libraries+3];
+    Mac14Object *provider[Mac14Libraries+3];
     Mac14Symbol symbol[Mac14Exports];
 };
 

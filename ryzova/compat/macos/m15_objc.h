@@ -2,7 +2,7 @@
 /* Terminal-only Objective-C runtime. Metadata and identity are private to
  * this launch. Guest addresses never become native function pointers. */
 enum {
-    OcNames = 320, OcWidth = 128, OcMethods = 128, OcInstances = 128,
+    OcNames = 320, OcWidth = 128, OcMethods = 128, OcCacheSlots = 64, OcInstances = 128,
     OcMaxInstance = 4096, OcStorage = 128*1024,
     OcDynamic = 0x22000, OcMethodHandle = 0x23000, OcDispatch = 6
 };
@@ -21,9 +21,16 @@ struct OcInstance {
     Word address, cls;
     unsigned int size;
 };
+typedef struct OcCacheEntry OcCacheEntry;
+struct OcCacheEntry {
+    Word start;
+    OcMethod *method;
+};
 typedef struct OcRuntime OcRuntime;
 struct OcRuntime {
+    const Mac14Link *link;
     const Mac14Object *main_image;
+    OcCacheEntry cache[OcCacheSlots];
     unsigned char *arena;
     unsigned int names, classes, methods, instances, used;
     char strings[OcNames][OcWidth];
@@ -42,8 +49,19 @@ static int
 oc_code(const OcRuntime *rt, Word imp)
 {
     const Mac14Object *o=rt->main_image;
+    unsigned int i, j;
     int arm=o->plan.cpu==Arm64;
-    return (!arm || !(imp%4)) && oc_in(imp,arm?4:1,MAC8_BASE+o->text,o->text_size);
+    if(arm && imp%4)return 0;
+    if(oc_in(imp,arm?4:1,MAC8_BASE+o->text,o->text_size))return 1;
+    /* A private IMP must be an exact, validated guest function export.
+     * Never admit arbitrary interiors, service tokens or native pointers. */
+    for(i=1;i<=rt->link->count;i++){
+        o=&rt->link->object[i];
+        if(!oc_in(imp,arm?4:1,MAC8_BASE+o->base+o->text,o->text_size))continue;
+        for(j=0;j<o->symbols;j++)
+            if(imp==MAC8_BASE+o->base+o->symbol[j].offset)return 1;
+    }
+    return 0;
 }
 
 /* Read only mapped image data, never the service, heap or stack ranges. */
@@ -133,10 +151,21 @@ static OcMethod *
 oc_find(OcRuntime *rt, Word owner, Word sel, int inherit)
 {
     unsigned int i, depth;
+    OcCacheEntry *slot=0;
+    if(inherit && owner){
+        slot=&rt->cache[((owner>>3)^(sel/OcWidth))%OcCacheSlots];
+        if(slot->start==owner && slot->method && slot->method->sel==sel)
+            return slot->method;
+        slot->start=owner;
+        slot->method=0;
+    }
     for(depth=0;owner && depth<=2*Mac15Classes;depth++){
         for(i=0;i<rt->methods;i++){
             OcMethod *m=&rt->method[i];
-            if(m->owner==owner && m->sel==sel)return m;
+            if(m->owner==owner && m->sel==sel){
+                if(slot)slot->method=m;
+                return m;
+            }
         }
         if(!inherit)break;
         owner=oc_parent(rt,owner);
@@ -173,6 +202,9 @@ oc_add(OcRuntime *rt, Word owner, Word key, Word types, Word imp)
     if(rt->methods==OcMethods || !oc_code(rt,imp) ||
        !oc_signature(oc_string(rt,types),oc_string(rt,key)) ||
        oc_find(rt,owner,key,0))return 0;
+    /* A new override may shadow an entry cached on any descendant.
+     * Replacements mutate the same stable OcMethod and need no flush. */
+    memset(rt->cache,0,sizeof rt->cache);
     m=&rt->method[rt->methods++];
     m->owner=owner; m->sel=key; m->types=types; m->imp=imp;
     return 1;
@@ -206,6 +238,7 @@ oc_method_list(OcRuntime *rt, Word owner, Word list)
         }else{
             name=read_le(p,8); types=read_le(p+8,8); imp=read_le(p+16,8);
         }
+        if(!oc_in(imp,1,MAC8_BASE+rt->main_image->text,rt->main_image->text_size))return 0;
         name=oc_key(rt,name,0);
         types=oc_key(rt,types,0);
         if(!oc_add(rt,owner,name,types,imp))return 0;

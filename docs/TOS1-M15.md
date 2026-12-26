@@ -12,11 +12,12 @@ application runtime are unchanged.
 
 The first command runs in Ryzova. The second uses the hosted test runner.
 Specify a thin Intel or ARM64 Mach-O, a universal file or an application
-bundle that resolves to such a file. The caller supplies argv. This profile
-does not combine with private dylibs, GUI, file grants, redirected stdin,
-live streams or parallel batches. Output uses the existing bounded services
-such as puts. Unsupported calls, including the separate descriptor profile's
-write service, can stop execution.
+bundle that resolves to such a file. The caller supplies argv. The original M15 API runs one image.
+[M19](TOS1-M19.md) extends the terminal launcher with optional private
+dylibs and bounded stdin. GUI, file grants, live streams and parallel
+batches remain separate. Output uses the existing bounded services
+such as puts. Unsupported calls can stop execution. Descriptor reads and writes
+require explicit M19 stdin mode.
 
 ## Execution model
 
@@ -31,8 +32,9 @@ write service, can stop execution.
 * objc_msgSend and objc_msgSendSuper2 transfer to the interpreted method
   with the original return point, self, selector and argument registers.
   The interpreter's instruction budget still applies. Nil sends return zero.
-  Unknown selectors on live receivers stop execution. Lookup walks the
-  class hierarchy on each send so replacement is visible immediately.
+  Unknown selectors on live receivers stop execution. M19 caches lookup by starting class and selector. A new
+  method invalidates inherited hits. Replacement and same-encoding method
+  exchange update stable records so the next send sees the change.
 * Dynamic registration supports objc_allocateClassPair with zero extra
   bytes and objc_registerClassPair. Instances use class_createInstance
   and object_dispose. Disposal clears the bytes and invalidates the handle

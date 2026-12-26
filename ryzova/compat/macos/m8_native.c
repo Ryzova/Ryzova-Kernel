@@ -111,20 +111,22 @@ main(int argc, char **argv)
         at = 2;
         live = !strcmp(argv[1], "--stream");
         objc = !strcmp(argv[1], "--objc");
-        if(objc){
-            if(cw_present)sysfatal("objc requires terminal mode");
-        }
-        else if(live || !strcmp(argv[1], "--stdin")){
+        if(objc && cw_present)sysfatal("objc requires terminal mode");
+        if(live || !strcmp(argv[1], "--stdin")){
             if(cw_present)
                 sysfatal("stdin requires terminal mode");
             redirected = !live;
         }
-        else if(!strcmp(argv[at], "--dylib")){
+        else if(objc || !strcmp(argv[at], "--dylib")){
             while(at<argc && !strcmp(argv[at], "--dylib")){
                 if(cw_present || count>=Mac14Libraries || at+1>=argc)
                     sysfatal("dyld: expected one or two libraries in terminal mode");
                 library[count++] = argv[at+1];
                 at += 2;
+            }
+            if(objc && at<argc && !strcmp(argv[at],"--stdin")){
+                redirected=1;
+                at++;
             }
         }
         else if(argc>=8 && !strcmp(argv[at], "--read-only")){
@@ -151,7 +153,7 @@ main(int argc, char **argv)
         guest_argc = argc-at-2;
         guest_argv = (const char *const *)(argv+at+2);
     }else
-        sysfatal("usage: compact-macos-m8 [--memory MIB] (--stream | --stdin | --objc | --run [--dylib FILE ... | --read-only NAME FILE | --database NAME DIR | --database-journal NAME DIR BARRIER]) MACH-O|BUNDLE.app -- ARGV0 [ARG ...]");
+        sysfatal("usage: compact-macos-m8 [--memory MIB] (--stream | --stdin | --objc [--dylib FILE ...] [--stdin] | --run [--dylib FILE ... | --read-only NAME FILE | --database NAME DIR | --database-journal NAME DIR BARRIER]) MACH-O|BUNDLE.app -- ARGV0 [ARG ...]");
     image = read_file(image_path, &image_bytes, Mac8Limit, 0);
     if(image_bytes<4 || memcmp(image,"\xcf\xfa\xed\xfe",4))
         sysfatal("expected 64-bit little-endian Mach-O");
@@ -213,8 +215,9 @@ main(int argc, char **argv)
         exits(nil);
     }
     if(objc){
-        status = mac15_run(image, image_bytes, arena, Mac8ArenaBytes, guard,
-                           guest_argc, guest_argv, Mac8MaxBudget, &error, &result);
+        status = mac19_run(image, image_bytes, arena, Mac8ArenaBytes, guard,
+                           guest_argc, guest_argv, Mac8MaxBudget, libs, count,
+                           input, input_bytes, &error, &result);
         if(error)
             sysfatal("%s", error);
     }else if(count){

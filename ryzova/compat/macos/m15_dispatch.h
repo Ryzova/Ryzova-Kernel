@@ -79,6 +79,14 @@ oc_message(OcRuntime *rt, const Mac8Image *plan, const unsigned char *stack,
     return OcDispatch;
 }
 
+static OcMethod *
+oc_handle(OcRuntime *rt, Word h)
+{
+    if(h<OcMethodHandle || (h-OcMethodHandle)%16 ||
+       (h-OcMethodHandle)/16>=rt->methods)return 0;
+    return &rt->method[(h-OcMethodHandle)/16];
+}
+
 static int
 oc_call(OcRuntime *rt, const Mac8Image *plan, const unsigned char *stack,
         const char *name, Word *self, Word b, Word d, Word e, Word *result)
@@ -167,11 +175,17 @@ oc_call(OcRuntime *rt, const Mac8Image *plan, const unsigned char *stack,
         if(!strcmp(name,"_class_respondsToSelector"))*result=m!=0;
         else if(m)*result=!strcmp(name,"_class_getMethodImplementation")?
             m->imp:OcMethodHandle+16*(Word)(m-rt->method);
+    }else if(!strcmp(name,"_method_exchangeImplementations")){
+        OcMethod *other=oc_handle(rt,b);
+        m=oc_handle(rt,a);
+        if(!m || !other || m->types!=other->types)return -1;
+        key=m->imp;
+        m->imp=other->imp;
+        other->imp=key;
     }else if(!strcmp(name,"_method_getImplementation") || !strcmp(name,"_method_getName") ||
              !strcmp(name,"_method_getTypeEncoding") || !strcmp(name,"_method_setImplementation")){
-        if(a<OcMethodHandle || (a-OcMethodHandle)%16 ||
-           (a-OcMethodHandle)/16>=rt->methods)return -1;
-        m=&rt->method[(a-OcMethodHandle)/16];
+        m=oc_handle(rt,a);
+        if(!m)return -1;
         if(!strcmp(name,"_method_getName"))*result=m->sel;
         else if(!strcmp(name,"_method_getTypeEncoding"))*result=m->types;
         else{

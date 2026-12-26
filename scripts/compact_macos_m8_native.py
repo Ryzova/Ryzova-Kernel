@@ -15,6 +15,7 @@ import threading
 from compact_macos_m2_native import digest_line
 import compact_macos_m14_dyld as dyld
 import compact_macos_m15_objc as objc
+import compact_macos_m19_check as m19
 from compact_c1_jq_contract import INPUT, INPUT_NAME, QUERY
 from compact_c2_file_contract import CANARY, CANARY_NAME, CANARY_SHA256, CREATED_NAME, MUTATION_OPERATIONS, PARENT_ESCAPE
 from compact_c2_macos_fixture import fixture as mutation_fixture
@@ -457,6 +458,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
                 stream_hashes = stream_checks(commands, markers, output, url)
                 dyld.guest_checks(commands, markers, output, url, references, dyld_probes)
                 objc.guest_checks(commands, markers, output, url, references, objc_probes)
+                m19_hashes = m19.guest_checks(commands, markers, output, url)
                 for key in PROBES:
                     probe_checks(commands, markers, output, url, key, probes[key])
                 commands.append(f'if(! test -e /tmp/c2m/{CREATED_NAME}) echo M8_C2_CREATED_ABSENT')
@@ -622,6 +624,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
         receipt['tos1_m6'] = stream_receipt(run, stream_hashes)
         receipt['tos1_m14'] = dyld.guest_receipt(run, dyld_probes, digest_line)
         receipt['tos1_m15'] = objc.guest_receipt(run, objc_probes, digest_line)
+        receipt['tos1_m19'] = m19.guest_receipt(run, m19_hashes, digest_line)
         for key, (_, _, label, _) in PROBES.items():
             receipt[label.lower()] = probe_receipt(run, key, probes[key])
         input_digest = hashlib.sha256(INPUT).hexdigest()

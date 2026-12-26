@@ -66,7 +66,7 @@ ryz_m15_status_t ryz_m15_inspect_fd(int fd, uint64_t file_size, ryz_m15_report_t
     out->cputype = cpu;
     uint32_t ncmds = rd_u32(hdr + 16);
     uint32_t sizeofcmds = rd_u32(hdr + 20);
-    if (ncmds == 0 || sizeofcmds < 8U || (uint64_t)sizeofcmds + 32ULL > file_size) {
+    if (ncmds == 0 || ncmds > 4096U || sizeofcmds > 4U * 1024U * 1024U || sizeofcmds < 8U || (uint64_t)sizeofcmds + 32ULL > file_size) {
         out->status = RYZ_M15_ERR_BAD_CMD;
         return out->status;
     }
@@ -92,13 +92,13 @@ ryz_m15_status_t ryz_m15_inspect_fd(int fd, uint64_t file_size, ryz_m15_report_t
         }
         uint32_t cmd = rd_u32(lc + 0);
         uint32_t cmdsize = rd_u32(lc + 4);
-        if (cmdsize < 8U || off + cmdsize > cmd_end) {
+        if (cmdsize < 8U || cmdsize % 8U || off + cmdsize > cmd_end) {
             out->status = RYZ_M15_ERR_BAD_CMD;
             return out->status;
         }
 
         if (cmd == RYZ_LC_SEGMENT_64) {
-            if (cmdsize < 72U || nspans >= RYZ_M15_MAX_SEGMENTS) {
+            if (cmdsize < 72U || out->segment_count >= RYZ_M15_MAX_SEGMENTS) {
                 out->status = RYZ_M15_ERR_LIMIT;
                 return out->status;
             }
@@ -128,10 +128,20 @@ ryz_m15_status_t ryz_m15_inspect_fd(int fd, uint64_t file_size, ryz_m15_report_t
                 return out->status;
             }
 
+            if (!vmsize && filesize) {
+                out->status = RYZ_M15_ERR_BAD_CMD;
+                return out->status;
+            }
             if (vmsize > 0) {
-                /* Skip __PAGEZERO alignment if vmaddr == 0 */
-                if ((vmaddr % out->page_size) != 0 || (vmsize % out->page_size) != 0) {
+                /* A final read-only __LINKEDIT may end at the last file byte. */
+                int tail = !strcmp(segname, "__LINKEDIT") && initprot == RYZ_VM_PROT_READ &&
+                           fileoff <= file_size && filesize == file_size - fileoff;
+                if (vmaddr % out->page_size || (!tail && vmsize % out->page_size)) {
                     out->status = RYZ_M15_ERR_BAD_ALIGNMENT;
+                    return out->status;
+                }
+                if (filesize > vmsize) {
+                    out->status = RYZ_M15_ERR_BAD_CMD;
                     return out->status;
                 }
                 uint64_t vend = 0;
@@ -205,13 +215,12 @@ ryz_m15_status_t ryz_m15_inspect_fd(int fd, uint64_t file_size, ryz_m15_report_t
             }
             char nm[RYZ_M15_MAX_NAME_LEN];
             size_t max_read = cmdsize - name_off;
-            if (max_read >= sizeof(nm)) max_read = sizeof(nm) - 1;
+            if (max_read > sizeof(nm)) max_read = sizeof(nm);
             if (pread_exact(fd, file_size, off + name_off, nm, max_read, &out->metadata_bytes_read) != 0) {
                 out->status = RYZ_M15_ERR_BAD_DYLIB;
                 return out->status;
             }
-            nm[max_read] = '\0';
-            if (nm[0] == '\0') {
+            if (nm[0] == '\0' || !memchr(nm, 0, max_read)) {
                 out->status = RYZ_M15_ERR_BAD_DYLIB;
                 return out->status;
             }
@@ -251,6 +260,10 @@ ryz_m15_status_t ryz_m15_inspect_fd(int fd, uint64_t file_size, ryz_m15_report_t
         off += cmdsize;
     }
 
+    if (off != cmd_end) {
+        out->status = RYZ_M15_ERR_BAD_CMD;
+        return out->status;
+    }
     if (min_va != UINT64_MAX && max_va >= min_va) {
         out->virtual_span = max_va - min_va;
         if (out->virtual_span > RYZ_M15_MAX_VIRTUAL_IMAGE) {
