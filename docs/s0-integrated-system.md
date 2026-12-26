@@ -4,7 +4,7 @@ Founder review draft, 3 December 2026. The proposed S1–S12 gates below describ
 
 ## C-Series closeout
 
-[PR 183](https://github.com/Ryzova/Ryzova-Kernel/pull/183) merged at `3fc33e2d4a13536d28f977c7d88f3c0e7eecfd1b` with parents `d1ade870eb1ee71c8129ae76c548ae7880255dde` and `db4a583c9e0e614b8d2f82e4ccbac482deaadf97`. All 33 PR workflows passed. Both cancelled macOS jobs reported hosted-runner acquisition failures. Retrying them on the same head completed all ten native workflow jobs and all four SQLite jobs. [Native workflow](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/46914632509) · [SQLite workflow](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/46914632620)
+[PR 183](https://github.com/RyzovaTech/Ryzova-Kernel/pull/183) merged at `3fc33e2d4a13536d28f977c7d88f3c0e7eecfd1b` with parents `d1ade870eb1ee71c8129ae76c548ae7880255dde` and `db4a583c9e0e614b8d2f82e4ccbac482deaadf97`. All 33 PR workflows passed. Both cancelled macOS jobs reported hosted-runner acquisition failures. Retrying them on the same head completed all ten native workflow jobs and all four SQLite jobs. [Native workflow](https://github.com/RyzovaTech/Ryzova-Kernel/actions/runs/46914632509) · [SQLite workflow](https://github.com/RyzovaTech/Ryzova-Kernel/actions/runs/46914632620)
 
 The native guest built checkout `d73244beb0166dc4816b02733838e29908af1618`. Its Git tree and the final merge tree both resolve to `6dc60f3b59f867b150d80dec4482f6f62d8fea1e`. The compiled, installed and independently extracted AMD64 kernel digests equal `e4227653491aadf456a9f6c1183b642bb86ba7ce149ca5d9fe6252ce442c0efb`. Source archive SHA-256 is `4a79a93f45a267c739c90f8f2d8cdd764a88f0d3babfa859fe61020e28d4aa7c`.
 

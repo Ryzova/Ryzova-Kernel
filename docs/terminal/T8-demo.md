@@ -35,7 +35,7 @@ ryz stop
 pwd
 ```
 
-Both reads should print `Ryzova`. An unconfigured compiler in the status output is expected on a guest without a cross-build adapter. The commands in the clip only require the installed terminal components. [Translated command qualification](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/46247012468)
+Both reads should print `Ryzova`. An unconfigured compiler in the status output is expected on a guest without a cross-build adapter. The commands in the clip only require the installed terminal components. [Translated command qualification](https://github.com/RyzovaTech/Ryzova-Kernel/actions/runs/46247012468)
 
 ### Demonstrating a real Windows build
 
@@ -43,8 +43,8 @@ The build demonstration additionally needs a portable C project with main.c and 
 
 | Qualified behavior | Reproduction and evidence |
 | --- | --- |
-| Two guest-requested Windows builds with different output, project tests and rc restoration | [Guest build exercise](../../scripts/terminal_devloop.py) · [T8A run](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/46346182198) |
-| Native compiler failure and recovery, wrong executable rejection and explicit read grants | [Guest recovery exercise](../../scripts/u1_jq.py) · [T8B run](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/46347867972) |
-| Supported AMD64 ELF, PE and Mach-O execution profiles | [Runtime scope](T5.md) · [Application drive run](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/46272601324) |
+| Two guest-requested Windows builds with different output, project tests and rc restoration | [Guest build exercise](../../scripts/terminal_devloop.py) · [T8A run](https://github.com/RyzovaTech/Ryzova-Kernel/actions/runs/46346182198) |
+| Native compiler failure and recovery, wrong executable rejection and explicit read grants | [Guest recovery exercise](../../scripts/u1_jq.py) · [T8B run](https://github.com/RyzovaTech/Ryzova-Kernel/actions/runs/46347867972) |
+| Supported AMD64 ELF, PE and Mach-O execution profiles | [Runtime scope](T5.md) · [Application drive run](https://github.com/RyzovaTech/Ryzova-Kernel/actions/runs/46272601324) |
 
 The qualification covers the tested CLI workloads and operations. GUI applications, arbitrary platform APIs and full foreign shell grammars remain outside that evidence.
