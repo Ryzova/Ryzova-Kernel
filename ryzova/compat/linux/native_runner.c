@@ -164,7 +164,7 @@ main(int argc, char **argv)
             sysfatal("expected little-endian AMD64 ELF64");
         if(image[18]!=62 || image[19]!=0)sysfatal("unsupported ELF machine: expected AMD64");
     }
-    arena=malloc(arena_limit);
+    arena=config.large==RYZ_VM_PROFILE?mallocalign(arena_limit,RYZ_PAGE,0,0):malloc(arena_limit);
     if(arena==nil)sysfatal("allocate bounded runtime: %r");
     for(gi=0;gi<config.exec_count;gi++){
         grants[gi].path=grant_text[gi];eq=strchr(grant_text[gi],'=');

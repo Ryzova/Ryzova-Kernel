@@ -70,6 +70,25 @@ discards pages with MADV_DONTNEED, checks zeroes and unmaps. The installed
 release-report wheel calls pyhumps to format the output key. This tests
 the imports and memory contents independently of runtime counters.
 
+## Test sparse reclamation independently
+
+Build the small freestanding neighbor test with the same host flags as
+the suite. Transfer the result to a test guest as `/tmp/vm2`.
+
+```sh
+cc -O1 -ffreestanding -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables \
+   -fcf-protection=none -fno-pie -fno-tree-vectorize -mno-sse -mno-mmx -nostdlib \
+   -static -no-pie -Wl,--build-id=none tests/fixtures/compact_process_start.S \
+   tests/fixtures/tos1_l15_vm.c -o "$work/vm2"
+```
+
+Run `compact-linux --drive -r --vm 536870912 /tmp/vm2 s` at the terminal.
+Expect exit 0. The fixture checks four live pages immediately above the
+old mapping after a sparse relocation, discard and unmap. The companion
+host test also records the exact ranges given to the discard callback,
+so a broad release across untouched pages fails even on hosts where the
+neighbor survives.
+
 ## Memory and compatibility boundaries
 
 - `--vm STEPS` selects a single contiguous guest reservation of up to
@@ -87,7 +106,9 @@ the imports and memory contents independently of runtime counters.
   mapped bytes. `peak_pages` measures initialized guest pages, including
   the initial stack. `file_bytes` counts main-image fault reads, excluding
   the header window and grants. `discarded` counts invalidated live pages.
-  Whole host pages are returned on a best-effort basis. These counters
+  The runner aligns the reservation to page boundaries and only requests
+  host discard for consecutive initialized pages. Release is best effort.
+  Sparse moves skip every unpopulated gap. These counters
   do not measure host RSS. There is no swap or automatic pressure eviction.
 - This profile supports shared-address-space threads through the jobs
   scheduler. Separate fork, vfork and exec return EOPNOTSUPP. Use the L14

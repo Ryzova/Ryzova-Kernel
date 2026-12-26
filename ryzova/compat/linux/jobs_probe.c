@@ -131,7 +131,11 @@ int main(int argc,char **argv)
         config.source=&backing;
         n=RYZ_PAGE;
     }
-    image=malloc((size_t)n);arena=malloc(ryz_job_span(&config));if(!image || !arena)return 65;
+    image=malloc((size_t)n);
+    if(config.large==RYZ_VM_PROFILE){
+        if(posix_memalign((void **)&arena,RYZ_PAGE,ryz_job_span(&config)))return 65;
+    }else arena=malloc(ryz_job_span(&config));
+    if(!image || !arena)return 65;
     if(fread(image,1,(size_t)n,file)!=(size_t)n)return 65;
     if(!config.source)fclose(file);
     args.argv=(const char *const *)(argv+first);args.argc=(size_t)(argc-first);args.envp=env;args.envc=2;

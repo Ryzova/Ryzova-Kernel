@@ -47,43 +47,52 @@ app_fault(RyzLinuxMemory *m,size_t page)
     return 1;
 }
 
-/* Forget all provenance on MAP_FIXED, shrink, unmap and DONTNEED.
- * Fresh anonymous reads return zero even if host discard is unavailable. */
+/* Release only runs of initialized pages. In particular a sparse mremap
+ * must never send the holes between two touched pages to the host discard
+ * operation. The source and destination are disjoint when moving. */
+static void
+app_retire(RyzLinuxMemory *m,size_t start,size_t count,size_t dest,int moving)
+{
+    RyzAppSpace *vm=m->vm;
+    size_t i=0,first,n;
+    while(i<count){
+        if(!(vm->state[start+i]&RYZ_READY)){
+            vm->state[start+i++]=0;
+            continue;
+        }
+        first=i;
+        do i++;while(i<count && (vm->state[start+i]&RYZ_READY));
+        n=i-first;
+        if(moving){
+            memcpy(m->bytes+(dest+first)*RYZ_PAGE,m->bytes+(start+first)*RYZ_PAGE,n*RYZ_PAGE);
+            memset(vm->state+dest+first,RYZ_READY,n);
+        }else{
+            vm->live-=n;
+            vm->discarded+=n;
+        }
+        memset(vm->state+start+first,0,n);
+        if(vm->release)vm->release(m->bytes+(start+first)*RYZ_PAGE,n*RYZ_PAGE);
+    }
+}
+
+/* Forget provenance on MAP_FIXED, shrink, unmap and DONTNEED.
+ * Fresh anonymous reads return zero even when host discard is unavailable. */
 static void
 app_reset(RyzLinuxMemory *m,uint64_t lo,uint64_t hi)
 {
-    RyzAppSpace *vm=m->vm;
-    size_t i;
-    uint64_t previous;
-    if(!vm){
-        memset(m->bytes+(size_t)(lo-m->base),0,(size_t)(hi-lo));
-        return;
-    }
-    previous=vm->discarded;
-    for(i=(size_t)((lo-m->base)/RYZ_PAGE);i<(hi-m->base)/RYZ_PAGE;i++){
-        if(vm->state[i]&RYZ_READY){
-            vm->live--;
-            vm->discarded++;
-        }
-        vm->state[i]=0;
-    }
-    if(previous!=vm->discarded && vm->release)vm->release(m->bytes+(size_t)(lo-m->base),(size_t)(hi-lo));
+    size_t src=(size_t)(lo-m->base),bytes=(size_t)(hi-lo);
+    if(m->vm)app_retire(m,src/RYZ_PAGE,bytes/RYZ_PAGE,0,0);
+    else memset(m->bytes+src,0,bytes);
 }
 
-/* mremap relocates only private or memfd pages. Untouched holes stay lazy. */
+/* mremap relocates only private or memfd pages. Moved pages retain their charge. */
 static void
 app_move(RyzLinuxMemory *m,uint64_t lo,uint64_t to,uint64_t old)
 {
-    size_t i,src=(size_t)(lo-m->base),dst=(size_t)(to-m->base);
-    if(!m->vm)memcpy(m->bytes+dst,m->bytes+src,(size_t)old);
-    else for(i=0;i<old;i+=RYZ_PAGE){
-        if(m->vm->state[(src+i)/RYZ_PAGE]&RYZ_READY){
-            memcpy(m->bytes+dst+i,m->bytes+src+i,RYZ_PAGE);
-            m->vm->state[(dst+i)/RYZ_PAGE]=RYZ_READY;
-            m->vm->state[(src+i)/RYZ_PAGE]=0;
-        }
+    size_t src=(size_t)(lo-m->base),dst=(size_t)(to-m->base);
+    if(m->vm)app_retire(m,src/RYZ_PAGE,(size_t)old/RYZ_PAGE,dst/RYZ_PAGE,1);
+    else{
+        memcpy(m->bytes+dst,m->bytes+src,(size_t)old);
+        memset(m->bytes+src,0,(size_t)old);
     }
-    /* Moved pages retain their charge. Release the old backing separately. */
-    if(!m->vm)app_reset(m,lo,lo+old);
-    else if(m->vm->release)m->vm->release(m->bytes+src,(size_t)old);
 }

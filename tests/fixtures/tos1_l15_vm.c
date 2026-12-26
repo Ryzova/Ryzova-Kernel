@@ -25,7 +25,7 @@ static long invoke(long nr,long a,long b,long c,long d,long e)
 long app_main(long argc,char **argv)
 {
     struct rlimit limit;
-    volatile unsigned char *data;
+    volatile unsigned char *data,*neighbor;
     const long size=224*MIB;
     long p,q,i;
     CHECK(argc==2);
@@ -33,12 +33,18 @@ long app_main(long argc,char **argv)
     CHECK(limit.rlim_cur==limit.rlim_max);
     CHECK(CALL(fork,0,0,0)==-EOPNOTSUPP);
     CHECK(CALL(execve,0,0,0)==-EOPNOTSUPP);
+    /* Leave live pages immediately above the sparse mapping. */
+    neighbor=(volatile unsigned char *)MAP(0,4*4096,0);
+    CHECK((long)neighbor>0);
+    for(i=0;i<4;i++)neighbor[i*4096]=(unsigned char)(71+i);
     p=MAP(0,8*MIB,0);
     CHECK(p>0);
     data=(volatile unsigned char *)p;
+    CHECK(data+8*MIB==neighbor);
     data[0]=12;
     data[8*MIB-1]=56;
     q=invoke(SYS_mremap,p,8*MIB,size,MREMAP_MAYMOVE,0);
+    for(i=0;i<4;i++)CHECK(neighbor[i*4096]==71+i);
     if(argv[1][0]=='l'){
         CHECK(limit.rlim_cur==64*MIB);
         CHECK(q==-ENOMEM && data[0]==12 && data[8*MIB-1]==56);
@@ -65,5 +71,7 @@ long app_main(long argc,char **argv)
     for(i=0;i<size;i+=MIB)CHECK(!data[i]);
     CHECK(!CALL(munmap,q,size,0));
     CHECK(CALL(write,1,q,1)==-EFAULT);
+    for(i=0;i<4;i++)CHECK(neighbor[i*4096]==71+i);
+    CHECK(!CALL(munmap,neighbor,4*4096,0));
     return 0;
 }

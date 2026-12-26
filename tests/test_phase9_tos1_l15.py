@@ -50,6 +50,11 @@ class DemandApps(unittest.TestCase):
         self.assertLess(int(re.search(rb'peak_pages=(\d+)', stats)[1]), 256)
         self.assertGreaterEqual(int(re.search(rb'discarded=(\d+)', stats)[1]), 448)
 
+    def test_discard_callback_never_spans_cold_pages(self):
+        path = self.dir / 'retire'
+        sp.run(['cc', *SAN, '-I', CORE, FIX / 'tos1_l15_retire.c', '-o', path], check=True)
+        sp.run([path], check=True, timeout=10)
+
     def test_rejected_growth_preserves_old_mapping(self):
         stats = self.launch('-B', str(64*MIB+4095), *VM, self.job, 'l').stderr
         self.assertIn(b'span=67108864 ', stats)
