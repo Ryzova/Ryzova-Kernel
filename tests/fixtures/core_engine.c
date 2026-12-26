@@ -7,6 +7,10 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "../../sys/include/ryzloop.h"
+#ifdef K12_HOST_CHECK
+#include "../../ryzova-foundations/phase1-core/k12_amd64.h"
+#endif
 
 static unsigned char code[8192], stack[CW_STACK];
 static RyzLinuxMemory memory;
@@ -99,6 +103,89 @@ static void corpus(void)
     }
 }
 
+/* The same generated body drives two real interpreters and, on AMD64
+ * Linux, a separately compiled native iteration. No arbitrary guest input
+ * is ever handed to the host emitter. */
+static void loops(void)
+{
+    static const unsigned char ops[]={
+        0x01,0x03,0x09,0x0b,0x11,0x13,0x19,0x1b,0x21,0x23,
+        0x29,0x2b,0x31,0x33,0x39,0x3b,0x83,0x85,0x89,0x8b,0xff
+    };
+    unsigned i,j,n,count,op,modrm;
+    K12Loop loop;
+    static const unsigned char truncated[]={0x01,0xc0,0x48,0x83,0xe9};
+    static const unsigned char memory_op[]={0x01,0xc0,0x8b,0x00};
+    static const unsigned char inner[]={0x01,0xc0,0x75,0xfc};
+    static const unsigned char carry[]={0x01,0xc1,0x89,0xd3,0x11,0xc0,0xff,0xca};
+    static const unsigned char dead[]={0x31,0xd8,0x90,0x83,0xe9,0x01};
+
+    assert(!k12translate(&loop,truncated,sizeof truncated));
+    assert(!k12translate(&loop,memory_op,sizeof memory_op));
+    assert(!k12translate(&loop,inner,sizeof inner));
+    assert(k12translate(&loop,carry,sizeof carry));
+    assert(loop.ops[0].kind==0 && loop.ops[2].kind==2);
+    assert(k12translate(&loop,dead,sizeof dead));
+    assert(loop.ops[0].kind==K12XorFast && loop.ticks==4 && loop.count==2);
+    memset(code,0x90,sizeof code);
+    memcpy(code,dead,sizeof dead);
+    assert(k12translate(&loop,code,sizeof dead+K12MaxOps-3));
+    assert(!k12translate(&loop,code,sizeof dead+K12MaxOps-2));
+#ifdef K12_HOST_CHECK
+    {
+        K12Native block={0};
+        unsigned char small[8];
+        assert(k12translate(&loop,dead,sizeof dead));
+        assert(!k12emit(small,sizeof small,&loop));
+        loop.ops[0].dst=16;
+        assert(!k12compile(&block,&loop) && !block.page);
+    }
+#endif
+    for(i=0;i<2048;i++){
+        memset(code,0x90,128);
+        count=1+(sample()>>16)%12;
+        n=0;
+        for(j=0;j<count;j++){
+            if(sample()&0x400)code[n++]=0x40+(sample()>>28);
+            op=ops[(sample()>>8)%sizeof ops];
+            code[n++]=(unsigned char)op;
+            modrm=(sample()>>16)&(op==0xff?15:63);
+            code[n++]=(unsigned char)(0xc0+modrm);
+            if(op==0x83)code[n++]=(unsigned char)(sample()>>24);
+        }
+        assert(k12translate(&loop,code,n));
+        assert(loop.count==count && loop.ticks==count+1);
+        code[n]=(i&16)?0x70+(i&15):0xeb;
+        code[n+1]=(unsigned char)(0U-n-2);
+        compare(128,64);
+        compare(128,1+i%64);
+#ifdef K12_HOST_CHECK
+        {
+            K12Native block={0};
+            CwMachine m=initial, ref;
+            unsigned round;
+            for(j=0;j<16;j++){
+                uint64_t high=sample();
+                m.r[j]=(high<<32)|sample();
+            }
+            m.flags=0x202|(sample()&0x8d5);
+            ref=m;
+            assert(k12compile(&block,&loop));
+            assert(!k12compile(&block,&loop));
+            for(round=0;round<4;round++){
+                ref.ip=0;
+                for(j=0;j<count;j++)assert(cw_cpu_step(&ref)==CW_OK);
+                k12invoke(&block,m.r,&m.flags);
+                assert(ref.ip==n && ref.flags==m.flags);
+                assert(!memcmp(ref.r,m.r,sizeof m.r));
+            }
+            k12release(&block);
+            assert(!block.page && !block.size);
+        }
+#endif
+    }
+}
+
 static void boundaries(void)
 {
     CwMachine m;
@@ -168,6 +255,7 @@ int main(int argc,char **argv)
     int status;
     if(argc==1){
         corpus();
+        loops();
         boundaries();
         return 0;
     }
