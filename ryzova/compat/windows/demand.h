@@ -7,6 +7,7 @@
 #ifdef CW_PLAN9
 #include <ryzmem.h>
 #include <ryzpager.h>
+#include <ryzswap.h>
 #include <ryzdemand.h>
 #define K9_PLAN9
 #include <ryzlink.h>
@@ -18,6 +19,7 @@
 #include <unistd.h>
 #include "../../../sys/include/ryzmem.h"
 #include "../../../sys/include/ryzpager.h"
+#include "../../../sys/include/ryzswap.h"
 #include "../../../sys/include/ryzdemand.h"
 #include "../../../sys/include/ryzlink.h"
 #endif
@@ -79,6 +81,8 @@ dm_run(int mac,int argc,char **argv)
     unsigned n=0;
     int ready;
     PgPool pool;
+    PgStore store;
+    int swapmib=0;
     PgSpace space;
     DemandImage image;
     CwMachine *m;
@@ -96,6 +100,11 @@ dm_run(int mac,int argc,char **argv)
     limit=ryzmem_mib(argv[0]);
     argc--;
     argv++;
+    if(!strcmp(argv[0],"--swap")){
+        if(argc<3 || !(swapmib=ryzmem_mib(argv[1])))return 64;
+        argc-=2;
+        argv+=2;
+    }
     while(argc>1){
         if(mac || argc<3 || n==K9Libraries || strcmp(argv[0],"--dll") || !*argv[1])return 64;
         paths[n++]=argv[1];
@@ -120,6 +129,7 @@ dm_run(int mac,int argc,char **argv)
     memset(&pool,0,sizeof pool);
     pool.limit=limit*(RyzMemMiB/PgSize);
     pool.demand=1;
+    if(swapmib && !pg_swap_open(&store,&pool,swapmib)){close(fd);return 66;}
     if(n){
         g=k9plan(fd,length,n,paths);
         ready=g && pg_start(&space,&pool,g->loads,g->segments,g,dm_linkread,0);
@@ -176,7 +186,7 @@ dm_run(int mac,int argc,char **argv)
 #endif
            status,pool.peak,pool.peak_charged,pool.faults,pool.evictions,pool.packs,
            pool.restores,pool.live+pool.packed,steps,code);
-    if(status || pool.live || pool.packed)return 65;
+    if(!pg_swap_close(&pool) || status || pool.live || pool.packed)return 65;
     return code>255?1:(int)code;
 }
 #endif

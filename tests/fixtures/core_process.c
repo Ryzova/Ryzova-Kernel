@@ -149,7 +149,7 @@ static int parallel(int argc, char **argv)
 	K6Task *t;
 	char *err, *cpus;
 	K7Sample s = {0};
-	int i, j, id, used, active;
+	int i, j, id, used, active, reserved;
 
 	b = calloc(1, sizeof *b);
 	assert(b);
@@ -166,6 +166,7 @@ static int parallel(int argc, char **argv)
 		if(b->refresh)
 			assert(!k7update(b, &s));
 		while((t=k6take(b)) != NULL){
+			assert(b->swapused <= b->swapbudget);
 			assert(b->used <= b->budget && b->active <= b->width);
 			for(j=0; j<3; j++)
 				t->pid[j] = 3*b->next+j;
@@ -178,18 +179,21 @@ static int parallel(int argc, char **argv)
 		t = &b->tasks[i];
 		active = b->active;
 		used = b->used;
+		reserved = b->swapused;
 		id = t->pid[0];
 		assert(!k6reap(b, 0, 1) && !k6reap(b, 999, 1));
 		assert(k6reap(b, id, 0) && !k6reap(b, id, 1));
 		assert(k6reap(b, id+2, 0));
+		assert(reserved == b->swapused);
 		assert(active == b->active && used == b->used && !k6take(b));
 		if(i==0)t->err.error=1;
 		if(i==1)t->out.cut=1;
 		assert(k6reap(b, id+1, i==2));
 		assert(t->failed == (i<3));
+		assert(b->swapused==reserved-t->swap);
 		assert(b->active==active-1 && b->used==used-t->mib);
 	}
-	assert(!b->used && !b->lanes && !b->active);
+	assert(!b->used && !b->lanes && !b->active && !b->swapused);
 	printf("%d %d %d %d %d\n", b->width, b->peak, b->peakmib, b->pin, b->stats);
 	for(i=0; i<b->count; i++){
 		t = &b->tasks[i];

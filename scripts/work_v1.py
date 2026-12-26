@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 from work_pages import build as build_paged
 from phase9_process import FLAGS as LINUX_FLAGS
-from core_demand import guest_images
+from core_demand import guest_images, swap_images
 from core_large import mach_image
 from core_link import images as link_images, gnu_images
 from core_engine import images as engine_images
@@ -37,6 +37,7 @@ def integration_checks(files, url, out):
         fixture = f'tos1_t{level}_guest.rc'
         (files / fixture).write_bytes((Path('tests') / fixture).read_bytes())
     guest_images(files)
+    swap_images(files)
     link_images(files)
     (files / 'k10-mach').write_bytes(mach_image())
     gnu_images(files)
@@ -44,7 +45,7 @@ def integration_checks(files, url, out):
     subprocess.run(['cc', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
                     'tests/fixtures/core_process.S', '-o', files / 'k4-io'], check=True)
     (files / 'k4.rc').write_bytes(Path('tests/tos1_k4_guest.rc').read_bytes())
-    for level in (5, 6, 7):
+    for level in (5, 6, 7, 11):
         (files / f'k{level}.rc').write_bytes(Path(f'tests/tos1_k{level}_guest.rc').read_bytes())
     for name, fixture in [('fork7', 'l7_fork'), ('memory8', 'l8_memory'),
                           ('ipc9', 'l9_ipc'), ('vm10', 'l10_vm'), ('sync11', 'l11_sync')]:
@@ -152,12 +153,13 @@ def integration_script(url):
         'echo K5_PAGING_OK',
         'if(ryz open k5-fault >result >[2]receipt) exit k5fault',
         "grep -s 'unsupported-opcode' receipt && ryz open k5-win && echo K5_RETURN_OK || exit k5recovery",
-        'for(app in fork7 memory8 ipc9 channel9 vm10 threads10 sync11 team11 k5.rc k6.rc k7.rc){',
+        'for(app in fork7 memory8 ipc9 channel9 vm10 threads10 sync11 team11 k5.rc k6.rc k7.rc k11.rc k11-elf k11-pe k11-mach){',
         f'    hget {url}/$app >$app || exit k5fixture',
         '}',
         '. ./k5.rc || exit k5team',
         '. ./k6.rc || exit k6team',
         '. ./k7.rc || exit k7team',
+        '. ./k11.rc || exit k11team',
         '} || exit integration',
     ]
 

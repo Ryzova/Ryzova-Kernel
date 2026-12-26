@@ -129,10 +129,17 @@ m20_run(int argc,char **argv)
     unsigned files=1,steps=0,code=0,i;
     M20Graph *g;
     PgPool pool;
+    PgStore store;
     PgSpace space;
-    int limit,status=CW_HEADER,inspect;
-    if(argc==2)return dm_run(1,argc,argv);
+    int limit,status=CW_HEADER,inspect,swapmib=0;
+    /* Preserve K3/K11 standalone images, including the explicit swap form. */
+    if(argc==2 || (argc==4 && !strcmp(argv[1],"--swap")))return dm_run(1,argc,argv);
     if(argc<3 || !(limit=ryzmem_mib(argv[0])))return 64;
+    if(!strcmp(argv[1],"--swap")){
+        if(argc<5 || !(swapmib=ryzmem_mib(argv[2])))return 64;
+        argc-=2;
+        argv+=2;
+    }
     inspect=!strcmp(argv[1],"--inspect");
     if(inspect || !strcmp(argv[1],"--link")){argc--;argv++;}
     while(argc>2){
@@ -152,11 +159,16 @@ m20_run(int argc,char **argv)
     pool.demand=1;
     if(m20_plan(g,paths,inspect)){
         if(inspect)status=CW_OK;
+        else if(swapmib && !pg_swap_open(&store,&pool,swapmib))g->error="swap-open";
         else if(pg_start(&space,&pool,g->image.loads,g->image.count,g,m20_fill,0)){
             status=m20_execute(g,&space,&steps,&code);
             pg_drop(&space);
             if(status && !g->error)g->error="execution";
         }else g->error="pager";
+    }
+    if(!pg_swap_close(&pool)){
+        status=CW_MEMORY;
+        g->error="swap-close";
     }
     for(i=0;i<files;i++)if(g->file[i].fd>=0)close(g->file[i].fd);
     m20_report(g,&pool,status,steps,code);

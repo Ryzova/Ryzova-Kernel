@@ -11,6 +11,7 @@ On a source-built AMD64 Ryzova guest, use the installed launcher.
 
     compact-macos-m8 --demand 1 --link ./program
     compact-macos-m8 --demand 1 --dylib ./B --dylib ./A ./program
+    compact-macos-m8 --demand 1 --swap 4 --dylib ./B --dylib ./A ./program
     compact-macos-m8 --demand 1 --inspect --dylib ./B --dylib ./A ./program
 
 On a Linux x86-64 host, build the same frontend from the repository root
@@ -59,9 +60,13 @@ Read the M20_PAGES status and code to distinguish guest and runner errors.
   page, which can precede a call. A clean reload reuses the resolved
   target. A packed dirty restore bypasses patching completely.
 * The shared pager evicts clean frames and packs dirty frames whose
-  nonzero bytes fit one eight-byte window. Dense dirty pages stay charged.
-  Execution can stop if no frame can be reclaimed. This profile has no
-  disk swap. Resident frames and packed records count against the budget.
+  nonzero bytes fit one eight-byte window. Dense dirty pages stay charged
+  unless the caller supplies --swap MIB before the linker options. That
+  explicitly enables [K11](TOS1-K11.md) for repeated words and private
+  file-backed pages, with a separate 1 to 4112 MiB disk quota. The file
+  contains plaintext. Use trusted storage. Inspect never opens swap.
+  Execution can stop if no frame can be reclaimed or backing fails.
+  Resident frames and packed records count against the RAM budget.
   The page table, linked-image metadata, CPU, host file cache and runner
   allocations are additional memory.
 * Limits include 8 private libraries, 17 mapped segments total (four
@@ -85,7 +90,10 @@ compiles a large executable with an initialized 8 MiB array on an Intel
 Mac. It calls the M14 dylib with 41 from the last word and checks 42 at
 the first word. Compare its exact stdout, exit and input hashes on Ryzova.
 A separate generated guest calls four libraries before and after writing
-and checking 2048 pages. The native qualification JSON records both cases
+and checking 2048 pages. A third case checks two separated words in each
+of 768 pages using 1 MiB of guest payload and 4 MiB of K11 backing. The
+K11_SWAP report includes actual reads, writes and remaining disk slots.
+The native qualification JSON records all three cases
 under tos1_m20. A hosted sparse-file case places one word at offset
 120 GiB without allocating that much storage.
 

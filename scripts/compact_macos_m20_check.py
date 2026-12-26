@@ -45,10 +45,15 @@ def guest_checks(commands, markers, output, url, references):
     ref = references/'macos-m8-jq-x86_64'
     receipt = json.loads((ref/'reference.json').read_text())['demand_probe']
     app, libs = pressure()
+    swap_app, swap_libs = pressure(pages=768, dense=True)
+    if libs != swap_libs:
+        raise ValueError('M20 pressure cases must share the same private libraries')
+    private = ' '.join(f'--dylib /tmp/m20-dirty{i}' for i in range(1, 5))
     expected = {}
     for name, files, args, stdout in [
             (LARGE, [verify(ref, receipt)], '--dylib /tmp/d14-x86_64.lib', OUTPUT),
-            ('m20-dirty', [app, *libs], ' '.join(f'--dylib /tmp/m20-dirty{i}' for i in range(1, 5)), b'')]:
+            ('m20-dirty', [app, *libs], private, b''),
+            ('m20-swap', [swap_app], '--swap 4 '+private, b'')]:
         for i, data in enumerate(files):
             item = name+str(i)
             (output/item).write_bytes(data)
@@ -73,7 +78,7 @@ def guest_receipt(run, checks, digest_line):
             raise ValueError(f'M20 digest mismatch for {path}')
     results = {}
     lines = run.splitlines()
-    for name in (LARGE, 'm20-dirty'):
+    for name in (LARGE, 'm20-dirty', 'm20-swap'):
         marker = ('TOS1_M20_OK_'+name).encode()
         if lines.count(marker) != 1:
             raise ValueError(f'{name} missing unique M20 guest completion')
@@ -81,19 +86,31 @@ def guest_receipt(run, checks, digest_line):
         end = next(i for i in range(start, len(lines)) if lines[i].endswith(('/tmp/'+name+'.out').encode())
                    and re.match(b'^[0-9a-f]{64}', lines[i]))
         stats = {}
-        for prefix in (b'M20_LINK ', b'M20_IO ', b'M20_PAGES '):
+        swap = name == 'm20-swap'
+        prefixes = [b'M20_LINK ', b'M20_IO ', b'M20_PAGES ']
+        if swap:
+            prefixes.append(b'K11_SWAP ')
+        elif any(line.startswith(b'K11_SWAP ') for line in lines[start:end]):
+            raise ValueError('M20 unexpected backing store')
+        for prefix in prefixes:
             report, = [line for line in lines[start:end] if line.startswith(prefix)]
             stats.update({k: int(v) if v.isdigit() else v for k, v in
                           re.findall(r'(\w+)=([\w-]+)', report.decode('ascii'))})
         if (stats['reason'], stats['status'], stats['code'], stats['remaining']) != ('ok', 0, 0, 0) or not (
                 0 < stats['peak'] <= stats['charged'] <= 256 and stats['steps'] > 0 and
-                stats['mapped'] > 8 << 20 and 0 < stats['fetched'] + stats['metadata'] < 128 << 10):
+                stats['mapped'] > ((3 if swap else 8) << 20) and
+                0 < stats['fetched'] + stats['metadata'] < 128 << 10):
             raise ValueError(f'M20 execution or page budget mismatch for {name}')
         if name == LARGE:
             if stats['files'] <= receipt['size'] or (stats['libs'], stats['binds'], stats['applied']) != (1, 2, 2):
                 raise ValueError('M20 Mac dylib was not paged and bound')
         elif ((stats['libs'], stats['binds'], stats['rebases'], stats['lazy'], stats['resolved']) !=
-              (4, 4, 1, 1, 1) or stats['evicted'] <= 2048 or stats['restored'] <= 1024 or stats['applied'] <= 5):
+              (4, 4, 1, 1, 1) or stats['evicted'] <= (768 if swap else 2048) or
+              stats['restored'] <= (256 if swap else 1024) or stats['applied'] <= 5):
             raise ValueError('M20 expected dirty restores, lazy resolution and clean replay')
+        if swap and not (stats['quota_pages'] == 1024 and 0 < stats['peak_slots'] <= 1024 and
+                         stats['reads'] > 256 and stats['writes'] > 256 and
+                         stats['error'] == stats['remaining_slots'] == 0):
+            raise ValueError('M20 K11 disk round trip or cleanup failed')
         results[name] = stats
     return dict(architecture='x86_64', launcher='--demand 1 --dylib', mac=receipt, sha256=expected, cases=results)

@@ -40,7 +40,7 @@ def grow(body, pages):
     return dy.changed(body, segment(body, b'__LINKEDIT')+24, 'Q', BASE+(pages+2)*PAGE)
 
 
-def pressure(pages=2048):
+def pressure(pages=2048, dense=False):
     # Invoke the four-library chain before and after two sequential passes.
     # The leaf dereferences a slid pointer in __DATA to get its increment.
     # A lost dirty word or a missed refixup is observable inside the guest.
@@ -69,8 +69,14 @@ def pressure(pages=2048):
         if reading:
             code.extend(b'\x39\x0e')  # cmp [rsi], ecx
             check()
+            if dense:
+                code.extend(b'\x39\x4e\x40')  # cmp [rsi+64], ecx
+                check()
         else:
             code.extend(b'\x89\x0e')  # mov [rsi], ecx
+            if dense:
+                # Two separated words cannot use K8's eight-byte window.
+                code.extend(b'\x89\x4e\x40')
         code.extend(bytes.fromhex('48 81 c6 00100000 ff c9 75'))
         code.append((loop-len(code)-1) & 255)
     invoke()
@@ -109,8 +115,11 @@ class Demand(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
-    def launch(self, app, *libraries, want=0, output=b'', reason='ok', inspect=False):
-        args = [self.runner, '--demand', '1', '--inspect' if inspect else '--link']
+    def launch(self, app, *libraries, want=0, output=b'', reason='ok', inspect=False, swap=None):
+        args = [self.runner, '--demand', '1']
+        if swap is not None:
+            args.extend(['--swap', str(swap)])
+        args.append('--inspect' if inspect else '--link')
         for i, data in enumerate(libraries):
             p = self.root/f'library {i}'
             p.write_bytes(data)
@@ -127,6 +136,33 @@ class Demand(unittest.TestCase):
         if inspect or reason not in ('ok', 'execution', 'lazy-symbol'):
             self.assertEqual((stats['steps'], stats['faults'], stats['fetched']), (0, 0, 0))
         return stats, run.stderr
+
+    def test_k11_dense_pressure_and_quota_cleanup(self):
+        app, libs = pressure(pages=768, dense=True)
+        for inspect in (False, True):
+            _, report = self.launch(app, *libs, inspect=inspect, **(
+                dict(swap=4) if inspect else dict(want=65, reason='execution')))
+            self.assertNotIn(b'K11_SWAP', report)
+        short, _ = self.launch(app, *libs, want=65, reason='execution', swap=1)
+        self.assertGreater(short['denied'], 0)
+        self.assertEqual(short['remaining_slots'], 0)
+        s, _ = self.launch(app, *libs, swap=4)
+        self.assertEqual((s['remaining_slots'], s['error'], s['resolved']), (0, 0, 1))
+        self.assertGreater(s['reads'], 256)
+        self.assertGreater(s['writes'], 256)
+        self.assertLessEqual(s['peak_slots'], s['quota_pages'])
+        self.assertGreater(s['applied'], 5)
+
+    def test_k11_standalone_route(self):
+        from core_demand import macos
+        path = self.root/'guest'
+        path.write_bytes(macos(RET))
+        run = subprocess.run([self.runner, '--demand', '1', '--swap', '1', path],
+                             capture_output=True, timeout=10)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn(b'K3_PAGES', run.stderr)
+        self.assertIn(b'K11_SWAP', run.stderr)
+        self.assertNotIn(b'M20_', run.stderr)
 
     def test_dirty_restore_replay_and_reverse_order(self):
         app, libs = pressure()

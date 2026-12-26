@@ -6,13 +6,14 @@ typedef struct K6Task K6Task;
 typedef struct K6Batch K6Batch;
 struct K6Task {
 	char *target, **v;
-	int mib, lane, failed, rank, skipped;
+	int mib, swap, lane, failed, rank, skipped;
 	int pid[K6Children], gate;
 	K4Stream out, err;
 };
 struct K6Batch {
 	int count, width, budget, stats, pin;
 	int next, active, used, peak, peakmib;
+	int swapbudget, swapused, peakswap;
 	int adaptive, refresh, limit, room;
 	int samples, limited, fallbacks, bypasses;
 	int order[K4Slots];
@@ -74,6 +75,11 @@ k6add(K6Batch *b, int n, char **args)
 		return err == p.image.diagnostic ? "unsupported application architecture" : err;
 	t = &b->tasks[b->count];
 	t->mib = k6charge(&p);
+	t->swap = p.swap_mib;
+	if(t->swap > b->swapbudget){
+		free(v);
+		return "application exceeds parallel swap budget";
+	}
 	if(t->mib > b->budget){
 		free(v);
 		return "application exceeds parallel budget";
@@ -112,6 +118,9 @@ k6plan(K6Batch *b, int argc, char **argv, int cpus)
 		}else if(!strcmp(argv[i], "--budget")){
 			if(budget || ++i == argc || !(budget = ryzmem_mib(argv[i])))
 				return "expected one --budget MIB (1-4112)";
+		}else if(!strcmp(argv[i], "--swap-budget")){
+			if(b->swapbudget || ++i == argc || !(b->swapbudget = ryzmem_mib(argv[i])))
+				return "expected one --swap-budget MIB (1-4112)";
 		}else if(!strcmp(argv[i], "--adaptive")){
 			if(b->adaptive)
 				return "duplicate --adaptive";
@@ -134,6 +143,8 @@ k6plan(K6Batch *b, int argc, char **argv, int cpus)
 	if(!width)
 		width = K6Default;
 	b->limit = b->width = width < cpus ? width : cpus;
+	if(!b->swapbudget)
+		b->swapbudget = RyzMemMaxMiB;
 	b->room = b->budget = budget ? budget : RyzMemMaxMiB;
 	for(start=i; i<=argc; i++){
 		if(i<argc && strcmp(argv[i], "::"))
@@ -160,7 +171,7 @@ k6take(K6Batch *b)
 		return 0;
 	for(i=b->next; i<b->count; i++){
 		t = &b->tasks[b->order[i]];
-		if(t->mib <= b->room-b->used)
+		if(t->mib <= b->room-b->used && t->swap <= b->swapbudget-b->swapused)
 			break;
 		if(!b->adaptive || !b->active || t->skipped)
 			return 0;
@@ -186,6 +197,9 @@ k6take(K6Batch *b)
 	b->next++;
 	b->active++;
 	b->used += t->mib;
+	b->swapused += t->swap;
+	if(b->swapused > b->peakswap)
+		b->peakswap = b->swapused;
 	if(b->active > b->peak)
 		b->peak = b->active;
 	if(b->used > b->peakmib)
@@ -200,6 +214,7 @@ k6finish(K6Batch *b, K6Task *t)
 	b->active--;
 	b->refresh = b->adaptive && b->next < b->count;
 	b->used -= t->mib;
+	b->swapused -= t->swap;
 	if(t->out.error || t->err.error || t->out.cut || t->err.cut)
 		t->failed = 1;
 }

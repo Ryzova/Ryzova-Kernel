@@ -12,7 +12,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'scripts'))
 import core_link as link
-from core_demand import DATA, SIZE, entry, guest_images, macos, windows
+from core_demand import DATA, SIZE, entry, guest_images, macos, swap_images, windows
 from work_pages import build
 
 
@@ -32,6 +32,7 @@ class DemandTest(unittest.TestCase):
                 ('work', ['sys/src/cmd/ryzwork/ryzwork.c']),
                 ('vector', ['tests/fixtures/core_launch.c']),
                 ('pressure', ['tests/fixtures/core_pressure.c']),
+                ('swap', ['tests/fixtures/core_demand_swap.c']),
                 ('packed', ['tests/fixtures/core_demand_packed.c']),
                 ('foreign', ['tests/fixtures/core_demand.c'] +
                  ['ryzova/compat/windows/'+s+'.c' for s in 'cpu loader api crt sync_objects files'.split()]),
@@ -41,6 +42,7 @@ class DemandTest(unittest.TestCase):
         subprocess.run(['cc', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
                         ROOT/'tests/fixtures/core_demand_linux.S', '-o', d/'anon'], check=True)
         guest_images(d)
+        swap_images(d)
 
     def invoke(self, program, *args, status=0):
         r = subprocess.run([self.d/program, *args], cwd=self.d, capture_output=True, timeout=100,
@@ -62,6 +64,55 @@ class DemandTest(unittest.TestCase):
 
     def test_pressure_short_read_and_split_store(self):
         self.invoke('pressure')
+
+    def test_k11_dense_gib_fork_truncate_failure_and_cleanup(self):
+        r = self.invoke('swap')
+        self.assertEqual(r.stderr.count(b'error=1 remaining_slots=0'), 3)
+        self.assertIn(b'quota_pages=262144', r.stderr)
+        self.assertTrue(r.stderr.endswith(b'denied=0 error=0 remaining_slots=0\n'))
+
+    def test_k11_three_formats_swap_quota_and_recovery(self):
+        for kind, runner in [('elf', ['jobs', '--demand']), ('pe', ['foreign', 'pe']),
+                             ('mach', ['foreign', 'mach'])]:
+            with self.subTest(kind=kind):
+                path = 'k11-' + kind
+                opt = ['--memory', '1', '--swap', '2', '--demand', '1', path]
+                plan = self.invoke('work', 'plan', 'auto', *opt)
+                self.assertIn(b' swap_mib=2 ', plan.stdout)
+                args = self.invoke('vector', 'auto', *opt).stdout.split(b'\0')
+                self.assertEqual(args[1:], [b'--demand', b'1', b'--swap', b'2',
+                                            ('./'+path).encode(), b''])
+                off = self.invoke(*runner, '1', path, status=65)
+                self.assertNotIn(b'K11_SWAP', off.stderr)
+                full = self.invoke(*runner, '1', '--swap', '1', path, status=65)
+                self.assertIn(b'quota_pages=256 peak_slots=256 ', full.stderr)
+                self.assertRegex(full.stderr, rb'denied=[1-9]\d* error=0 remaining_slots=0')
+                r = self.invoke(*runner, '1', '--swap', '2', path)
+                fields = self.receipt(r, 1)
+                self.assertEqual(fields['quota_pages'], 512)
+                self.assertTrue(256 < fields['peak_slots'] <= 512)
+                for counter in ['writes', 'reads', 'reused']:
+                    self.assertGreater(fields[counter], 0)
+                for counter in ['error', 'denied', 'remaining_slots']:
+                    self.assertEqual(fields[counter], 0)
+                self.assertEqual(r.stdout, b'WORK_TAGS_OK\n' if kind == 'elf' else b'')
+
+    def test_k11_invalid_options_and_private_dll_route(self):
+        for opts in [['--swap', '1'], ['--paged', '1', '--swap', '1'],
+                     ['--demand', '1', '--swap', '1', '--swap', '1']]:
+            self.invoke('work', 'plan', 'auto', *opts, 'k11-elf', status=1)
+        for value in ['', '-1', '0', '4113', '99999', '2x']:
+            opts = ['1', '--swap', value, 'k11-elf']
+            self.invoke('work', 'plan', 'auto', '--demand', *opts, status=1)
+            self.invoke('jobs', '--demand', *opts, status=64)
+            self.invoke('foreign', 'mach', *opts, status=64)
+        link.images(self.d)
+        args = ['1', '--swap', '3', '--dll', 'bridge.dll', '--dll', 'leaf.dll', 'client.exe']
+        self.invoke('work', 'plan', 'auto', '--demand', *args)
+        r = self.invoke('foreign', 'pe', *args)
+        self.assertIn(b'K9_LINK libs=2 imports=538 ', r.stderr)
+        self.assertIn(b'K11_SWAP quota_pages=768 ', r.stderr)
+        self.assertIn(b'error=0 remaining_slots=0', r.stderr)
 
     def test_k8_window_offsets_lifecycle_and_fixed_image_index(self):
         self.invoke('packed')
