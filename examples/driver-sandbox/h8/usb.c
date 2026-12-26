@@ -15,6 +15,24 @@
 
 static Dev *device;
 
+#ifdef H16_RUNTIME
+#include "../h16/h16.h"
+
+/* H16 is single-threaded. Park the old control channel without releasing
+ * its pin, then restore the next one for the existing USB adapters. */
+void
+h16switch(int slot)
+{
+	static Dev *saved[H2MaxWorkers];
+	static int active;
+
+	saved[active] = device;
+	device = saved[slot];
+	saved[slot] = nil;
+	active = slot;
+}
+#endif
+
 int
 h8dedicated(void)
 {

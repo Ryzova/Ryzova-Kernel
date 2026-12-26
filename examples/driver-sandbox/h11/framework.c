@@ -68,6 +68,7 @@ h11match(H11Probe *p, H11Match *out)
 	return 1;
 }
 
+#ifndef H16_RUNTIME
 /* Pin one control channel across discovery, approval and class dispatch. */
 int
 h3main(int argc, char **argv)
@@ -107,3 +108,4 @@ h3main(int argc, char **argv)
 	h8disconnect();
 	return ok;
 }
+#endif

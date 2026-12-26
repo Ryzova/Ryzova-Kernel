@@ -30,6 +30,8 @@ listing and bounded file display on the same foreground monitor.
 primary MBR partitions on read-only USB media.
 [H15 hardware discovery](h15/README.md) lists PCI functions, finds USB
 interfaces by role and reviews driver candidates before explicit approval.
+The [H16 guard](h16/README.md) scopes one-use permissions and explicit
+worker recovery to individual USB ports.
 
 This example tests whether two device models can share one decoder, while
 separate workers limit the effect of a bad report or a failed decoder. It
