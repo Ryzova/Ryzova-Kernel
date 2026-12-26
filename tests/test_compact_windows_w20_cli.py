@@ -76,6 +76,19 @@ class PagedCLI(unittest.TestCase):
                 self.assertIn(f'status=ok steps='.encode(),p.stderr)
                 self.assertIn(f' code={value} '.encode(),p.stderr)
 
+    def test_sse2_search_reduction(self):
+        # Insert a word into lane 7 via R11, then read it back.
+        code = '41bb7b000000 66410fc4c30f 660fc5c007 c3'
+        self.assertIn(b' code=123 ',self.run_pe(pe(bytes.fromhex(code)),expected=123).stderr)
+        # Saturate signed words, pack against self, and sum absolute
+        # differences from 0 in the upper group of eight bytes.
+        data = struct.pack('<8h',-2,1,2,256,0,0,0,0)
+        c = Program().rip('660f6f05',0x2000).emit('660f67c0 660fefc9 660ff6c1')
+        c.emit('660fc5c004 2d02010000 c3')
+        self.run_pe(pe(c.bytes,data))
+        # PACKUSWB requires an aligned, fully mapped 16-byte memory source.
+        self.run_pe(pe(Program().rip('660f6705',0x2001).emit('c3').bytes,data),expected=6)
+
     def test_locked_memory_and_invalid_encodings(self):
         # 7 + 4 in memory, 7 in EAX, then increment and subtract old value.
         c = Program().emit('b804000000').rip('f00fc105',0x2000).rip('f0ff05',0x2000)

@@ -93,7 +93,7 @@ that the source revision in the receipt matches the job.
 python scripts/compact_windows_w20_rg.py --archive release.zip --windows > reference.json
 ```
 
-On Linux, compare the twelve input, output, error and status cases and
+On Linux, compare the thirteen input, output, error and status cases and
 the first version line. CPU-specific version lines can differ. The host
 also checks the 74,445-byte help output against a regression digest.
 For the guest, install QEMU x86, qemu-utils and mtools and use the pinned
@@ -110,5 +110,7 @@ CW_RG_EXE="$PWD/rg.exe" python3 -B tests/fixtures/windows_w20_tos1_guest.py 9fro
 The guest fixture builds the installed runtime, ryzwork and pc64, reboots,
 checks the installed digest, runs the version directly and launches
 searches through `ryz run`. It checks the same stream digests and statuses,
-then exercises the budget stop, missing stdin grant, default profile refusal,
-scratch cleanup, ordinary terminal recovery and unchanged executable.
+including a successful 64 KiB search. It then tests rejection of oversized
+input, a budget stop, a missing stdin grant and default profile refusal.
+Finally it verifies scratch cleanup, ordinary terminal recovery and an
+unchanged executable.

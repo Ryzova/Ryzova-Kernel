@@ -779,6 +779,13 @@ static int tick(CwMachine *m,int windows_bootstrap,CwPageIO *pages,const unsigne
                 memcpy(m->xmm[reg],out,16);
             }
         }
+        else if(cli && d.prefix==0x66 && second==0xc4){ /* PINSRW */
+            o=operand(&d,&reg,&group,2);
+            a=fetch(&d,1)&7;
+            b=get(&d,o,2);
+            if(d.error)return d.error;
+            xmm_put(m->xmm[reg]+2*a,2,b);
+        }
         else if(cli && d.prefix==0x66 && second==0xc5){ /* PEXTRW */
             o=operand(&d,&reg,&group,8);
             if(o.reg<0)return CW_OPCODE;
@@ -841,6 +848,29 @@ static int tick(CwMachine *m,int windows_bootstrap,CwPageIO *pages,const unsigne
                 a=xmm_low(m->xmm[reg]+i,width);b=xmm_low(src+i,width);
                 xmm_put(m->xmm[reg]+i,width,second>=0xf8 && second<=0xfb?a-b:a+b);
             }
+        }
+        else if(cli && d.prefix==0x66 && (second==0x67 || second==0xf6)){
+            unsigned char src[16],out[16];
+            unsigned i,j;
+            o=operand(&d,&reg,&group,8);
+            if(o.reg<0 && (address(&d,o)&15))return CW_MEMORY;
+            d.error=xmm_read(&d,o,src,16);
+            if(d.error)return d.error;
+            if(second==0x67){ /* PACKUSWB, signed words to unsigned bytes */
+                for(i=0;i<16;i++){
+                    a=xmm_low((i<8?m->xmm[reg]:src)+2*(i%8),2);
+                    out[i]=(unsigned char)((a&0x8000)?0:a>255?255:a);
+                }
+            }else{ /* PSADBW, two independent sums of byte differences */
+                for(i=0;i<16;i+=8){
+                    for(j=i,v=0;j<i+8;j++){
+                        a=m->xmm[reg][j];b=src[j];
+                        v+=a>b?a-b:b-a;
+                    }
+                    xmm_put(out+i,8,v);
+                }
+            }
+            memcpy(m->xmm[reg],out,16);
         }
         else if(cli && d.prefix==0x66 && second==0xd7){ /* PMOVMSKB */
             unsigned i;

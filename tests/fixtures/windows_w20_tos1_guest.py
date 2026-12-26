@@ -18,7 +18,8 @@ def check(image, out, url, runtime):
     script = ['. /rc/lib/ryz-env', 'ryz env windows', 'sha1sum -2 256 rg.exe',
               f'compact-windows {opts} -argv rg.exe --version && echo RG_DIRECT',
               f'ryz run {opts} -stdin -argv rg.exe -n -F abc - <literal.in && echo RG_TERMINAL']
-    files = ['rg.exe', 'plain.exe', 'run.rc']
+    files = ['rg.exe', 'plain.exe', 'run.rc', 'overlong']
+    (out/'overlong').write_bytes(CASES['limit'][1]+b'!')
     for name, (args, data, _, code) in CASES.items():
         files.append(name+'.in')
         (out/(name+'.in')).write_bytes(data)
@@ -30,6 +31,8 @@ def check(image, out, url, runtime):
         else:
             script.extend([line, f'echo EXIT_{name} $status'])
     script.extend(['sha1sum -2 256 *.in *.out *.err',
+                   f'ryz run {opts} -stdin -argv rg.exe -n -F abc - <overlong >overflow || echo RG_LIMIT',
+                   'sha1sum -2 256 overflow',
                    'ryz run -scale -cli -b 10 -swap private -argv rg.exe --version || echo RG_BUDGET',
                    f'ryz run {opts} -argv rg.exe -F abc - <literal.in || echo RG_DENY',
                    'ryz run -scale -argv rg.exe || echo RG_LEGACY',
@@ -62,12 +65,16 @@ def check(image, out, url, runtime):
             target = re.escape((name+'.'+suffix).encode())
             if not re.search(rb'(?m)^'+digest(buf).encode()+rb'\s+'+target+rb'$', log):
                 raise ValueError(name+'.'+suffix+' digest')
+    if not re.search(rb'(?m)^'+digest(b'').encode()+rb'\s+overflow$', log):
+        raise ValueError('partial output on overlong input')
+    if not re.search(rb'stdin=65536 .*?\nCW_SCALE status=bounds steps=\d+ .*\nRG_LIMIT\n', log):
+        raise ValueError('overlong input')
     for label, status, steps in [('BUDGET','instruction-budget','10'), ('DENY','api-policy','[1-9][0-9]*'),
                                  ('LEGACY','unsupported-image','0')]:
         if not re.search(fr'CW_SCALE status={status} steps={steps} .*\nRG_{label}\n'.encode(),log):
             raise ValueError(label)
     print('TOS1-W20 passed pc64 direct, terminal,', len(CASES),
-          'stream comparisons, three refusals, cleanup and recovery.')
+          'stream comparisons, four refusals, cleanup and recovery.')
 
 
 if __name__ == '__main__':

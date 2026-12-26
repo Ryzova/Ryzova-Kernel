@@ -33,6 +33,7 @@ CASES = {
     'replace': (['-F','-r','Ryzova','old','-'], b'old name\nother\n', b'Ryzova name\n', 0),
     'quote': (['-n','-F','a"b','-'], b'a"b\na b\n', b'1:a"b\n', 0),
     'space': (['-n','-F','a b','-'], b'a b\nxyz\n', b'1:a b\n', 0),
+    'limit': (['-n','-F','abc','-'], b'abcdef\n'+b'x'*65528+b'\n', b'1:abcdef\n', 0),
     'boundary': (['-o','-F','abcdef','-'], b'X'*8190+b'abcdef\n', b'abcdef\n', 0),
 }
 
@@ -88,6 +89,12 @@ def compare(exe, work, native):
     if version.stdout.splitlines()[:1] != [VERSION] or version.stderr:
         raise ValueError('version check failed')
     if not native:
+        args, data, _, _ = CASES['limit']
+        over = subprocess.run(command+args, cwd=work, input=data+b'!', capture_output=True,
+                              env=env, timeout=90)
+        if (over.returncode != 3 or over.stdout or b'status=bounds ' not in over.stderr or
+                b'stdin=65536 ' not in over.stderr or (work/'rg.swap').exists()):
+            raise ValueError('overlength stdin was not rejected cleanly')
         # CLI output can exceed a single interpreter transfer and the W19 cap.
         help_text = subprocess.run(command+['--help'], cwd=work, input=b'', capture_output=True,
                                    env=env, timeout=180, check=True)
