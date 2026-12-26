@@ -33,9 +33,9 @@ typedef struct RyzPagedInput {
     void *context;
     int finite; /* Source was already checked for EOF at or below the limit. */
 } RyzPagedInput;
-/* Only --vm allocates this table. A page belongs to a load segment,
+/* Only --vm and --vm-fork allocate this table. A page belongs to a load segment,
  * a buffered executable grant or an anonymous mapping. */
-#define RYZ_VM_PAGES (RYZ_VM_SPAN/RYZ_PAGE)
+#define RYZ_VM_PAGES (RYZ_FORK_SPAN/RYZ_PAGE)
 #define RYZ_READY 128U
 #define RYZ_GRANT 64U
 typedef struct RyzAppSpace {

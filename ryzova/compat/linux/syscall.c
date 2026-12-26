@@ -59,7 +59,7 @@ int ryz_linux_app_init(RyzLinuxProcess *p, uint32_t namespace_id,
     RyzLinuxWrite write_output, void *write_context)
 {
     if (p == NULL || guest_bytes == NULL || guest_size == 0 ||
-        guest_size > RYZ_VM_SPAN || pid == 0 || namespace_id == 0 ||
+        guest_size > RYZ_FORK_SPAN || pid == 0 || namespace_id == 0 ||
         guest_base > UINT64_MAX - (uint64_t)guest_size)
         return -L_EINVAL;
     memset(p, 0, sizeof(*p));

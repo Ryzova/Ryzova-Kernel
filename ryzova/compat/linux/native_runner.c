@@ -97,8 +97,8 @@ main(int argc, char **argv)
         else if(strcmp(argv[argi],"-r")==0){config.root_tree=1;jobsmode=processmode=1;argi++;}
         else if(strcmp(argv[argi],"-j")==0){jobsmode=processmode=1;argi++;}
         else if(strcmp(argv[argi],"-B")==0 && argi+1<argc){if(!ryz_job_arena(&config,argv[argi+1]))sysfatal("invalid aggregate arena budget");argi+=2;}
-        else if((!strcmp(argv[argi],"-b") || !strcmp(argv[argi],"--large") || !strcmp(argv[argi],"--app") || !strcmp(argv[argi],"--vm")) && argi+1<argc){
-            if(!ryz_job_budget(&config,argv[argi+1],!strcmp(argv[argi],"--vm")?RYZ_VM_PROFILE:!strcmp(argv[argi],"--app")?RYZ_APP_PROFILE:!strcmp(argv[argi],"--large")))sysfatal("invalid instruction budget");
+        else if((!strcmp(argv[argi],"-b") || !strcmp(argv[argi],"--large") || !strcmp(argv[argi],"--app") || !strcmp(argv[argi],"--vm") || !strcmp(argv[argi],"--vm-fork")) && argi+1<argc){
+            if(!ryz_job_budget(&config,argv[argi+1],!strcmp(argv[argi],"--vm-fork")?RYZ_FORK_PROFILE:!strcmp(argv[argi],"--vm")?RYZ_VM_PROFILE:!strcmp(argv[argi],"--app")?RYZ_APP_PROFILE:!strcmp(argv[argi],"--large")))sysfatal("invalid instruction budget");
             argi+=2;
         }else if(strcmp(argv[argi],"-n")==0 && argi+1<argc && network.count<RYZ_NETWORK_GRANTS){
             if(!network_parse(argv[argi+1],&network_grants[network.count],&network_hosts[network.count]))sysfatal("invalid TCP resource grant");
@@ -115,14 +115,14 @@ main(int argc, char **argv)
         }else if(strcmp(argv[argi],"--")==0){ argi++; break; }
         else break;
     }
-    if(config.large!=RYZ_VM_PROFILE && config.arena_bytes_max>150994944)sysfatal("invalid aggregate arena budget");
-    if(config.large==RYZ_VM_PROFILE)config.release=discard_pages;
+    if(config.arena_bytes_max>(config.large==RYZ_FORK_PROFILE?RYZ_FORK_SPAN:config.large==RYZ_VM_PROFILE?RYZ_VM_SPAN:150994944U))sysfatal("invalid aggregate arena budget");
+    if(config.large>=RYZ_VM_PROFILE)config.release=discard_pages;
     if(argi>=argc || (config.terminal && (!config.large || network.count || ryz_linux_present)) ||
        (network.wall_milliseconds && !network.count) ||
        ((config.exec_count || config.max_steps || config.arena_bytes_max || stateinpath ||
          stateoutpath || network.count || network.wall_milliseconds) && !jobsmode) ||
        (!processmode && (argc-argi!=1 || args.envc!=0))){
-        fprint(2, "usage: compact-linux [--drive] [-b steps | (--large | --app | --vm) steps [--console]] [-r [-M rights:guest=host-dir] [-A guest-exec:read-mask:write-mask] [-K revoke-control]] [-p | -j [-x guest-path[=host-ELF]] [-B aggregate-arena-bytes]] [-n guest-IP:port=tcp!host!port] [-t network-ms] [-R snapshot-in] [-W new-snapshot-out] [-e KEY=VALUE] [-i input-file] ELF [args...]\n");
+        fprint(2, "usage: compact-linux [--drive] [-b steps | (--large | --app | --vm | --vm-fork) steps [--console]] [-r [-M rights:guest=host-dir] [-A guest-exec:read-mask:write-mask] [-K revoke-control]] [-p | -j [-x guest-path[=host-ELF]] [-B aggregate-arena-bytes]] [-n guest-IP:port=tcp!host!port] [-t network-ms] [-R snapshot-in] [-W new-snapshot-out] [-e KEY=VALUE] [-i input-file] ELF [args...]\n");
         exits("usage");
     }
     if(rfork(RFNAMEG|RFENVG) < 0)
@@ -164,7 +164,7 @@ main(int argc, char **argv)
             sysfatal("expected little-endian AMD64 ELF64");
         if(image[18]!=62 || image[19]!=0)sysfatal("unsupported ELF machine: expected AMD64");
     }
-    arena=config.large==RYZ_VM_PROFILE?mallocalign(arena_limit,RYZ_PAGE,0,0):malloc(arena_limit);
+    arena=config.large>=RYZ_VM_PROFILE?mallocalign(arena_limit,RYZ_PAGE,0,0):malloc(arena_limit);
     if(arena==nil)sysfatal("allocate bounded runtime: %r");
     for(gi=0;gi<config.exec_count;gi++){
         grants[gi].path=grant_text[gi];eq=strchr(grant_text[gi],'=');
@@ -232,10 +232,10 @@ main(int argc, char **argv)
     if(jobsmode && config.large>=RYZ_APP_PROFILE)
         fprint(2,"COMPACT_APP_STATS span=%llud mapped_peak=%llud unmapped=%llud\n",
             (uvlong)arena_limit,(uvlong)result.mapped_peak,(uvlong)result.unmapped_bytes);
-    if(jobsmode && config.large==RYZ_VM_PROFILE)
-        fprint(2,"COMPACT_VM_STATS faults=%llud elf=%llud grants=%llud peak_pages=%llud discarded=%llud file_bytes=%llud\n",
+    if(jobsmode && config.large>=RYZ_VM_PROFILE)
+        fprint(2,"COMPACT_VM_STATS faults=%llud elf=%llud grants=%llud peak_pages=%llud discarded=%llud file_bytes=%llud copied_pages=%llud\n",
             (uvlong)result.vm_faults,(uvlong)result.vm_elf,(uvlong)result.vm_grants,
-            (uvlong)result.vm_peak,(uvlong)result.vm_discarded,(uvlong)result.vm_reads);
+            (uvlong)result.vm_peak,(uvlong)result.vm_discarded,(uvlong)result.vm_reads,(uvlong)result.vm_copied);
     if(processmode && status != RYZ_VM_OK)
         fprint(2,"COMPACT_PROCESS_FAULT rip=%llux\n",result.last_rip);
     resource_cli_close(resources);free(resources);

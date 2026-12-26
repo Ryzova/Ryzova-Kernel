@@ -96,7 +96,21 @@ int ryz_memory_fork(RyzLinuxMemory *next,RyzLinuxMemory *old,unsigned char *byte
 {
     unsigned char *baseline=NULL;unsigned int i;
     if(old->file_baseline){baseline=malloc(RYZ_FILEMAP_PAGES*RYZ_PAGE);if(!baseline)return 0;}
-    ryz_memory_commit(old,1);*next=*old;next->bytes=bytes;next->file_baseline=baseline;next->file_dirty=0;next->bus_valid=0;
+    ryz_memory_commit(old,1);
+    *next=*old;
+    if(old->vm){
+        RyzAppSpace *copy=malloc(sizeof *copy);
+        if(!copy){free(baseline);memset(next,0,sizeof *next);return 0;}
+        *copy=*old->vm;
+        copy->faults=copy->elf_faults=copy->grant_faults=copy->discarded=copy->read_bytes=0;
+        copy->peak=copy->live;
+        next->vm=copy;
+        /* Inherit provenance for cold pages and snapshot live bytes only.
+         * Shared file pages still refresh from the same world below. */
+        for(i=0;i<old->size/RYZ_PAGE;i++)
+            if(copy->state[i]&RYZ_READY)memcpy(bytes+i*RYZ_PAGE,old->bytes+i*RYZ_PAGE,RYZ_PAGE);
+    }else memcpy(bytes,old->bytes,(size_t)old->size);
+    next->bytes=bytes;next->file_baseline=baseline;next->file_dirty=0;next->bus_valid=0;
     for(i=0;i<next->file_count;i++){next->filepages[i].borrowed=0;file_hold(next->world,&next->filepages[i],1);}
     return 1;
 }

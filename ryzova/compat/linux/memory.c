@@ -96,7 +96,11 @@ static int64_t dynamic_memory(RyzLinuxMemory *m,const RyzLinuxRegs *r)
         if((r->rdi & (RYZ_PAGE-1)) || (r->rdx & ~UINT64_C(7)) || (r->rdx & 5)==5)return -22;
         if(!r->rsi)return 0;
     }
-    if(!r->rsi || r->rsi>m->size)return -22;
+    if(!r->rsi)return -22;
+    if(r->rsi>m->size){
+        if(r->rax==9 && m->world && m->world->large_jobs==RYZ_FORK_PROFILE)return -12;
+        return -22;
+    }
     size=alignpage(r->rsi);
     if(r->rax==9){
         if((r->r10 & ~(uint64_t)(3|16|32|0x800|0x1000)) || (r->r10&3)==0 || (r->r10&3)==3)return -22;

@@ -184,7 +184,7 @@ static int plan_image(const unsigned char *image,size_t length,uint64_t file_len
 int ryz_elf64_plan_app(const unsigned char *image,size_t length,uint64_t file_length,
                        uint64_t bias,RyzElf64Plan *out)
 {
-    return plan_image(image,length,file_length,bias,1,1,UINT64_C(256)*1024*1024,out);
+    return plan_image(image,length,file_length,bias,1,1,UINT64_C(512)*1024*1024,out);
 }
 
 int ryz_elf64_plan_paged(const unsigned char *image,size_t length,uint64_t file_length,RyzElf64Plan *out)

@@ -949,8 +949,12 @@ opcode:
             /* STMXCSR exposes only the guest default masked, nearest-even
              * mode. No host control state or sticky exceptions leak in. */
             rm=decode(c,&reg,&group,4);
-            if(group!=3 || rm.reg>=0)return RYZ_VM_OPCODE_UNSUPPORTED;
-            put(c,rm,4,0x1f80);
+            if(group==3 && rm.reg<0)put(c,rm,4,0x1f80);
+            else if(c->m->vm && rm.reg==0 && group>=5 && !c->rex_present){
+                /* LFENCE, MFENCE and SFENCE. The VM jobs scheduler orders
+                 * guest accesses serially. Publish pending shared writes. */
+                if(group!=5)ryz_memory_commit(c->m,0);
+            }else return RYZ_VM_OPCODE_UNSUPPORTED;
         }
         else if(op2==0x1e && c->repeat){
             n=(unsigned int)fetch(c,1);
@@ -1183,14 +1187,23 @@ opcode:
         }
         else if(op2==0x73 && c->operand16 && !c->repeat){
             rm=decode(c,&reg,&group,16);
-            if(rm.reg<0 || (group!=3 && group!=7))return RYZ_VM_OPCODE_UNSUPPORTED;
+            if(rm.reg<0 || (group!=2 && group!=3 && group!=6 && group!=7))return RYZ_VM_OPCODE_UNSUPPORTED;
             count=(unsigned int)fetch(c,1);
             if(c->fault)return RYZ_VM_MAP_ERROR;
-            if(count>16)count=16;
-            if(group==3){
+            if(group==2 || group==6){
+                /* PSRLQ/PSLLQ shift two independent unsigned 64-bit lanes.
+                 * Counts above 63 clear both lanes rather than wrapping. */
+                for(n=0;n<16;n+=8){
+                    memcpy(&v,c->xmm[rm.reg]+n,8);
+                    v=count>=64?0:(group==2?v>>count:v<<count);
+                    memcpy(c->xmm[rm.reg]+n,&v,8);
+                }
+            }else if(group==3){
+                if(count>16)count=16;
                 memmove(c->xmm[rm.reg],c->xmm[rm.reg]+count,16-count);
                 memset(c->xmm[rm.reg]+16-count,0,count);
             }else{
+                if(count>16)count=16;
                 memmove(c->xmm[rm.reg]+count,c->xmm[rm.reg],16-count);
                 memset(c->xmm[rm.reg],0,count);
             }

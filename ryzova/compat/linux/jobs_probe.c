@@ -83,8 +83,8 @@ int main(int argc,char **argv)
         }
         else if(strcmp(argv[first],"-r")==0){config.root_tree=1;first++;}
         else if(strcmp(argv[first],"-B")==0 && first+1<argc){if(!ryz_job_arena(&config,argv[first+1]))return 64;first+=2;}
-        else if((!strcmp(argv[first],"-b") || !strcmp(argv[first],"--large") || !strcmp(argv[first],"--app") || !strcmp(argv[first],"--vm")) && first+1<argc){
-            if(!ryz_job_budget(&config,argv[first+1],!strcmp(argv[first],"--vm")?RYZ_VM_PROFILE:!strcmp(argv[first],"--app")?RYZ_APP_PROFILE:!strcmp(argv[first],"--large")))return 64;
+        else if((!strcmp(argv[first],"-b") || !strcmp(argv[first],"--large") || !strcmp(argv[first],"--app") || !strcmp(argv[first],"--vm") || !strcmp(argv[first],"--vm-fork")) && first+1<argc){
+            if(!ryz_job_budget(&config,argv[first+1],!strcmp(argv[first],"--vm-fork")?RYZ_FORK_PROFILE:!strcmp(argv[first],"--vm")?RYZ_VM_PROFILE:!strcmp(argv[first],"--app")?RYZ_APP_PROFILE:!strcmp(argv[first],"--large")))return 64;
             first+=2;
         }else if(strcmp(argv[first],"-n")==0 && first+1<argc && network.count<RYZ_NETWORK_GRANTS){
             if(!network_parse(argv[first+1],&network_grants[network.count],&network_hosts[network.count]))return 64;
@@ -102,9 +102,9 @@ int main(int argc,char **argv)
         }else break;
     }
     if(first>=argc || (config.terminal && (!config.large || network.count)) || (network.wall_milliseconds && !network.count))return 64;
-    if(config.large!=RYZ_VM_PROFILE && config.arena_bytes_max>150994944)return 64;
+    if(config.arena_bytes_max>(config.large==RYZ_FORK_PROFILE?RYZ_FORK_SPAN:config.large==RYZ_VM_PROFILE?RYZ_VM_SPAN:150994944U))return 64;
 #ifdef __linux__
-    if(config.large==RYZ_VM_PROFILE)config.release=discard_pages;
+    if(config.large>=RYZ_VM_PROFILE)config.release=discard_pages;
 #endif
     if(network.count)config.network=&network;
     if(stateinpath || stateoutpath)config.filesystem=&fs;
@@ -132,7 +132,7 @@ int main(int argc,char **argv)
         n=RYZ_PAGE;
     }
     image=malloc((size_t)n);
-    if(config.large==RYZ_VM_PROFILE){
+    if(config.large>=RYZ_VM_PROFILE){
         if(posix_memalign((void **)&arena,RYZ_PAGE,ryz_job_span(&config)))return 65;
     }else arena=malloc(ryz_job_span(&config));
     if(!image || !arena)return 65;
@@ -159,11 +159,11 @@ int main(int argc,char **argv)
         fprintf(stderr,"COMPACT_APP_STATS span=%llu mapped_peak=%llu unmapped=%llu\n",
                 (unsigned long long)ryz_job_span(&config),(unsigned long long)result.mapped_peak,
                 (unsigned long long)result.unmapped_bytes);
-    if(config.large==RYZ_VM_PROFILE)
-        fprintf(stderr,"COMPACT_VM_STATS faults=%llu elf=%llu grants=%llu peak_pages=%llu discarded=%llu file_bytes=%llu\n",
+    if(config.large>=RYZ_VM_PROFILE)
+        fprintf(stderr,"COMPACT_VM_STATS faults=%llu elf=%llu grants=%llu peak_pages=%llu discarded=%llu file_bytes=%llu copied_pages=%llu\n",
                 (unsigned long long)result.vm_faults,(unsigned long long)result.vm_elf,
                 (unsigned long long)result.vm_grants,(unsigned long long)result.vm_peak,
-                (unsigned long long)result.vm_discarded,(unsigned long long)result.vm_reads);
+                (unsigned long long)result.vm_discarded,(unsigned long long)result.vm_reads,(unsigned long long)result.vm_copied);
     if(status==RYZ_VM_OK && result.exited && result.exit_status==0 && files.output_size)fwrite(out,1,files.output_size,stdout);
     if(stateoutpath && fs.output_size){
         file=fopen(stateoutpath,"wx");if(!file)return 65;

@@ -8,6 +8,8 @@
 
 #define RYZ_APP_PROFILE 2U
 #define RYZ_VM_PROFILE 3U
+#define RYZ_FORK_PROFILE 4U
+#define RYZ_FORK_SPAN (512U*1024U*1024U)
 #define RYZ_VM_SPAN (256U*1024U*1024U)
 #define RYZ_LINUX_FD_MAX 16U
 #define RYZ_EPOLL_WAIT(n) ((n)==232 || (n)==281)
