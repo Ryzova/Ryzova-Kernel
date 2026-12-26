@@ -68,11 +68,14 @@ def guest_checks(commands, markers, output, url, references):
 
     data = fetch('sample22', DATA)
     stdin = fetch('input22', STDIN)
+    # Leave room for the session's stage marker in the guest console
+    # line buffer. rc expands this list after the complete line arrives.
+    commands.append(f'm22grant=(--stdin --read-only {ALIAS} {data})')
     for arch in CPUS:
         directory = references/f'macos-m8-jq-{arch}'
         ref = json.loads((directory/'reference.json').read_text())
         exe = fetch('posix22-'+arch, verify(arch, directory, ref['posix_probe']))
-        launch('file22-'+arch, f'--stdin --read-only {ALIAS} {data} {exe} -- probe {ALIAS} TOS1 <{stdin}', STDOUT)
+        launch('file22-'+arch, f'$m22grant {exe} -- probe {ALIAS} TOS1 <{stdin}', STDOUT)
         fd = (directory/'fd-probe').read_bytes()
         if digest(fd) != ref['fd_probe']['sha256']:
             raise ValueError('M22 M7 input mismatch')

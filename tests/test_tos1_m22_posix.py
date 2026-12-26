@@ -197,3 +197,10 @@ class Posix(DemandFixture):
                              argv=('probe', ref.ALIAS, 'TOS1'), stdin=ref.STDIN, output=ref.STDOUT)
             self.assertEqual((s['opens'], s['input'], s['allocs'], s['live_blocks']), (2, 24, 3, 0))
             self.run_cli(exe, '--stdin', argv=('probe', ref.ALIAS, 'TOS1'), want=13)
+        commands, markers = [], {}
+        ref.guest_checks(commands, markers, self.root, 'http://10.0.2.2:8000',
+                         Path(os.environ['MAC_M8_REFERENCES']))
+        self.assertEqual(len(markers), 6)
+        for command in commands:
+            line = (command+'; echo CW6_STAGE_999\r').encode()
+            self.assertLessEqual(len(line), 240, line)
