@@ -49,7 +49,7 @@ typedef struct w14_fixture_opts {
  * - 51 delay-load modules, 735 slots (30 ordinals)
  * - cert table (file offset), base relocs, static TLS, sorted .pdata SEH */
 static int build_w13_shaped_pe(const char *path, const w14_fixture_opts_t *opts) {
-    int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+    int fd = open(path, O_RDWR | O_CREAT | O_EXCL, 0600);
     assert(fd >= 0);
 
     const uint64_t image_base = 0x140000000ULL;
@@ -181,6 +181,7 @@ static int build_w13_shaped_pe(const char *path, const w14_fixture_opts_t *opts)
         uint8_t *d = rdata + delay_dir_off + m * 32;
         wr_u32(d + 0, 1U); /* RVA-based delay descriptor */
         wr_u32(d + 4, name_rva);
+        wr_u32(d + 12, int_rva);
         wr_u32(d + 16, int_rva);
     }
     assert(d_ord_left == 0);
@@ -235,6 +236,7 @@ static int build_w13_shaped_pe(const char *path, const w14_fixture_opts_t *opts)
     wr_u16(pe + 6, 15U);           /* 15 sections (exact W13 count) */
     wr_u16(pe + 20, 240U);         /* SizeOfOptionalHeader (PE32+ with 16 dirs) */
 
+    wr_u16(pe + 22, 0x22);
     uint8_t *opt = pe + 24;
     wr_u16(opt + 0, 0x020BU);      /* PE32+ */
     wr_u32(opt + 16, text_va);     /* EntryPoint */
@@ -303,9 +305,9 @@ static uint64_t get_fd_size(int fd) {
 }
 
 int main(void) {
-    const char *tmp = "/tmp/ryz_w14_test.exe";
+    const char *tmp = "ryz_w14_test.exe";
     ryz_w14_policy_t pol = {
-        .max_virtual_image = 0, /* 128 GiB default */
+        .max_virtual_image = 0, /* PE32+ format limit */
         .allow_gui = 1,
         .allow_delay_load = 1,
         .allow_relocs = 1,
@@ -350,6 +352,7 @@ int main(void) {
     no_dl.allow_delay_load = 0;
     assert(ryz_w14_inspect_fd(fd, fsz, &no_dl, &rep) == RYZ_W14_ERR_BAD_DELAY_IMPORT);
     close(fd);
+    assert(unlink(tmp) == 0);
 
     /* Test 5: W+X section denied */
     w14_fixture_opts_t wx_opts = ok_opts;
@@ -357,6 +360,7 @@ int main(void) {
     fd = build_w13_shaped_pe(tmp, &wx_opts);
     assert(ryz_w14_inspect_fd(fd, get_fd_size(fd), &pol, &rep) == RYZ_W14_ERR_WX_SECTION);
     close(fd);
+    assert(unlink(tmp) == 0);
 
     /* Test 6: Overlapping sections denied */
     w14_fixture_opts_t ov_opts = ok_opts;
@@ -364,6 +368,7 @@ int main(void) {
     fd = build_w13_shaped_pe(tmp, &ov_opts);
     assert(ryz_w14_inspect_fd(fd, get_fd_size(fd), &pol, &rep) == RYZ_W14_ERR_SECTION_OVERLAP);
     close(fd);
+    assert(unlink(tmp) == 0);
 
     /* Test 7: Truncated/out-of-bounds cert table denied */
     w14_fixture_opts_t cert_opts = ok_opts;
@@ -371,6 +376,7 @@ int main(void) {
     fd = build_w13_shaped_pe(tmp, &cert_opts);
     assert(ryz_w14_inspect_fd(fd, get_fd_size(fd), &pol, &rep) == RYZ_W14_ERR_BAD_CERT_DIR);
     close(fd);
+    assert(unlink(tmp) == 0);
 
     /* Test 8: Unsorted .pdata denied */
     w14_fixture_opts_t pd_opts = ok_opts;
@@ -378,6 +384,7 @@ int main(void) {
     fd = build_w13_shaped_pe(tmp, &pd_opts);
     assert(ryz_w14_inspect_fd(fd, get_fd_size(fd), &pol, &rep) == RYZ_W14_ERR_BAD_PDATA);
     close(fd);
+    assert(unlink(tmp) == 0);
 
     /* Test 9: CLR/.NET denied */
     w14_fixture_opts_t clr_opts = ok_opts;
@@ -385,13 +392,14 @@ int main(void) {
     fd = build_w13_shaped_pe(tmp, &clr_opts);
     assert(ryz_w14_inspect_fd(fd, get_fd_size(fd), &pol, &rep) == RYZ_W14_ERR_CLR_UNSUPPORTED);
     close(fd);
+    assert(unlink(tmp) == 0);
 
     /* Re-run Test 1 to print JSON summary */
     fd = build_w13_shaped_pe(tmp, &ok_opts);
     fsz = get_fd_size(fd);
     assert(ryz_w14_inspect_fd(fd, fsz, &pol, &rep) == RYZ_W14_OK);
     close(fd);
-    unlink(tmp);
+    if (!getenv("RYZ_K10_KEEP_FIXTURES")) unlink(tmp);
 
     printf("{\n"
            "  \"schema\": \"ryzova-compact-windows-w14/v1\",\n"
@@ -400,7 +408,7 @@ int main(void) {
            "  \"tests_total\": 9,\n"
            "  \"asan_ubsan\": \"clean\",\n"
            "  \"fixture_profile\": \"w13-shaped-synthetic-pe32plus\",\n"
-           "  \"max_virtual_image_gib\": 128,\n"
+           "  \"max_size_of_image_bytes\": 4294967295,\n"
            "  \"file_size_bytes\": %llu,\n"
            "  \"size_of_image_bytes\": %llu,\n"
            "  \"sections\": %u,\n"

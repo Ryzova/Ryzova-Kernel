@@ -9,6 +9,8 @@ on:
       - 'scripts/compact_windows_w3.py'
       - 'scripts/compact_windows_w14_dll.py'
       - 'ryzova-foundations/compact-win-scale/**'
+      - 'sys/src/cmd/ryzwork/k10pe.h'
+      - 'sys/src/cmd/ryzwork/k10read.h'
       - 'scripts/compact_windows_w15_link.py'
       - 'tests/fixtures/windows_w19_*'
       - 'tests/fixtures/windows_w1_tos1_guest.py'

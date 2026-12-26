@@ -1,6 +1,6 @@
 # Phase 4.0 — Ryzova Kernel stable development foundation
 
-**Status:** Experimental AMD64 QEMU baseline only. Not a production-stable ABI, device certification, signed release, or permission to redistribute a complete kernel image. See [Phase 3 evidence](PHASE3.md), [legal release blocker #3](https://github.com/Ryzova/Ryzova-Kernel/issues/3), and [physical-hardware qualification #11](https://github.com/Ryzova/Ryzova-Kernel/issues/11).
+**Status:** Experimental AMD64 QEMU baseline only. Not a production-stable ABI, device certification, signed release, or permission to redistribute a complete kernel image. See [Phase 3 evidence](PHASE3.md), [legal release blocker #3](https://github.com/RyzovaTech/Ryzova-Kernel/issues/3), and [physical-hardware qualification #11](https://github.com/RyzovaTech/Ryzova-Kernel/issues/11).
 
 ## Known-good baseline
 
@@ -8,7 +8,7 @@ Phase 4.0 protects the last known-good Ryzova AMD64 development baseline before 
 
 - Pinned known-good commit: d6b1f3d8e78470f5ae9caf42d85deb983239e752.
 - Historical recovery branch: baseline/amd64-phase4-0 (must never be rewritten). The full **commit SHA** is authoritative even if this ref is moved.
-- Last independently passing native AMD64 QEMU run: [38708829586](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/38708829586), source commit ad60322c64b7cf15eaac3cb9d59037683d263b41.
+- Last independently passing native AMD64 QEMU run: [38708829586](https://github.com/RyzovaTech/Ryzova-Kernel/actions/runs/38708829586), source commit ad60322c64b7cf15eaac3cb9d59037683d263b41.
 - The diff from that tested commit to pinned baseline affects docs and the retired 9front sync file, **not kernel source**.
 - Four pinned Git tree IDs cover sys/src/9, sys/include, amd64/include, and ryzova, in [baseline manifest](../ryzova/baselines/amd64-phase4.0.json).
 - This phase changes **no hardware driver, kernel memory manager, scheduler, or kernel source**.

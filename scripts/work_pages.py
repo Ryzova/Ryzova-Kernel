@@ -12,9 +12,9 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def build(dest, mib=4096, stride=4096):
+def build(dest, mib=4096, stride=4096, *, swap=False):
     subprocess.run(['cc', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
-                    f'-DWORK_MIB={mib}', f'-DSTRIDE={stride}',
+                    *(['-DK11_SWAP'] if swap else []), f'-DWORK_MIB={mib}', f'-DSTRIDE={stride}',
                     ROOT / 'tests/fixtures/work_pages.S', '-o', dest], check=True)
 
 

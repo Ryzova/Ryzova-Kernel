@@ -1,6 +1,6 @@
 # H0 hardware baseline — amd64 pc64
 
-Source inventory at `f3bdf973ba11bf36b28ae4a35a2bf308a8e59230`. The separate runtime sample is the successful [native QEMU run 46095887169](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/46095887169). Its source-provenance.txt records guest source `e8ee28391eccf1061898910f5b2004520b0ad3b3`. The observations below use fresh-boot-serial.log from that single run.
+Source inventory at `f3bdf973ba11bf36b28ae4a35a2bf308a8e59230`. The separate runtime sample is the successful [native QEMU run 46095887169](https://github.com/RyzovaTech/Ryzova-Kernel/actions/runs/46095887169). Its source-provenance.txt records guest source `e8ee28391eccf1061898910f5b2004520b0ad3b3`. The observations below use fresh-boot-serial.log from that single run.
 
 | Device | Discovery or attachment evidence | Observed operation |
 | --- | --- | --- |

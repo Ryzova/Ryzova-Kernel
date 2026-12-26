@@ -15,7 +15,7 @@ a real dedicated 9P/virtio-SCSI storage barrier, exact W4 two-flush ACKs,
 fresh boot file-SHA recovery after QEMU SIGKILL, and injected write/cache
 failure and sticky-uncertainty denial (error 1117 / zero ACKs).
 Full evidence and generated independent acceptance JSON:
-https://github.com/Ryzova/Ryzova-Kernel/actions/runs/41304810910
+https://github.com/RyzovaTech/Ryzova-Kernel/actions/runs/41304810910
 
 The new `compact-windows-main-integration.yml` additionally guards the
 exact main-targeted PR and rejects non-Windows source changes and falsely

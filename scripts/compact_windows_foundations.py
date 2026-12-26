@@ -56,7 +56,12 @@ def replay():
     # Older tests use constant /tmp names. Isolate them without changing the checkout.
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp)
-        src = out/'compact-win-scale'
+        # Mirror W14's relative includes without modifying the shared Core sources.
+        headers = Path('sys/src/cmd/ryzwork')
+        (out/headers).mkdir(parents=True)
+        for header in ('k10pe.h', 'k10read.h'):
+            shutil.copyfile(ROOT/headers/header, out/headers/header)
+        src = out/'ryzova-foundations/compact-win-scale'
         shutil.copytree(SOURCE, src)
         for n, count in enumerate([9, 6, 6, 4, 5], 14):
             folder = src/f'w{n}'
@@ -72,7 +77,7 @@ def replay():
                 raise ValueError(report)
             (out/f'results_w{n}.json').write_text(result)
             print(f'W{n} passed {count}/{count}', flush=True)
-        print(subprocess.check_output(['python3',src/'w19/w19_qualification_gate.py'], cwd=out, text=True))
+        print(subprocess.check_output(['python3',src/'w19/w19_qualification_gate.py', '--evidence', out], cwd=out, text=True))
 
 
 if __name__ == '__main__':

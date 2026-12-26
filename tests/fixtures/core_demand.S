@@ -9,6 +9,9 @@
     add (%rsi),%eax
 #else
     mov %ecx,(%rsi)
+#ifdef K11_SWAP
+    mov %ecx,4092(%rsi)
+#endif
 #endif
     add $STRIDE,%rsi
     dec %ecx
@@ -22,6 +25,10 @@
     inc %ecx
     cmp %ecx,(%rsi)
     jne 3f
+#ifdef K11_SWAP
+    cmp %ecx,4092(%rsi)
+    jne 3f
+#endif
     cmp %ecx,%edx
     jne 2b
     /* Unaligned scalar and vector reads across a page boundary. */

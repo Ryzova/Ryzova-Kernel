@@ -40,8 +40,8 @@ read fails the access. There is no snapshot of the entire file.
 Clean pages can be evicted and read again. Dirty pages that are zero
 outside a single eight-byte window can be saved exactly as compact
 in-memory records. Other dirty pages stay resident. When neither eviction
-nor packing can make room, execution stops with a memory fault. There is
-no disk swap. Metadata scales with resident frames and saved records.
+nor packing can make room, execution stops with a memory fault. This default uses no disk swap. [K11](TOS1-K11.md) adds
+explicit file backing with `--swap MIB`. Metadata scales with resident frames and saved records.
 Two-page operands check permissions and obtain both frames before writing.
 A failed operand cannot leave a partial store.
 
@@ -77,6 +77,6 @@ The native QEMU integration gate runs a shorter test of 2048 locations
 spread over 4 GiB for ELF and 2 GiB for each of PE and Mach-O. It requires
 the 256-page cap, actual restores, zero remaining records and a successful
 ordinary launch afterward. These are sparse working sets. Dense multi-GiB
-dirty workloads need a larger budget or additional backing storage.
+dirty workloads need a larger budget or explicit K11 backing storage.
 No general application compatibility or physical-device qualification is
 implied.

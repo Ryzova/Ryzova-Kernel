@@ -4,6 +4,7 @@
 #ifndef CW_PLAN9
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include <strings.h>
 #include <sys/stat.h>
@@ -15,6 +16,11 @@ typedef long ssize_t;
 typedef long long off_t;
 #endif
 #include "api.h"
+#ifdef CW_PLAN9
+#include "k10pe.h"
+#else
+#include "../../../sys/src/cmd/ryzwork/k10pe.h"
+#endif
 #include "scale_foundations.h"
 
 typedef char ScaleSparseSize[sizeof(ryz_w15_sparse_rec_t)==24?1:-1];
@@ -48,7 +54,7 @@ scaleopen(char *name, uint64_t *size)
 }
 
 static int
-scanscale(int fd,uint64_t length,int inspect,int gui,ryz_w14_report_t *rep)
+scanscale(int fd,uint64_t length,int inspect,int gui,int cli,ryz_w14_report_t *rep)
 {
     ryz_w14_policy_t policy;
     int status;
@@ -56,7 +62,7 @@ scanscale(int fd,uint64_t length,int inspect,int gui,ryz_w14_report_t *rep)
     policy.allow_delay_load=1;
     policy.allow_gui=inspect || gui;
     policy.allow_cert_meta=policy.allow_pdata=
-        policy.allow_tls=policy.allow_relocs=inspect;
+        policy.allow_tls=policy.allow_relocs=inspect || cli;
     status=ryz_w14_inspect_fd(fd,length,&policy,rep);
     if(inspect){
 #ifdef CW_PLAN9
@@ -76,8 +82,8 @@ scanscale(int fd,uint64_t length,int inspect,int gui,ryz_w14_report_t *rep)
 enum {
     SPage=4096, SFrames=64, SRecords=4096, SSlots=1024, STables=64,
     SPipeLimit=256, SWidth=160, SHeight=96, SSwap=8*1024*1024,
-    SPipe=CW_API_COUNT, SDesktop, SGetDC, SReleaseDC, SSetPixel, SGetPixel,
-    SPost, SPeek, SStdout=0x10001, SStderr=0x10002, SDC=0x20001
+    SCli=CW_API_COUNT, SPipe, SDesktop, SGetDC, SReleaseDC, SSetPixel, SGetPixel,
+    SPost, SPeek, SStdin=0x10000,SStdout=0x10001, SStderr=0x10002, SDC=0x20001
 };
 typedef struct ScaleSlot ScaleSlot;
 struct ScaleSlot {
@@ -86,7 +92,9 @@ struct ScaleSlot {
     char module[RYZ_W14_MAX_NAME_LEN],name[RYZ_W14_MAX_NAME_LEN];
 };
 typedef struct Scale Scale;
+typedef struct Cli Cli;
 struct Scale {
+    Cli *cli;
     CwMachine machine;
     int fd, pipes, display, stdio, swap, acquired, closed;
     uint64_t dcowner;
@@ -157,6 +165,9 @@ symbol(Scale *s,uint64_t rva,char *buf,int lower)
     }
     return 0;
 }
+
+static int transfer(void *,uint64_t,unsigned char *,size_t,unsigned);
+#include "scale_cli.h"
 
 static int
 binding(Scale *s,char *module,char *name)
@@ -233,9 +244,10 @@ imports(Scale *s,uint32_t va,uint32_t bytes,int delay)
             if(hint>0x7ffffffdU || !metadata(s,hint,thunk,2) ||
                !symbol(s,hint+2,name,0))return CW_UNSUPPORTED;
             id=binding(s,module,name);
+            if(id<0 && s->cli)id=SCli;
             if(id<0)return CW_API;
             s->imports[s->slots].rva=(uint32_t)(table+n);
-            if(delay){
+            if(delay || s->cli){
                 strcpy(s->imports[s->slots].module,module);
                 strcpy(s->imports[s->slots].name,name);
             }
@@ -312,8 +324,10 @@ admit(Scale *s)
         dir[i]=rd_u32(opt+112+i*8);
         size[i]=rd_u32(opt+116+i*8);
         if(!dir[i] && !size[i])continue;
-        if(!dir[i] || !size[i] || (i!=1 && i!=12 && i!=13))return CW_UNSUPPORTED;
+        if(!dir[i] || !size[i])return CW_UNSUPPORTED;
+        if(i!=1 && i!=12 && i!=13 && !s->cli)return CW_UNSUPPORTED;
     }
+    if(s->cli && (rc=cli_metadata(s,dir,size))!=CW_OK)return rc;
     rc=imports(s,dir[1],size[1],0);
     if(rc)return rc;
     if(s->slots!=p->import_slots_total)return CW_HEADER;
@@ -379,13 +393,14 @@ transfer(void *ctx,uint64_t at,unsigned char *buf,size_t n,unsigned right)
         else{
             if(off<2*SPage){
                 memcpy(s->stack,&s->win.teb,sizeof s->win.teb);
-                memcpy(s->stack+SPage,&s->win.peb,sizeof s->win.peb);
+                memcpy(s->stack+SPage,&s->win.peb,s->cli?32:sizeof s->win.peb);
             }
             memcpy(buf,s->stack+off,n);
         }
         return 1;
     }
-    if(rva>=s->pe.size_of_image || n>s->pe.size_of_image-rva)return 0;
+    if(rva>=s->pe.size_of_image || n>s->pe.size_of_image-rva)
+        return s->cli && cli_transfer(s,at,buf,n,right);
     if(rva<s->pe.size_of_headers && n<=s->pe.size_of_headers-rva && right==CW_R){
         if(buf)memcpy(buf,s->header+rva,n);
         return 1;
@@ -395,6 +410,7 @@ transfer(void *ctx,uint64_t at,unsigned char *buf,size_t n,unsigned right)
     if(right==CW_X && (rva-d->virtual_address+n>d->raw_size ||
        rva-d->virtual_address+n>d->virtual_size))return 0;
     if(right==CW_W){
+        if(s->cli && s->cli->protected_page && overlaps(at,n,s->cli->protected_page,SPage))return 0;
         for(i=0;i<s->tables;i++)
             if(overlaps(rva,n,s->iat[i].begin,s->iat[i].end-s->iat[i].begin))return 0;
     }
@@ -450,9 +466,14 @@ filecall(Scale *s,int id,uint64_t *a,uint64_t *result)
     if(a[4] || !transfer(s,a[3],NULL,4,CW_W))return CW_API;
     if(id==CW_WRITE_FILE && (h==SStdout || h==SStderr)){
         unsigned index=(unsigned)h-SStdout;
-        if(n>CW_OUTPUT_LIMIT-s->written[index])return CW_BOUNDS;
-        if(n && !transfer(s,a[1],s->output[index]+s->written[index],n,CW_R))return CW_MEMORY;
-        s->written[index]+=n;
+        if(s->cli){
+            int rc=cli_output(s,index,a[1],n);
+            if(rc)return rc;
+        }else{
+            if(n>CW_OUTPUT_LIMIT-s->written[index])return CW_BOUNDS;
+            if(n && !transfer(s,a[1],s->output[index]+s->written[index],n,CW_R))return CW_MEMORY;
+            s->written[index]+=n;
+        }
     }else if(id==CW_WRITE_FILE){
         if(!s->pipeout || h!=s->pipeout || !n || n>SPipeLimit-s->pending ||
            !lookup(&s->handles,s->pipein))return CW_API;
@@ -605,8 +626,19 @@ dispatch(Scale *s)
         args[4]=rd_u64(frame);
     }
     switch(id){
+    case SCli:
+        rc=cli_call(s,slot,args,&result);
+        if(rc==CW_UNIMPLEMENTED){
+#ifdef CW_PLAN9
+            fprint(2,"CW_CLI unsupported %s!%s\n",slot->module,slot->name);
+#else
+            fprintf(stderr,"CW_CLI unsupported %s!%s\n",slot->module,slot->name);
+#endif
+        }
+        break;
     case CW_GET_STD_HANDLE:
-        if((uint32_t)args[0]==UINT32_MAX-10)result=SStdout;
+        if(s->cli && (uint32_t)args[0]==UINT32_MAX-9)result=SStdin;
+        else if((uint32_t)args[0]==UINT32_MAX-10)result=SStdout;
         else if((uint32_t)args[0]==UINT32_MAX-11)result=SStderr;
         else {result=UINT64_MAX;s->win.teb.last_error=87;}
         break;
@@ -663,6 +695,7 @@ execute(Scale *s)
     s->win.teb.stack_base=m->stack_base+CW_STACK;
     s->win.teb.stack_limit=m->stack_base+2*SPage;
     s->win.teb.thread_id=s->win.teb.process_id=1;
+    if(s->cli && (rc=cli_start(s))!=CW_OK)return rc;
     while(m->instructions<s->budget){
         if(m->ip>=CW_THUNK_BASE){count=1;rc=dispatch(s);}
         else{
@@ -709,7 +742,12 @@ launchscale(Scale *s,int argc,char **argv)
     s->budget=CW_MAX_STEPS;
     for(i=0;i<argc;i++){
         if(!strcmp(argv[i],"-argv"))break;
-        if(!strcmp(argv[i],"-stdio"))s->stdio=1;
+        if(!strcmp(argv[i],"-cli") && !i){
+            s->cli=calloc(1,sizeof *s->cli);
+            if(!s->cli)return CW_MEMORY;
+        }
+        else if(!strcmp(argv[i],"-stdin") && s->cli && !s->cli->input)s->cli->input=1;
+        else if(!strcmp(argv[i],"-stdio"))s->stdio=1;
         else if(!strcmp(argv[i],"-inspect"))inspect=1;
         else if(!strcmp(argv[i],"-pipe"))s->pipes=1;
         else if(!strcmp(argv[i],"-surface"))s->display=1;
@@ -719,14 +757,29 @@ launchscale(Scale *s,int argc,char **argv)
         }else if(!strcmp(argv[i],"-A") && i+1<argc){
             if(!number(argv[++i],&s->masks[1]))return CW_API;
         }else if(!strcmp(argv[i],"-b") && i+1<argc){
-            if(!number(argv[++i],&s->budget) || !s->budget || s->budget>CW_MAX_STEPS)return CW_BUDGET;
+            if(!number(argv[++i],&s->budget) || !s->budget || s->budget>(s->cli?CW_TRACE_MAX_STEPS:CW_MAX_STEPS))return CW_BUDGET;
         }else return CW_API;
     }
-    if(i+2!=argc || (inspect && (path || s->pipes || s->display || s->stdio)))return CW_API;
+    if(s->cli){
+        char *name,*tail,*args[128];
+        int k;
+        if(i+2>argc || inspect || s->pipes || s->display || cw_present)return CW_API;
+        name=argv[i+1];
+        for(tail=name;*tail;tail++)if(*tail=='/' || *tail=='\\')name=tail+1;
+        s->cli->module[0]='C';s->cli->module[1]=':';s->cli->module[2]='\\';
+        if(!*name || !cw_launch_text(name,s->cli->module+3,257))return CW_API;
+        if(argc-i-1>128)return CW_API;
+        args[0]=name;
+        for(k=1;k<argc-i-1;k++)args[k]=argv[i+1+k];
+        if(!cw_launch_argv(s->cli->command,argc-i-1,args))return CW_API;
+    }else if(i+2!=argc || (inspect && (path || s->pipes || s->display || s->stdio)))return CW_API;
     if(cw_present && (!s->display || inspect))return CW_API;
     s->fd=scaleopen(argv[i+1],&length);
     if(s->fd<0)return CW_HEADER;
-    rc=scanscale(s->fd,length,inspect,s->display && cw_present,&s->pe);
+    /* A closed standard descriptor may have been re-used by scaleopen.
+     * Never read the image as stdin or write guest output to scratch. */
+    if(s->cli && s->fd<3)return CW_API;
+    rc=scanscale(s->fd,length,inspect,s->display && cw_present,s->cli!=NULL,&s->pe);
     if(inspect){s->stdio=1;return rc;}
     if(rc)return rc;
     rc=admit(s);
@@ -739,6 +792,9 @@ int
 cw_scale(int argc,char **argv)
 {
     int rc,i;
+#ifdef CW_PLAN9
+    uint32_t guestexit=0;
+#endif
     Scale *s=calloc(1,sizeof *s);
     ryz_w15_stats_t stat;
     CwMachine *m;
@@ -748,6 +804,15 @@ cw_scale(int argc,char **argv)
     m=&s->machine;
     rc=launchscale(s,argc,argv);
     stat=ryz_w15_get_stats(s->pager);
+    if(s->cli && (!s->stdio || rc)){
+        Cli *c=s->cli;
+#ifdef CW_PLAN9
+        fprint(2,"CW_CLI callbacks=%ud heap_peak=%ud stdin=%ud stdout=%ud stderr=%ud\n",
+#else
+        fprintf(stderr,"CW_CLI callbacks=%u heap_peak=%u stdin=%u stdout=%u stderr=%u\n",
+#endif
+               m->plan.tls_count,c->peak,c->received,s->written[0],s->written[1]);
+    }
     if(!s->stdio || rc){
 #ifdef CW_PLAN9
         fprint(2,"CW_SCALE status=%s steps=%ud code=%ud imports=%ud bound=%ud peak=%llud faults=%llud sparse=%llud spills=%llud restored=%llud pipe=%ud messages=%ud pixels=%ud\n",
@@ -760,16 +825,30 @@ cw_scale(int argc,char **argv)
             (unsigned long long)stat.swap_restores,s->piped,s->messages,s->pixels);
     }
     if(!rc && m->exited){
-        for(i=0;i<2;i++)
-            if(s->written[i] && write(i+1,s->output[i],s->written[i])!=(long)s->written[i])rc=CW_API;
+        for(i=0;i<2;i++){
+            unsigned char *bytes=s->cli?s->cli->output[i]:s->output[i];
+            unsigned pos=0;
+            while(pos<s->written[i]){
+                long sent=write(i+1,bytes+pos,s->written[i]-pos);
+                if(sent<=0){rc=CW_API;break;}
+                pos+=(unsigned)sent;
+            }
+        }
+#ifdef CW_PLAN9
+        if(!rc && s->cli && s->stdio)guestexit=m->exit_code;
+#endif
         if(!rc && m->exit_code)rc=m->exit_code>255?1:(int)m->exit_code;
     }
+    cli_destroy(s->cli);
     ryz_w18_destroy(s->screen);
     ryz_w17_table_destroy(&s->handles);
     ryz_w15_destroy(s->pager);
     if(s->swap>=0)close(s->swap);
     if(s->fd>=0)close(s->fd);
     free(s);
+#ifdef CW_PLAN9
+    if(guestexit)exits(smprint("guest exit %ud",guestexit));
+#endif
     return rc;
 }
 #ifndef CW_PLAN9

@@ -244,6 +244,9 @@ k6command(int argc, char **argv)
 	if(b->stats)
 		fprint(2, "K6 jobs=%d lanes=%d peak=%d peak_mib=%d failed=%d\n",
 			b->next, b->width, b->peak, b->peakmib, failed);
+	if(b->stats && b->peakswap)
+		fprint(2, "K11_BATCH budget_mib=%d peak_mib=%d reserved_mib=%d\n",
+			b->swapbudget, b->peakswap, b->swapused);
 	if(b->stats && b->adaptive)
 		fprint(2, "K7 samples=%d limited=%d fallbacks=%d bypasses=%d lanes=%d budget_mib=%d\n",
 			b->samples, b->limited, b->fallbacks, b->bypasses, b->limit, b->room);

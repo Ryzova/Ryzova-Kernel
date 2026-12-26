@@ -48,4 +48,4 @@ conventions are found, update fixtures and implementation together.
    labelling real-device support release-qualified.
 
 No upstream sync, kernel ABI, scheduler, memory manager or non-driver code
-changes are part of this track. See [D0 audit draft PR #12](https://github.com/Ryzova/Ryzova-Kernel/pull/12).
+changes are part of this track. See [D0 audit draft PR #12](https://github.com/RyzovaTech/Ryzova-Kernel/pull/12).

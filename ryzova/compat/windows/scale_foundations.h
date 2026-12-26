@@ -6,8 +6,8 @@
 /* W14 */
 
 /* W14 raises structural limits from W13's 4 MiB / 256-slot / 4-DLL ceilings
- * to bounded streaming admission supporting 128 GiB+ virtual images. */
-#define RYZ_W14_DEFAULT_MAX_VIRTUAL_IMAGE  (128ULL * 1024ULL * 1024ULL * 1024ULL)
+ * to bounded streaming admission for PE32+ (32-bit SizeOfImage). */
+#define RYZ_W14_DEFAULT_MAX_VIRTUAL_IMAGE  0xffffffffULL
 #define RYZ_W14_MAX_SECTIONS               96U
 #define RYZ_W14_MAX_IMPORT_MODULES         256U
 #define RYZ_W14_MAX_IMPORT_SLOTS           16384U
@@ -15,7 +15,7 @@
 #define RYZ_W14_MAX_DELAY_SLOTS            16384U
 #define RYZ_W14_MAX_RELOC_BLOCKS           65536U
 #define RYZ_W14_MAX_PDATA_ENTRIES          524288U
-#define RYZ_W14_MAX_NAME_LEN               96U
+#define RYZ_W14_MAX_NAME_LEN               256U
 
 /* PE Data Directory indices */
 #define RYZ_PE_DIR_EXPORT      0U
@@ -184,7 +184,8 @@ static int pread_exact(
     uint32_t *bytes_read_acc
 ) {
     uint64_t end = 0;
-    if (add_u64_ovf(offset, (uint64_t)len, &end) || end > file_size) {
+    if ((bytes_read_acc && len > (16U << 20) - *bytes_read_acc) ||
+        add_u64_ovf(offset, (uint64_t)len, &end) || end > file_size) {
         return -1;
     }
     uint8_t *dst = (uint8_t *)buf;
@@ -250,38 +251,8 @@ static int rva_in_virtual_image(
     return 0;
 }
 
-static int read_cstr_rva(
-    int fd,
-    uint64_t file_size,
-    const ryz_w14_section_t *secs,
-    uint16_t sec_count,
-    uint32_t size_of_headers,
-    uint64_t rva,
-    char *out,
-    size_t max_len,
-    uint32_t *bytes_read_acc
-) {
-    if (max_len == 0) return -1;
-    uint64_t off = 0;
-    if (rva_to_offset(secs, sec_count, size_of_headers, rva, 1, &off) != 0) {
-        return -1;
-    }
-    for (size_t i = 0; i < max_len - 1; i++) {
-        uint8_t ch = 0;
-        if (pread_exact(fd, file_size, off + i, &ch, 1, bytes_read_acc) != 0) {
-            return -1;
-        }
-        if (ch == 0) {
-            out[i] = '\0';
-            return (i > 0) ? 0 : -1;
-        }
-        if (ch < 0x20 || ch > 0x7e) {
-            return -1;
-        }
-        out[i] = (char)ch;
-    }
-    out[max_len - 1] = '\0';
-    return -1; /* unterminated */
+static int import_read(void *ctx, K10Word off, unsigned char *dst, unsigned n) {
+    return pread_exact(*(int *)ctx, UINT64_MAX, off, dst, n, NULL) == 0;
 }
 
 /* Bounded baseline Compact Windows registry (matches existing W1-W12 console subset).
@@ -474,6 +445,10 @@ ryz_w14_status_t ryz_w14_inspect_fd(
         return out->status;
     }
 
+    if (num_dirs > 16 || 112 + num_dirs * 8 > read_opt ||
+        out->size_of_headers > file_size || out->size_of_headers > out->size_of_image ||
+        opt_off + opt_size + 40ULL * num_sections > out->size_of_headers)
+        return out->status = RYZ_W14_ERR_BAD_OPT_HEADER;
     data_dir_t dirs[16];
     memset(dirs, 0, sizeof(dirs));
     uint32_t avail_dirs = num_dirs < 16U ? num_dirs : 16U;
@@ -482,6 +457,8 @@ ryz_w14_status_t ryz_w14_inspect_fd(
         if (pos + 8U > read_opt) break;
         dirs[i].va = rd_u32(opt + pos);
         dirs[i].size = rd_u32(opt + pos + 4);
+        if ((!dirs[i].size) != (!dirs[i].va))
+            return out->status = RYZ_W14_ERR_BAD_OPT_HEADER;
     }
 
     if (dirs[RYZ_PE_DIR_CLR].va != 0 || dirs[RYZ_PE_DIR_CLR].size != 0) {
@@ -533,12 +510,17 @@ ryz_w14_status_t ryz_w14_inspect_fd(
         }
         if (secs[i].raw_size > 0) {
             uint64_t rend = 0;
-            if (add_u64_ovf(secs[i].raw_offset, secs[i].raw_size, &rend) || rend > file_size) {
+            if (secs[i].raw_offset < out->size_of_headers ||
+                add_u64_ovf(secs[i].raw_offset, secs[i].raw_size, &rend) || rend > file_size) {
                 out->status = RYZ_W14_ERR_BAD_SECTION;
                 return out->status;
             }
         }
         for (uint16_t j = 0; j < i; j++) {
+            if (secs[i].raw_size && secs[j].raw_size &&
+                secs[i].raw_offset < secs[j].raw_offset + secs[j].raw_size &&
+                secs[j].raw_offset < secs[i].raw_offset + secs[i].raw_size)
+                return out->status = RYZ_W14_ERR_SECTION_OVERLAP;
             uint64_t jspan = secs[j].virtual_size > secs[j].raw_size
                                  ? secs[j].virtual_size
                                  : secs[j].raw_size;
@@ -747,155 +729,33 @@ ryz_w14_status_t ryz_w14_inspect_fd(
     }
 
     /* 10. Normal Import Table (DataDirectory[1]) — breaks W13 256-slot limit */
-    if (dirs[RYZ_PE_DIR_IMPORT].va != 0 && dirs[RYZ_PE_DIR_IMPORT].size != 0) {
-        uint64_t imp_off = 0;
-        if (rva_to_offset(secs, num_sections, out->size_of_headers,
-                          dirs[RYZ_PE_DIR_IMPORT].va, 20U, &imp_off) != 0) {
-            out->status = RYZ_W14_ERR_BAD_IMPORT;
-            return out->status;
-        }
-        for (uint32_t m = 0; m < RYZ_W14_MAX_IMPORT_MODULES; m++) {
-            uint8_t desc[20];
-            if (pread_exact(fd, file_size, imp_off + (uint64_t)m * 20ULL,
-                            desc, 20, &out->metadata_bytes_read) != 0) {
-                out->status = RYZ_W14_ERR_BAD_IMPORT;
-                return out->status;
-            }
-            uint32_t ilt_rva = rd_u32(desc + 0);
-            uint32_t name_rva = rd_u32(desc + 12);
-            uint32_t iat_rva = rd_u32(desc + 16);
-            if (ilt_rva == 0 && name_rva == 0 && iat_rva == 0) break;
-
-            char mod_name[RYZ_W14_MAX_NAME_LEN];
-            if (read_cstr_rva(fd, file_size, secs, num_sections, out->size_of_headers,
-                              name_rva, mod_name, sizeof(mod_name),
-                              &out->metadata_bytes_read) != 0) {
-                out->status = RYZ_W14_ERR_BAD_IMPORT;
-                return out->status;
-            }
-            out->import_modules++;
-            uint32_t table_rva = ilt_rva ? ilt_rva : iat_rva;
-            uint64_t thunk_off = 0;
-            if (rva_to_offset(secs, num_sections, out->size_of_headers,
-                              table_rva, 8U, &thunk_off) != 0) {
-                out->status = RYZ_W14_ERR_BAD_IMPORT;
-                return out->status;
-            }
-            for (uint32_t s = 0; ; s++) {
-                if (out->import_slots_total >= RYZ_W14_MAX_IMPORT_SLOTS) {
-                    out->status = RYZ_W14_ERR_LIMIT;
-                    return out->status;
-                }
-                uint8_t th[8];
-                if (pread_exact(fd, file_size, thunk_off + (uint64_t)s * 8ULL,
-                                th, 8, &out->metadata_bytes_read) != 0) {
-                    out->status = RYZ_W14_ERR_BAD_IMPORT;
-                    return out->status;
-                }
-                uint64_t entry = rd_u64(th);
-                if (entry == 0) break;
-                out->import_slots_total++;
-                if (entry & IMAGE_ORDINAL_FLAG64) {
-                    out->import_ordinals++;
-                    if (policy->strict_imports) {
-                        out->status = RYZ_W14_ERR_BAD_IMPORT;
-                        return out->status;
-                    }
-                } else {
-                    char sym[RYZ_W14_MAX_NAME_LEN];
-                    if (read_cstr_rva(fd, file_size, secs, num_sections, out->size_of_headers,
-                                      (entry & 0x7FFFFFFFULL) + 2ULL, sym, sizeof(sym),
-                                      &out->metadata_bytes_read) != 0) {
-                        out->status = RYZ_W14_ERR_BAD_IMPORT;
-                        return out->status;
-                    }
-                    int lk = ryz_w14_registry_lookup(mod_name, sym);
-                    if (lk == 1) out->import_matched++;
-                    else if (lk == 0) out->import_missing_export++;
-                    else out->import_unknown_module++;
-                    if (policy->strict_imports && lk != 1) {
-                        out->status = RYZ_W14_ERR_BAD_IMPORT;
-                        return out->status;
-                    }
-                }
-            }
-        }
+    K10Section sections[K10Sections];
+    K10Input in = {&fd, import_read, file_size, 0};
+    K10Table normal, delay;
+    for (unsigned i = 0; i < num_sections; i++) {
+        sections[i].va = secs[i].virtual_address;
+        sections[i].raw = secs[i].raw_offset;
+        sections[i].bytes = secs[i].raw_size;
     }
-
-    /* 11. Delay-Load Import Table (DataDirectory[13]) — lazy stub planning */
-    if (dirs[RYZ_PE_DIR_DELAY_IMPORT].va != 0 && dirs[RYZ_PE_DIR_DELAY_IMPORT].size != 0) {
-        if (!policy->allow_delay_load) {
-            out->status = RYZ_W14_ERR_BAD_DELAY_IMPORT;
-            return out->status;
-        }
-        uint64_t dl_off = 0;
-        if (rva_to_offset(secs, num_sections, out->size_of_headers,
-                          dirs[RYZ_PE_DIR_DELAY_IMPORT].va, 32U, &dl_off) != 0) {
-            out->status = RYZ_W14_ERR_BAD_DELAY_IMPORT;
-            return out->status;
-        }
-        for (uint32_t m = 0; m < RYZ_W14_MAX_DELAY_MODULES; m++) {
-            uint8_t d[32];
-            if (pread_exact(fd, file_size, dl_off + (uint64_t)m * 32ULL,
-                            d, 32, &out->metadata_bytes_read) != 0) {
-                out->status = RYZ_W14_ERR_BAD_DELAY_IMPORT;
-                return out->status;
-            }
-            uint32_t attrs = rd_u32(d + 0);
-            uint32_t name_ref = rd_u32(d + 4);
-            uint32_t int_ref = rd_u32(d + 16);
-            if (attrs == 0 && name_ref == 0 && int_ref == 0) break;
-            if ((attrs & 1U) == 0U) {
-                /* Require modern RVA-based delay descriptors */
-                out->status = RYZ_W14_ERR_BAD_DELAY_IMPORT;
-                return out->status;
-            }
-            char mod_name[RYZ_W14_MAX_NAME_LEN];
-            if (read_cstr_rva(fd, file_size, secs, num_sections, out->size_of_headers,
-                              name_ref, mod_name, sizeof(mod_name),
-                              &out->metadata_bytes_read) != 0) {
-                out->status = RYZ_W14_ERR_BAD_DELAY_IMPORT;
-                return out->status;
-            }
-            out->delay_modules++;
-            uint64_t int_off = 0;
-            if (rva_to_offset(secs, num_sections, out->size_of_headers,
-                              int_ref, 8U, &int_off) != 0) {
-                out->status = RYZ_W14_ERR_BAD_DELAY_IMPORT;
-                return out->status;
-            }
-            for (uint32_t s = 0; ; s++) {
-                if (out->delay_slots_total >= RYZ_W14_MAX_DELAY_SLOTS) {
-                    out->status = RYZ_W14_ERR_LIMIT;
-                    return out->status;
-                }
-                uint8_t th[8];
-                if (pread_exact(fd, file_size, int_off + (uint64_t)s * 8ULL,
-                                th, 8, &out->metadata_bytes_read) != 0) {
-                    out->status = RYZ_W14_ERR_BAD_DELAY_IMPORT;
-                    return out->status;
-                }
-                uint64_t entry = rd_u64(th);
-                if (entry == 0) break;
-                out->delay_slots_total++;
-                out->delay_lazy_stubs_planned++;
-                if (entry & IMAGE_ORDINAL_FLAG64) {
-                    out->delay_ordinals++;
-                } else {
-                    char sym[RYZ_W14_MAX_NAME_LEN];
-                    if (read_cstr_rva(fd, file_size, secs, num_sections, out->size_of_headers,
-                                      (entry & 0x7FFFFFFFULL) + 2ULL, sym, sizeof(sym),
-                                      &out->metadata_bytes_read) != 0) {
-                        out->status = RYZ_W14_ERR_BAD_DELAY_IMPORT;
-                        return out->status;
-                    }
-                }
-            }
-        }
-    }
-
-    out->status = RYZ_W14_OK;
-    return RYZ_W14_OK;
+    if (!k10imports(&in, sections, num_sections, dirs[1].va, dirs[1].size, 0,
+                    policy->strict_imports, ryz_w14_registry_lookup, &normal))
+        return out->status = RYZ_W14_ERR_BAD_IMPORT;
+    if ((!policy->allow_delay_load && dirs[13].va) ||
+        !k10imports(&in, sections, num_sections, dirs[13].va, dirs[13].size, 1,
+                    0, NULL, &delay))
+        return out->status = RYZ_W14_ERR_BAD_DELAY_IMPORT;
+    out->metadata_bytes_read += in.bytes;
+    out->import_modules = normal.modules;
+    out->import_slots_total = normal.slots;
+    out->import_ordinals = normal.ordinals;
+    out->import_matched = normal.matched;
+    out->import_missing_export = normal.missing;
+    out->import_unknown_module = normal.unknown;
+    out->delay_modules = delay.modules;
+    out->delay_slots_total = delay.slots;
+    out->delay_ordinals = delay.ordinals;
+    out->delay_lazy_stubs_planned = delay.slots;
+    return out->status = RYZ_W14_OK;
 }
 
 /* W15 */

@@ -20,8 +20,8 @@ int main(void) {
     const uint64_t TIMELINE_120_GIB = 120ULL * ONE_GIB;
     const uint32_t MAX_SLABS = 16U; /* 1 MiB RAM cap */
 
-    const char *rpath = "/tmp/ryz_m16_render.cache";
-    int rfd = open(rpath, O_RDWR | O_CREAT | O_TRUNC, 0600);
+    const char *rpath = "ryz_m16_render.cache";
+    int rfd = open(rpath, O_RDWR | O_CREAT | O_EXCL, 0600);
     assert(rfd >= 0);
 
     ryz_m16_cache_t *c = ryz_m16_create(TIMELINE_120_GIB, MAX_SLABS, 2U, -1, rfd, 8ULL * 1024ULL * 1024ULL);
@@ -79,7 +79,7 @@ int main(void) {
     ryz_m16_destroy(c);
 
     /* Test 4: Render-cache corruption detection */
-    int cfd = open("/tmp/ryz_m16_corrupt.cache", O_RDWR | O_CREAT | O_TRUNC, 0600);
+    int cfd = open("ryz_m16_corrupt.cache", O_RDWR | O_CREAT | O_EXCL, 0600);
     assert(cfd >= 0);
     ryz_m16_cache_t *cc = ryz_m16_create(16ULL * ONE_GIB, 4U, 0U, -1, cfd, 0);
     make_frame_slab(frame, 999U);
@@ -91,17 +91,17 @@ int main(void) {
     assert(ryz_m16_read_slab(cc, 0, readback) == RYZ_M16_ERR_CORRUPT);
     ryz_m16_destroy(cc);
     close(cfd);
-    unlink("/tmp/ryz_m16_corrupt.cache");
+    unlink("ryz_m16_corrupt.cache");
 
     /* Test 5: Quota enforcement */
-    int qfd = open("/tmp/ryz_m16_quota.cache", O_RDWR | O_CREAT | O_TRUNC, 0600);
+    int qfd = open("ryz_m16_quota.cache", O_RDWR | O_CREAT | O_EXCL, 0600);
     assert(qfd >= 0);
     ryz_m16_cache_t *cq = ryz_m16_create(16ULL * ONE_GIB, 4U, 0U, -1, qfd, 100000ULL);
     assert(ryz_m16_write_render_slab(cq, 0, frame) == RYZ_M16_OK);
     assert(ryz_m16_write_render_slab(cq, RYZ_M16_SLAB_SIZE, frame) == RYZ_M16_ERR_QUOTA);
     ryz_m16_destroy(cq);
     close(qfd);
-    unlink("/tmp/ryz_m16_quota.cache");
+    unlink("ryz_m16_quota.cache");
 
     close(rfd);
     unlink(rpath);

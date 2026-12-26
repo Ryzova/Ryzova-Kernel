@@ -369,13 +369,14 @@ def main(image):
     for marker in ('K1_LINUX_OK', 'K1_WINDOWS_OK', 'K1_MACOS_OK', 'K1_RETURN_OK',
                    'TOS1_T3_COMMANDS_OK', 'TOS1_T5_GUIDE_OK', 'TOS1_T6_SEARCH_OK',
                    'TOS1_T7_CHAINS_OK', 'TOS1_T8_FILES_OK',
-                   'K13_HOME_OK', 'K11_PE_OK', 'K13_DENIED_OK', 'K12_PIPE_OK', 'K13_STREAM_OK', 'K2_MEMORY_OK', 'K13_RETURN_OK', 'K3_DEMAND_OK', 'K9_LINK_OK',
+                   'K13_HOME_OK', 'K11_PE_OK', 'K13_DENIED_OK', 'K12_PIPE_OK', 'K13_STREAM_OK', 'K2_MEMORY_OK', 'K13_RETURN_OK', 'K3_DEMAND_OK', 'K9_LINK_OK', 'K10_INSPECT_OK',
                    'K4_JOBS_OK', 'K4_CONTROL_OK', 'K4_CAPTURE_OK', 'K4_RETURN_OK',
                    'K5_LOADERS_OK', 'K5_PAGING_OK', 'K5_RETURN_OK',
                    'K5_L7_OK', 'K5_L8_OK', 'K5_L9_OK', 'K5_L10_OK', 'K5_L11_OK',
                    'K5_W10_OK', 'K5_M11_OK',
                    'K6_PARALLEL_OK', 'K6_BUDGET_OK', 'K6_ORDER_OK', 'K6_RECOVERY_OK',
-                   'K7_CAPACITY_OK', 'K7_ADAPTIVE_OK', 'K7_ORDER_OK', 'K7_RECOVERY_OK'):
+                   'K7_CAPACITY_OK', 'K7_ADAPTIVE_OK', 'K7_ORDER_OK', 'K7_RECOVERY_OK',
+                   'K11_QUOTA_OK', 'K11_SWAP_OK'):
         if not re.search(rb'(?m)^' + marker.encode() + rb'\r?$', log):
             raise ValueError('missing combined launch evidence: ' + marker)
     if not re.search(rb'(?m)^C9_ADAPTER_OK\r?$', log):

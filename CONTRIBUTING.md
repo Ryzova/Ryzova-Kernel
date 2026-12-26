@@ -9,7 +9,7 @@ Start with the [README](README.md), [MIT/GPLv3 license map](LICENSE.md), [build 
 | What you want to do | Best place |
 | --- | --- |
 | Ask an architecture/design question or explore an idea | GitHub Discussions **if enabled**; otherwise an appropriately scoped Issue |
-| Report a reproducible non-security bug or missing documentation | [GitHub Issues](https://github.com/Ryzova/Ryzova-Kernel/issues) |
+| Report a reproducible non-security bug or missing documentation | [GitHub Issues](https://github.com/RyzovaTech/Ryzova-Kernel/issues) |
 | Suggest a narrow code, test or documentation fix | Open an Issue for complex changes, then a focused Pull Request |
 | Report a potentially exploitable vulnerability | Follow [SECURITY.md](SECURITY.md), **not** a public issue or discussion |
 | Submit code to the upstream 9front project | Follow **9front's own contribution rules**, not Ryzova's rules alone |

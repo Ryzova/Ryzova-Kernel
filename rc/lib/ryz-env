@@ -47,13 +47,14 @@ fn ryz-help {
 		}
 	case inspect deps
 		echo ryz $1 FILE
+		if(~ $1 inspect) echo 'ryz inspect --large FILE (PE or Mach-O metadata only)'
 	case gui
 		echo 'ryz gui IMAGE [ARGS...] (foreground W10 app, Ctrl-Q closes)'
 	case proc
 		echo 'ryz proc start [OPTIONS] IMAGE [ARGS...] (print a background job ID)'
 		echo 'ryz proc hold [OPTIONS] IMAGE [ARGS...] (wait for resume before exec)'
 		echo 'ryz proc capacity (show CPU load and memory available to adaptive jobs)'
-		echo 'ryz proc parallel [--adaptive] [--jobs N] [--budget MIB] [--pin] [--stats] APP [ARGS] :: APP [ARGS]'
+		echo 'ryz proc parallel [--adaptive] [--jobs N] [--budget MIB] [--swap-budget MIB] [--pin] [--stats] APP [ARGS] :: APP [ARGS]'
 		echo 'ryz proc list | status ID | pause ID | resume ID | stop ID | wait ID'
 		echo 'ryz proc out ID | err ID | forget ID'
 		echo '16 jobs per user, with the first 64 KiB of each stream kept until forget.'
@@ -72,8 +73,8 @@ fn ryz-help {
 		echo 'ryz open --env NAME VALUE PE [ARGS...]'
 		echo 'ryz open --libs DIR MUSL-ELF [ARGS...]'
 		echo 'ryz open --paged MIB STATIC-ELF [ARGS...]'
-		echo 'ryz open --demand MIB IMAGE (static AMD64 ELF or freestanding PE/Mach-O)'
-		echo 'ryz open --demand MIB --dll PATH [--dll PATH ...] IMAGE (private AMD64 PE imports)'
+		echo 'ryz open --demand MIB [--swap MIB] IMAGE (static AMD64 ELF or freestanding PE/Mach-O)'
+		echo 'ryz open --demand MIB [--swap MIB] --dll PATH [--dll PATH ...] IMAGE (private AMD64 PE imports)'
 		echo 'ryz open [--read-dir DIR | --read-file NAME FILE] IMAGE [ARGS...]'
 	case app
 		echo 'ryz app drive linux|windows|macintosh|auto [OPTIONS] FILE [ARGS...]'
@@ -668,6 +669,7 @@ fn ryz {
 		}
 	case inspect deps
 		if(~ $#* 2) /amd64/bin/ryzwork $1 $2
+		if not if(~ $#* 3 && ~ $1 inspect && ~ $2 --large) /amd64/bin/ryzwork inspect --large $3
 		if not ryz-usage $1
 	case gui
 		if(~ $#* 1) ryz-usage gui

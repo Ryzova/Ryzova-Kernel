@@ -63,7 +63,7 @@ void main(int argc,char **argv) {
         exits(nil);
     }
     if(argc>=2 && !strcmp(argv[1],"--demand")){
-        if(argc<4)sysfatal("expected --demand MIB [--dll PATH ...] IMAGE");
+        if(argc<4)sysfatal("expected --demand MIB [--swap MIB] [--dll PATH ...] IMAGE");
         if(dm_run(0,argc-2,argv+2))exits("demand");
         exits(nil);
     }

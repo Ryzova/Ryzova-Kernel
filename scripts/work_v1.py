@@ -7,7 +7,8 @@ import subprocess
 from pathlib import Path
 from work_pages import build as build_paged
 from phase9_process import FLAGS as LINUX_FLAGS
-from core_demand import guest_images
+from core_demand import guest_images, swap_images
+from core_large import mach_image
 from core_link import images as link_images, gnu_images
 from core_engine import images as engine_images
 from work_gui import INITIAL
@@ -36,13 +37,15 @@ def integration_checks(files, url, out):
         fixture = f'tos1_t{level}_guest.rc'
         (files / fixture).write_bytes((Path('tests') / fixture).read_bytes())
     guest_images(files)
+    swap_images(files)
     link_images(files)
+    (files / 'k10-mach').write_bytes(mach_image())
     gnu_images(files)
     engine_images(files)
     subprocess.run(['cc', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
                     'tests/fixtures/core_process.S', '-o', files / 'k4-io'], check=True)
     (files / 'k4.rc').write_bytes(Path('tests/tos1_k4_guest.rc').read_bytes())
-    for level in (5, 6, 7):
+    for level in (5, 6, 7, 11):
         (files / f'k{level}.rc').write_bytes(Path(f'tests/tos1_k{level}_guest.rc').read_bytes())
     for name, fixture in [('fork7', 'l7_fork'), ('memory8', 'l8_memory'),
                           ('ipc9', 'l9_ipc'), ('vm10', 'l10_vm'), ('sync11', 'l11_sync')]:
@@ -124,6 +127,14 @@ def integration_script(url):
         'ryz open --memory 1 --demand 1 --dll leaf.dll --dll bridge.dll client.exe >[2]receipt || exit k9run',
         "grep 'K9_LINK libs=2 imports=538 ' receipt && grep -s 'iat_fills=[4-9]' receipt || exit k9link",
         "grep 'charged_peak=256 ' receipt && grep -s 'remaining=0' receipt && echo K9_LINK_OK || exit k9usage",
+        'ryz inspect --large client.exe >plan || exit k10pe',
+        "grep 'imports=537 delay=0 ' plan && grep -s 'execution=off' plan || exit k10imports",
+        f'hget {url}/k10-mach >k10-mach || exit k10get',
+        'ryz inspect --large k10-mach >plan || exit k10mac',
+        "grep 'cpu=arm64 image_bytes=335544320 dylibs=50 strong=40 weak=6 reexport=4 ' plan || exit k10libs",
+        "grep -s 'execution=off signature=unverified' plan || exit k10receipt",
+        'if(ryz open --demand 1 k10-mach >[2]error) exit k10admit',
+        "grep -s 'standalone thin AMD64 image' error && echo K10_INSPECT_OK || exit k10refusal",
         f'hget {url}/k4-io >k4-io && hget {url}/k4.rc >k4.rc && . ./k4.rc || exit k4',
         'for(app in k5-elf k5-win k5-mac k5-pe k5-mach k5-fault){',
         f'    hget {url}/$app >$app || exit k5get',
@@ -142,12 +153,13 @@ def integration_script(url):
         'echo K5_PAGING_OK',
         'if(ryz open k5-fault >result >[2]receipt) exit k5fault',
         "grep -s 'unsupported-opcode' receipt && ryz open k5-win && echo K5_RETURN_OK || exit k5recovery",
-        'for(app in fork7 memory8 ipc9 channel9 vm10 threads10 sync11 team11 k5.rc k6.rc k7.rc){',
+        'for(app in fork7 memory8 ipc9 channel9 vm10 threads10 sync11 team11 k5.rc k6.rc k7.rc k11.rc k11-elf k11-pe k11-mach){',
         f'    hget {url}/$app >$app || exit k5fixture',
         '}',
         '. ./k5.rc || exit k5team',
         '. ./k6.rc || exit k6team',
         '. ./k7.rc || exit k7team',
+        '. ./k11.rc || exit k11team',
         '} || exit integration',
     ]
 

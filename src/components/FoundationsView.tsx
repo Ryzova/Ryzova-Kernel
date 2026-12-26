@@ -79,7 +79,7 @@ interface FoundationsData {
     tests_passed: number;
     tests_total: number;
     asan_ubsan: string;
-    max_virtual_image_gib: number;
+    max_size_of_image_bytes: number;
     file_size_bytes: number;
     size_of_image_bytes: number;
     sections: number;
@@ -290,7 +290,7 @@ export default function FoundationsView({ onOpenFile }: Props) {
   }, []);
 
   if (!data) {
-    return <div className="p-6 font-mono text-xs text-[#8092a8]">Loading verified foundations results…</div>;
+    return <div className="p-6 font-mono text-xs text-[#8092a8]">Loading foundations snapshots…</div>;
   }
 
   const maxMs = Math.max(data.k5?.scalar_ms || 1, data.k5?.k5_batch_ms || 1, data.k5?.k5_ir_cache_ms || 1);
@@ -299,12 +299,11 @@ export default function FoundationsView({ onOpenFile }: Props) {
     <div className="space-y-4">
       <div className="p-4 rounded border border-[#1d2530] bg-[#0b0f14] font-mono text-xs text-[#9cb0c5]">
         <div className="text-[#f0f6fc] font-semibold mb-1">
-          Drop-in reference implementations built &amp; verified in this container (gcc -O2 -std=c11 + Python 3 + OpenSSL 3)
+          Foundations · saved host experiment results
         </div>
         <div className="text-[#788ca3]">
-          Note: full repo directories <code className="text-cyan-300">sys/</code>, <code className="text-cyan-300">ryzova/</code>, and{' '}
-          <code className="text-cyan-300">scripts/</code> are absent from this import snapshot, so these standalone GPL-3.0-only modules
-          are ready to copy into the full Ryzova-Kernel checkout. Physical hardware qualification remains fail-closed.
+          For current results use the K10 CI artifact. The native inspector shares W14 and M15
+          metadata readers. VS Code execution, Final Cut Pro and physical hardware remain unqualified.
         </div>
       </div>
 
@@ -532,7 +531,7 @@ export default function FoundationsView({ onOpenFile }: Props) {
             </span>
           </div>
           <div className="text-[11px] text-[#9cb0c5] flex flex-wrap gap-x-4 gap-y-1">
-            <span>ceiling: {data.w14.max_virtual_image_gib} GiB</span>
+            <span>PE32+ SizeOfImage: 32-bit field</span>
             <span>fixture: {(data.w14.file_size_bytes / 1e6).toFixed(1)} MB disk / {(data.w14.size_of_image_bytes / 1e6).toFixed(1)} MB virt</span>
             <span>streamed read: <strong className="text-cyan-300">{(data.w14.metadata_bytes_read / 1024).toFixed(1)} KiB</strong></span>
             <span>sections: {data.w14.sections} · subsystem: {data.w14.subsystem} (GUI gated)</span>

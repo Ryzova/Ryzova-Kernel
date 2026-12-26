@@ -15,6 +15,8 @@
 #define CW_TLS_CALLBACKS 8U
 #define CW_TLS_RESERVE 8192U
 #define CW_TLS_RETURN (UINT64_MAX-1)
+/* Interpreter-only. Never accepted by the regular PE planner. */
+#define CW_PROFILE_CLI 4U
 #define CW_PROFILE_DEFER_IMPORTS 1U
 #define CW_PROFILE_OPAQUE_UNWIND 2U
 #define CW_PROFILE_TRACE (CW_PROFILE_DEFER_IMPORTS|CW_PROFILE_OPAQUE_UNWIND)

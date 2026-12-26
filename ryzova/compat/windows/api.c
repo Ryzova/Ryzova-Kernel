@@ -305,7 +305,7 @@ int cw_heap_release(CwMachine *m,uint64_t at) {
 }
 /* Exact byte count or conversion. The caller bounds the input to 32768
    units, so three bytes per unit and the destination offset fit uint32_t. */
-static uint32_t encode_wide(const unsigned char *input,uint32_t units,unsigned char *output,int strict) {
+uint32_t cw_encode_wide(const unsigned char *input,uint32_t units,unsigned char *output,int strict) {
     uint32_t at=0,i,c,low;
     for(i=0;i<units;i++) {
         c=input[i*2]|(uint32_t)input[i*2+1]<<8;
@@ -337,17 +337,17 @@ static uint64_t wide_to_multi(CwMachine *m,const uint64_t *a) {
         if(units==32768)return fail(s,ERR_PARAMETER);
     }else units=(uint32_t)count;
     if(units>32768 || !(input=cw_memory(m,a[2],(size_t)units*2,CW_R)))return fail(s,ERR_NOACCESS);
-    needed=encode_wide(input,units,NULL,(a[1]&0x80)!=0);
+    needed=cw_encode_wide(input,units,NULL,(a[1]&0x80)!=0);
     if(!needed)return fail(s,1113);
     if(!capacity)return needed;
     if((uint32_t)capacity<needed)return fail(s,122);
     if(!a[4] || !(output=cw_memory(m,a[4],needed,CW_W)))return fail(s,ERR_NOACCESS);
     if(a[2]<=a[4]?a[4]-a[2]<(uint64_t)units*2:a[2]-a[4]<needed)return fail(s,ERR_PARAMETER);
-    return encode_wide(input,units,output,0);
+    return cw_encode_wide(input,units,output,0);
 }
 /* Decode one UTF-8 scalar. A malformed prefix consumes only its valid
  * continuation prefix, leaving the next independent byte for the caller. */
-static uint32_t utf8_scalar(const unsigned char *p,uint32_t n,uint32_t *used,int *partial) {
+uint32_t cw_utf8_scalar(const unsigned char *p,uint32_t n,uint32_t *used,int *partial) {
     uint32_t value,need,i,low=0x80,high=0xbf;
     *used=1;
     if(p[0]<0x80)return p[0];
@@ -385,7 +385,7 @@ static uint64_t console_read(CwServices *s,unsigned char *dst,uint32_t units,uns
             if(in->position==in->size)break;
         }
         partial=0;
-        c=utf8_scalar(in->data+in->position,in->size-in->position,&used,&partial);
+        c=cw_utf8_scalar(in->data+in->position,in->size-in->position,&used,&partial);
         if(partial && !in->eof){
             if(pos && !in->line_mode)break;
             if(!cw_console_refill(in))return fail(s,1117);
@@ -453,7 +453,7 @@ static uint64_t console_call(CwMachine *m,unsigned int id,const uint64_t *a) {
        then use the ordinary write path for shared quotas and short writes.
        At most three UTF-8 bytes per UTF-16 unit fit even in the worst case. */
     encoded=s->output[2-fd];
-    bytes=encode_wide(buf,units,encoded,1);
+    bytes=cw_encode_wide(buf,units,encoded,1);
     if(!bytes)return fail(s,1113);
     if(cw_console_write(s,fd-1,encoded,bytes,0,0))return fail(s,1117);
     if(count)put32(count,units);
@@ -472,7 +472,7 @@ int cw_launch_text(const char *text,uint16_t *out,size_t capacity) {
     while(size<capacity*3 && p[size])size++;
     if(size==capacity*3)return 0;
     for(i=0;i<size;i+=used){
-        c=utf8_scalar(p+i,size-i,&used,NULL);
+        c=cw_utf8_scalar(p+i,size-i,&used,NULL);
         if(c==UINT32_MAX || at+(c>=0x10000?2:1)>=capacity){
             out[0]=0;return 0;
         }
@@ -534,7 +534,7 @@ static uint64_t multi_to_wide(CwMachine *m,const uint64_t *a) {
     if(n>65536 || !(src=cw_memory(m,a[2],n,CW_R)))return fail(s,ERR_NOACCESS);
     for(pass=0;pass<2;pass++){
         for(i=0;i<n;i+=used){
-            c=utf8_scalar(src+i,n-i,&used,NULL);
+            c=cw_utf8_scalar(src+i,n-i,&used,NULL);
             if(c==UINT32_MAX){
                 if(a[1]&8)return fail(s,1113);
                 c=0xfffd;
