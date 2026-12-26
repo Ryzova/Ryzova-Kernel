@@ -18,6 +18,8 @@ See [K9](TOS1-K9.md) for demand-paged PE imports and explicit private DLLs.
 
 See [K10](TOS1-K10.md) for large PE and Mach-O inspection and host audit evidence.
 
+See [K11](TOS1-K11.md) for private swap, repeated-word compression and parallel disk quotas.
+
 See [K5](TOS1-K5.md) for bounded AMD64 instruction grouping and reproducible benchmarks.
 
 ## K0 · Audit and ownership

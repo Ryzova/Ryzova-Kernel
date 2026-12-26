@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# A 4 GiB ELF touches two distant words on each of 512 pages.
+# First run without disk permission, then force the 1 MiB disk quota.
+if(ryz plan --swap 2 k11-elf >result >[2]receipt) exit k11flag
+if(ryz open --demand 1 k11-elf >result >[2]receipt) exit k11off
+if(grep -s K11_SWAP receipt) exit k11implicit
+if(ryz open --demand 1 --swap 1 k11-elf >result >[2]receipt) exit k11cap
+grep 'K11_SWAP quota_pages=256 peak_slots=256 .*denied=[1-9].* error=0 remaining_slots=0' receipt || {cat receipt; exit k11full}
+if(ryz proc parallel --swap-budget 1 --demand 1 --swap 2 k11-elf :: --demand 1 k11-pe >result >[2]receipt) exit k11over
+grep -s 'exceeds parallel swap budget' receipt || exit k11reason
+echo K11_QUOTA_OK
+
+# Two separate files may be open at once. Charge both full reservations,
+# drain both readers before refunding, then admit the last job.
+ryz plan --demand 1 --swap 2 k11-pe >plan && grep 'swap_mib=2 ' plan || exit k11plan
+ryz proc parallel --jobs 2 --budget 2 --swap-budget 4 --stats --demand 1 --swap 2 k11-elf :: --demand 1 --swap 2 k11-pe :: --demand 1 --swap 2 k11-mach >result >[2]receipt || {cat receipt; exit k11batch}
+grep 'WORK_TAGS_OK' result || exit k11data
+grep 'K6 jobs=3 lanes=2 peak=2 peak_mib=2 failed=0' receipt || exit k11width
+grep 'K11_BATCH budget_mib=4 peak_mib=4 reserved_mib=0' receipt || exit k11refund
+grep '^K11_SWAP quota_pages=512 .*writes=[1-9].* reads=[1-9].* reused=[1-9].* denied=0 error=0 remaining_slots=0$' receipt >swaps || exit k11read
+cat swaps
+~ `{wc -l <swaps} 3 || exit k11count
+grep 'charged_peak=256 .*remaining=0' receipt >charges && ~ `{wc -l <charges} 3 || exit k11charged
+echo K11_SWAP_OK
