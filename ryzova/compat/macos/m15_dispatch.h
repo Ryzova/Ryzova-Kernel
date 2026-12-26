@@ -5,12 +5,20 @@ static OcInstance *
 oc_object(OcRuntime *rt, Word receiver)
 {
     unsigned int i;
+    unsigned char word[8];
     for(i=0;i<rt->instances;i++){
         OcInstance *o=&rt->instance[i];
         if(o->address==receiver && o->cls &&
-           read_le(rt->arena+(receiver-MAC8_BASE),8)==o->cls)return o;
+           oc_storage(rt,receiver,word,8,0) && read_le(word,8)==o->cls)return o;
     }
     return 0;
+}
+
+static int
+oc_clear(OcRuntime *rt,OcInstance *o)
+{
+    static unsigned char zero[OcMaxInstance];
+    return oc_storage(rt,o->address,zero,o->size,1);
 }
 
 static Word
@@ -18,19 +26,21 @@ oc_instance(OcRuntime *rt, OcClass *c, Word extra)
 {
     OcInstance *o;
     unsigned int size;
-    unsigned char *data;
+    unsigned char data[8];
     if(!c || !c->registered || extra>OcMaxInstance-c->size || rt->instances==OcInstances)
         return 0;
     size=(c->size+(unsigned int)extra+15)&~15U;
     if(size>OcStorage-rt->used)return 0;
     o=&rt->instance[rt->instances++];
-    o->address=HEAP_BASE+rt->used;
+    o->address=oc_heap(rt)+rt->used;
     o->cls=c->cls;
     o->size=size;
     rt->used+=size;
-    data=rt->arena+(o->address-MAC8_BASE);
-    memset(data,0,size);
     write_le(data,8,o->cls);
+    if(!oc_clear(rt,o) || !oc_storage(rt,o->address,data,8,1)){
+        o->cls=0;
+        return 0;
+    }
     return o->address;
 }
 
@@ -54,12 +64,16 @@ static int
 oc_message(OcRuntime *rt, const Mac8Image *plan, const unsigned char *stack,
            int super, Word *self, Word sel, Word *result)
 {
+    unsigned char pair[16];
     const unsigned char *p;
     Word current=0, owner;
     OcMethod *m;
     OcClass *c;
     if(super){
-        p=guest_read(plan,rt->arena,stack,*self,16,1);
+        if(rt->io){
+            if(!rt->io->transfer(rt->io->context,*self,pair,16,Mac8Read))return -1;
+            p=pair;
+        }else p=guest_read(plan,rt->arena,stack,*self,16,1);
         if(!p)return -1;
         *self=read_le(p,8);
         current=read_le(p+8,8);
@@ -143,7 +157,7 @@ oc_call(OcRuntime *rt, const Mac8Image *plan, const unsigned char *stack,
         if(!a)return 1;
         o=oc_object(rt,a);
         if(!o)return -1;
-        memset(rt->arena+(o->address-MAC8_BASE),0,o->size);
+        if(!oc_clear(rt,o))return -1;
         o->cls=0;
     }else if(!strcmp(name,"_class_getName") || !strcmp(name,"_class_getSuperclass") ||
              !strcmp(name,"_class_isMetaClass") || !strcmp(name,"_class_getInstanceSize")){

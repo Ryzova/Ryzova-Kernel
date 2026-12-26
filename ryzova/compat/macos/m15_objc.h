@@ -3,7 +3,7 @@
  * this launch. Guest addresses never become native function pointers. */
 enum {
     OcNames = 320, OcWidth = 128, OcMethods = 128, OcCacheSlots = 64, OcInstances = 128,
-    OcMaxInstance = 4096, OcStorage = 128*1024,
+    OcMaxInstance = 4096, OcStorage = Mac21Storage,
     OcDynamic = 0x22000, OcMethodHandle = 0x23000, OcDispatch = 6
 };
 
@@ -28,6 +28,7 @@ struct OcCacheEntry {
 };
 typedef struct OcRuntime OcRuntime;
 struct OcRuntime {
+    Mac21IO *io;
     const Mac14Link *link;
     const Mac14Object *main_image;
     OcCacheEntry cache[OcCacheSlots];
@@ -50,7 +51,9 @@ oc_code(const OcRuntime *rt, Word imp)
 {
     const Mac14Object *o=rt->main_image;
     unsigned int i, j;
-    int arm=o->plan.cpu==Arm64;
+    int arm;
+    if(rt->io)return rt->io->exported(rt->io->context,imp);
+    arm=o->plan.cpu==Arm64;
     if(arm && imp%4)return 0;
     if(oc_in(imp,arm?4:1,MAC8_BASE+o->text,o->text_size))return 1;
     /* A private IMP must be an exact, validated guest function export.
@@ -64,12 +67,45 @@ oc_code(const OcRuntime *rt, Word imp)
     return 0;
 }
 
-/* Read only mapped image data, never the service, heap or stack ranges. */
-static const unsigned char *
-oc_image(const OcRuntime *rt, Word at, unsigned int size)
+/* Metadata never borrows a frame. A subsequent name, selector or
+ * superclass lookup can fault and evict the page we just read. */
+static int
+oc_image(const OcRuntime *rt, Word at, unsigned int size, unsigned char *dst, unsigned int rights)
 {
-    if(!mac8_access(&rt->main_image->plan,at,size,Mac8Read))return 0;
-    return rt->arena+(at-MAC8_BASE);
+    Mac21IO *io=rt->io;
+    if(io){
+        if(at<io->base || at>=io->end || size>io->end-at)return 0;
+        return io->transfer(io->context,at,dst,size,rights);
+    }
+    if(!mac8_access(&rt->main_image->plan,at,size,rights))return 0;
+    if(dst){
+        if(rights==Mac8Write)memmove(rt->arena+(at-MAC8_BASE),dst,size);
+        else memmove(dst,rt->arena+(at-MAC8_BASE),size);
+    }
+    return 1;
+}
+
+static Word
+oc_heap(const OcRuntime *rt)
+{
+    return rt->io?rt->io->heap:HEAP_BASE;
+}
+
+static int
+oc_storage(OcRuntime *rt,Word at,unsigned char *data,unsigned int size,int write)
+{
+    if(!oc_in(at,size,oc_heap(rt),OcStorage))return 0;
+    if(rt->io)return rt->io->transfer(rt->io->context,at,data,size,write?Mac8Write:Mac8Read);
+    if(write)memmove(rt->arena+(at-MAC8_BASE),data,size);
+    else memmove(data,rt->arena+(at-MAC8_BASE),size);
+    return 1;
+}
+
+static Word
+oc_ref(OcRuntime *rt,Word at)
+{
+    unsigned char data[8];
+    return oc_image(rt,at,8,data,Mac8Read)?read_le(data,8):0;
 }
 
 static Word
@@ -78,11 +114,11 @@ oc_intern(OcRuntime *rt, const char *key)
     unsigned int i;
     Word at;
     for(i=0;i<rt->names;i++)
-        if(!strcmp(rt->strings[i],key))return HEAP_BASE+i*OcWidth;
+        if(!strcmp(rt->strings[i],key))return oc_heap(rt)+i*OcWidth;
     if(i==OcNames)return 0;
-    at=HEAP_BASE+i*OcWidth;
+    at=oc_heap(rt)+i*OcWidth;
     memmove(rt->strings[i],key,strlen(key)+1);
-    memmove(rt->arena+(at-MAC8_BASE),key,strlen(key)+1);
+    if(!oc_storage(rt,at,(unsigned char *)rt->strings[i],strlen(key)+1,1))return 0;
     rt->names++;
     return at;
 }
@@ -90,7 +126,7 @@ oc_intern(OcRuntime *rt, const char *key)
 static const char *
 oc_string(const OcRuntime *rt, Word key)
 {
-    Word offset=key-HEAP_BASE;
+    Word offset=key-oc_heap(rt);
     if(offset%OcWidth || offset/OcWidth>=rt->names)return 0;
     return rt->strings[offset/OcWidth];
 }
@@ -100,9 +136,15 @@ oc_key(OcRuntime *rt, Word at, const unsigned char *stack)
 {
     unsigned int i;
     char name[OcWidth];
+    unsigned char byte;
     const unsigned char *p;
+    if(at>~(Word)0-OcWidth)return 0;
     for(i=0;i<OcWidth;i++){
-        p=oc_image(rt,at+i,1);
+        p=oc_image(rt,at+i,1,&byte,Mac8Read)?&byte:0;
+        if(!p && rt->io && rt->io->objc &&
+           (oc_in(at+i,1,rt->io->top-StackBytes,StackBytes) ||
+            oc_in(at+i,1,rt->io->heap,OcStorage)) &&
+           rt->io->transfer(rt->io->context,at+i,&byte,1,Mac8Read))p=&byte;
         if(!p && stack && stack_span(at+i,1))p=stack+(at+i-StackBase);
         if(!p && stack && oc_in(at+i,1,HEAP_BASE,Mac8HeapBytes))
             p=rt->arena+(at+i-MAC8_BASE);
@@ -213,32 +255,34 @@ oc_add(OcRuntime *rt, Word owner, Word key, Word types, Word imp)
 static int
 oc_method_list(OcRuntime *rt, Word owner, Word list)
 {
-    const unsigned char *p;
-    const Mac15Info *info=&rt->main_image->objc;
+    unsigned char p[24];
+    Mac21IO *io=rt->io;
+    const Mac14Object *o=rt->main_image;
+    Word selectors=io?io->selectors:MAC8_BASE+o->objc.selectors;
+    unsigned int refs=io?io->refs:o->objc.refs;
     unsigned int flags, size, count, i;
     Word name, types, imp, at;
     if(!list)return 1;
-    p=oc_image(rt,list,8);
-    if(!p || list%4)return 0;
+    if(list%4 || !oc_image(rt,list,8,p,Mac8Read))return 0;
     flags=read_le(p,4);
     if((flags!=24 || list%8) && flags!=0x8000000cU)return 0;
     size=flags&255;
     count=read_le(p+4,4);
-    if(count>OcMethods-rt->methods || !oc_image(rt,list,8+size*count))return 0;
+    if(count>OcMethods-rt->methods || !oc_image(rt,list,8+size*count,0,Mac8Read))return 0;
     for(i=0;i<count;i++){
         at=list+8+i*size;
-        p=oc_image(rt,at,size);
-        if(!p)return 0;
+        if(!oc_image(rt,at,size,p,Mac8Read))return 0;
         if(size==12){
             name=at+sign_extend(read_le(p,4),32);
             types=at+4+sign_extend(read_le(p+4,4),32);
             imp=at+8+sign_extend(read_le(p+8,4),32);
-            if(name%8 || !oc_in(name,8,MAC8_BASE+info->selectors,8*info->refs))return 0;
-            name=read_le(rt->arena+(name-MAC8_BASE),8);
+            if(name%8 || !oc_in(name,8,selectors,8*refs))return 0;
+            name=oc_ref(rt,name);
         }else{
             name=read_le(p,8); types=read_le(p+8,8); imp=read_le(p+16,8);
         }
-        if(!oc_in(imp,1,MAC8_BASE+rt->main_image->text,rt->main_image->text_size))return 0;
+        if(!oc_in(imp,1,io?io->base+io->text:MAC8_BASE+o->text,
+                  io?io->bytes:o->text_size))return 0;
         name=oc_key(rt,name,0);
         types=oc_key(rt,types,0);
         if(!oc_add(rt,owner,name,types,imp))return 0;
@@ -249,15 +293,19 @@ oc_method_list(OcRuntime *rt, Word owner, Word list)
 static int
 oc_register_image(OcRuntime *rt)
 {
-    const Mac15Info *info=&rt->main_image->objc;
-    const unsigned char *p, *ro;
+    const Mac15Info *info=rt->io?0:&rt->main_image->objc;
+    Word classes=info?MAC8_BASE+info->classes:rt->io->classes;
+    Word selectors=info?MAC8_BASE+info->selectors:rt->io->selectors;
+    unsigned int count=info?info->count:rt->io->count;
+    unsigned int nrefs=info?info->refs:rt->io->refs;
+    unsigned char p[40],ro[72],slot[8];
     unsigned int i, j, depth, flags;
     Word address, name, next, root, refs[Mac15Selectors];
     OcClass *c, *parent;
-    for(i=0;i<info->count;i++){
-        address=read_le(rt->arena+info->classes+8*i,8);
-        p=oc_image(rt,address,40);
-        if(!p || address%8 || oc_class(rt,address))return 0;
+    if(count>Mac15Classes || nrefs>Mac15Selectors)return 0;
+    for(i=0;i<count;i++){
+        address=oc_ref(rt,classes+8*i);
+        if(!oc_image(rt,address,40,p,Mac8Read) || address%8 || oc_class(rt,address))return 0;
         c=&rt->table[rt->classes];
         c->cls=address;
         c->meta=read_le(p,8);
@@ -265,11 +313,10 @@ oc_register_image(OcRuntime *rt)
         if(c->meta==address || c->meta%8 || oc_class(rt,c->meta))return 0;
         for(j=0;j<2;j++){
             address=j?c->meta:c->cls;
-            p=oc_image(rt,address,40);
-            if(!p || !mac8_access(&rt->main_image->plan,address,40,Mac8Write))return 0;
+            if(!oc_image(rt,address,40,p,Mac8Read) ||
+               !oc_image(rt,address,40,0,Mac8Write))return 0;
             next=read_le(p+32,8);
-            ro=oc_image(rt,next,72);
-            if(!ro || next%8)return 0;
+            if(next%8 || !oc_image(rt,next,72,ro,Mac8Read))return 0;
             flags=read_le(ro,4);
             if((flags&3)!=(j|(c->parent?0U:2U)) || (flags&~3U) ||
                read_le(ro+40,8) || read_le(ro+64,8))return 0;
@@ -297,16 +344,19 @@ oc_register_image(OcRuntime *rt)
         }
         root=parent->meta;
         parent=oc_class(rt,c->parent);
-        p=oc_image(rt,c->meta,40);
-        if(!p || read_le(p,8)!=root || read_le(p+8,8)!=(parent?parent->meta:c->cls))return 0;
+        if(!oc_image(rt,c->meta,40,p,Mac8Read) || read_le(p,8)!=root || read_le(p+8,8)!=(parent?parent->meta:c->cls))return 0;
     }
     /* Delay canonicalization until all relative selector slots were read. */
-    for(i=0;i<info->refs;i++){
-        address=read_le(rt->arena+info->selectors+8*i,8);
+    for(i=0;i<nrefs;i++){
+        address=oc_ref(rt,selectors+8*i);
         refs[i]=oc_key(rt,address,0);
         if(!refs[i])return 0;
     }
-    for(i=0;i<info->refs;i++)
-        write_le(rt->arena+info->selectors+8*i,8,refs[i]);
+    for(i=0;i<nrefs;i++){
+        write_le(slot,8,refs[i]);
+        if(rt->io){
+            if(!oc_image(rt,selectors+8*i,8,slot,Mac8Write))return 0;
+        }else write_le(rt->arena+info->selectors+8*i,8,refs[i]);
+    }
     return 1;
 }

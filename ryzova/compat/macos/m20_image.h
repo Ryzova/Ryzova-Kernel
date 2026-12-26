@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* File-backed AMD64 Mach-O admission. The only opens come from argv.
+/* File-backed AMD64 and ARM64 Mach-O admission. The only opens come from argv.
  * __LINKEDIT stays on disk. Each mapped file range carries a module
  * number in the high bits of its pager cookie, never a host address. */
 #include "../windows/demand.h"
 #include "m14_trie.h"
+#include "m21_io.h"
 
 enum {
     M20Files=9, M20Deps=16, M20Segments=8, M20Chunk=65536,
@@ -11,7 +12,7 @@ enum {
     M20Rebase=0, M20Bind, M20Weak, M20Deferred, M20Exports, M20Chains
 };
 #define M20_STRIDE (UINT64_C(1)<<48)
-#define M20_PUTS (UINT64_MAX-4095)
+#define M20_PUTS MAC21_SERVICE
 
 typedef struct M20Block M20Block;
 typedef struct M20Need M20Need;
@@ -38,6 +39,9 @@ struct M20Patch {
     unsigned provider, lazy;
 };
 struct M20Graph {
+    Mac21IO io;
+    PgSpace *space;
+    unsigned page, objc, runtime, symbols;
     DemandImage image;
     RyzMemSpace map;
     M20File file[M20Files];
@@ -118,10 +122,35 @@ m20_private(const char *key)
     return 1;
 }
 
-/* Restrict execution to ordinary code and data sections. No guest loader
- * callbacks, TLS initializers or object registration are provided here. */
+/* Only the executable may register Objective-C metadata. The runtime
+ * canonicalizes writable selector slots after reading all method lists. */
 static int
-m20_sections(M20File *f,const unsigned char *p,unsigned count,int text,unsigned header)
+m21_section(Mac21IO *io,const unsigned char *p,const unsigned char *q,
+            uint64_t at,uint64_t size,unsigned kind)
+{
+    if(!io || kind==1 || kind==12 || m20_fixed(q,"__objc_catlist") ||
+       m20_fixed(q,"__objc_nlcatlist") || m20_fixed(q,"__objc_nlclslist"))return 0;
+    if(m20_fixed(q,"__objc_classlist")){
+        if(io->classes || !size || at%8 || size%8 || size/8>Mac15Classes ||
+           (!m20_fixed(p+8,"__DATA_CONST") && !m20_fixed(p+8,"__DATA")))return 0;
+        io->classes=at;
+        io->count=(unsigned)(size/8);
+    }else if(m20_fixed(q,"__objc_selrefs")){
+        if(io->selectors || !size || at%8 || size%8 || size/8>Mac15Selectors ||
+           !m20_fixed(p+8,"__DATA"))return 0;
+        io->selectors=at;
+        io->refs=(unsigned)(size/8);
+    }else if(!m20_fixed(q,"__objc_data") && !m20_fixed(q,"__objc_const") &&
+             !m20_fixed(q,"__objc_classrefs") && !m20_fixed(q,"__objc_superrefs") &&
+             !m20_fixed(q,"__objc_ivar") && !m20_fixed(q,"__objc_imageinfo") &&
+             !m20_fixed(q,"__objc_methname") && !m20_fixed(q,"__objc_classname") &&
+             !m20_fixed(q,"__objc_methtype") && !m20_fixed(q,"__objc_methlist") &&
+             !m20_fixed(q,"__objc_stubs"))return 0;
+    return 1;
+}
+
+static int
+m20_sections(M20File *f,const unsigned char *p,unsigned count,int text,unsigned header,Mac21IO *io)
 {
     uint64_t va=dm64(p+24),len=dm64(p+32),off=dm64(p+40),raw=dm64(p+48);
     const unsigned char *q;
@@ -134,7 +163,7 @@ m20_sections(M20File *f,const unsigned char *p,unsigned count,int text,unsigned 
         kind=dm32(q+64)&255;
         if(memcmp(q+16,p+8,16) || at<va || size>len || at-va>len-size ||
            dm32(q+56) || dm32(q+60) || kind==9 || kind==10 || kind>=17 ||
-           !memcmp(q,"__objc",6))return 0;
+           (!memcmp(q,"__objc",6) && !m21_section(io,p,q,at,size,kind)))return 0;
         if(kind==1 || kind==12){
             if(text || dm32(q+48))return 0;
         }else if(size>raw || at-va>raw-size || off+at-va!=dm32(q+48))return 0;
@@ -163,7 +192,7 @@ m20_segment(M20Graph *g,unsigned index,unsigned char *p,unsigned n,unsigned head
     rights=dm32(p+60);
     sections=dm32(p+64);
     flags=dm32(p+68);
-    if(!len || va%PgSize || off%PgSize || raw>len || off>f->length || raw>f->length-off ||
+    if(!len || va%g->page || off%g->page || raw>len || off>f->length || raw>f->length-off ||
        va>=M20_STRIDE || len>M20_STRIDE-va || dm32(p+56)!=rights ||
        (n-72)%80 || (n-72)/80!=sections || f->linksize)return 0;
     if(m20_fixed(p+8,"__PAGEZERO"))
@@ -186,7 +215,7 @@ m20_segment(M20Graph *g,unsigned index,unsigned char *p,unsigned n,unsigned head
     writable=m20_fixed(p+8,"__DATA");
     if((!text && !constant && !writable) || (!text && rights!=3) ||
        (flags && !(constant && flags==16)) ||
-       !m20_sections(f,p,sections,text,header) ||
+       !m20_sections(f,p,sections,text,header,!index && g->objc?&g->io:0) ||
        !dm_add(&g->image,&g->map,tag+f->length,va,len,tag+off,raw,
                constant?RyzMemRead:rights))return 0;
     if(!text)f->data[slot]=&g->image.loads[g->image.count-1];
@@ -203,8 +232,15 @@ m20_layout(M20Graph *g,unsigned index)
     unsigned i,j,n,c,size,left,off,first=g->image.count,classic=0,chains=0,exports=0,dyld=0;
     uint64_t entry=0;
     M20Block *b;
-    if(!m20_meta(g,f,0,h,sizeof h) || dm32(h)!=0xfeedfacf || dm32(h+4)!=0x01000007 ||
-       (dm32(h+8)&0xffffff)!=3 || dm32(h+12)!=(index?6U:2U) ||
+    unsigned cpu,page;
+    if(!m20_meta(g,f,0,h,sizeof h) || dm32(h)!=0xfeedfacf)return 0;
+    cpu=dm32(h+4);
+    if(cpu==0x01000007 && (dm32(h+8)&0xffffff)==3)page=4096;
+    else if(cpu==0x0100000c && !dm32(h+8))page=16384;
+    else return 0;
+    if(index && page!=g->page)return 0;
+    g->page=page;
+    if(dm32(h+12)!=(index?6U:2U) ||
        (dm32(h+24)&0x85)!=0x85 || dm32(h+28))return 0;
     n=dm32(h+16);
     left=dm32(h+20);
@@ -260,7 +296,8 @@ m20_layout(M20Graph *g,unsigned index)
         default:return 0;
         }
     }
-    if(left || !f->bytes || !f->linksize || f->block[M20Weak].size)return 0;
+    if(left || !f->bytes || !f->linksize || f->block[M20Weak].size ||
+       (page==16384 && (f->text%4 || f->bytes%4 || entry%4)))return 0;
     for(i=first;i<g->image.count;i++){
         PgSegment *r=&g->image.loads[i];
         if(r->file_bytes && r->file_offset%M20_STRIDE+r->file_bytes>f->link)return 0;
@@ -283,5 +320,5 @@ m20_layout(M20Graph *g,unsigned index)
     b=&f->block[M20Exports];
     p=g->scratch;
     return f->id[0] && b->size && m20_meta(g,f,b->off,p,b->size) &&
-           mac14_exports(p,b->size,f->text,f->bytes,1,f->symbol,&f->symbols,g->nodes);
+           mac14_exports(p,b->size,f->text,f->bytes,page==16384?4:1,f->symbol,&f->symbols,g->nodes);
 }

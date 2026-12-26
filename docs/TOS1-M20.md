@@ -1,5 +1,6 @@
 # TOS1-M20 • Demand-paged Intel Mach-O programs
 
+See [M21](TOS1-M21.md) for the ARM64 and Objective-C extensions.
 M20 is an opt-in x86-64 interpreter profile. It connects the existing
 K3/K8 pager and batch CPU to a Mach-O linker with explicit file inputs.
 The eager M14/M15/M19 launchers keep their 4 MiB aggregate image limit and
@@ -18,7 +19,7 @@ On a Linux x86-64 host, build the same frontend from the repository root
 in Bash and substitute ./m20 for compact-macos-m8.
 
     cc -std=c11 -Wall -Wextra -Werror -pedantic -O2 \
-        ryzova/compat/macos/m20_runner.c \
+        ryzova/compat/macos/{m20_runner,m8_image,m8_start,m8_fma,m8_heap}.c \
         ryzova/compat/windows/{cpu,loader,api,crt,sync_objects,files}.c -o m20
 
 The number after --demand sets the page payload budget in MiB (1 to

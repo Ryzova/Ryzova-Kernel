@@ -35,27 +35,7 @@ m20_fill(void *ctx,uint64_t tag,unsigned char *buf,size_t bytes)
     return 1;
 }
 
-/* A single, explicitly imported terminal service. The interpreter never
- * jumps to host code. Validate the string and caller before any output. */
-static int
-m20_puts(M20Graph *g,CwMachine *m,PgSpace *s)
-{
-    unsigned n=0;
-    unsigned char *p=g->scratch;
-    uint64_t ret,sp=m->r[4],at=m->r[7];
-    if(!g->puts || sp<m->stack_base || sp>=m->initial_sp ||
-       !pg_transfer(s,sp,(unsigned char *)&ret,8,PgR) || !pg_range(s,ret,1,PgX))return CW_ABI;
-    do{
-        if(n>=M20Output-g->written || !pg_transfer(s,at++,p+n,1,PgR))return CW_API;
-    }while(p[n++]);
-    p[n-1]='\n';
-    if(write(1,p,n)!=(long)n)return CW_API;
-    g->written+=n;
-    m->r[0]=0;
-    m->r[4]=sp+8;
-    m->ip=ret;
-    return CW_OK;
-}
+#include "m21_services.h"
 
 static int
 m20_execute(M20Graph *g,PgSpace *s,unsigned *steps,unsigned *code)
@@ -79,9 +59,9 @@ m20_execute(M20Graph *g,PgSpace *s,unsigned *steps,unsigned *code)
     m->mxcsr=0x1f80;
     if(pg_transfer(s,m->initial_sp,(unsigned char *)&token,8,PgW)){
         while(*steps<CW_TRACE_MAX_STEPS){
-            if(m->ip==M20_PUTS){
+            if(m->ip>=MAC21_SERVICE){
                 count=1;
-                status=m20_puts(g,m,s);
+                status=m21_intel_service(g,m,s);
             }else{
                 count=CW_TRACE_MAX_STEPS-*steps;
                 status=cw_cpu_batch(m,&io,&count);
@@ -99,6 +79,15 @@ m20_execute(M20Graph *g,PgSpace *s,unsigned *steps,unsigned *code)
 static void
 m20_report(M20Graph *g,PgPool *pool,int status,unsigned steps,unsigned code)
 {
+    if(g->objc || g->page==16384){
+#ifdef CW_PLAN9
+        fprint(2,"M21_RUN cpu=%s page=%ud objc=%ud classes=%ud calls=%ud messages=%ud\n",
+#else
+        fprintf(stderr,"M21_RUN cpu=%s page=%u objc=%u classes=%u calls=%u messages=%u\n",
+#endif
+                g->page==16384?"arm64":"x86_64",g->page,g->objc,g->io.registered,
+                g->io.calls,g->io.messages);
+    }
 #ifdef CW_PLAN9
     fprint(2,"M20_LINK libs=%ud edges=%ud frameworks=%ud binds=%ud rebases=%ud lazy=%ud resolved=%ud applied=%ud reason=%s\n",
 #else
@@ -131,7 +120,7 @@ m20_run(int argc,char **argv)
     PgPool pool;
     PgStore store;
     PgSpace space;
-    int limit,status=CW_HEADER,inspect,swapmib=0;
+    int limit,status=CW_HEADER,inspect,swapmib=0,objc=0;
     /* Preserve K3/K11 standalone images, including the explicit swap form. */
     if(argc==2 || (argc==4 && !strcmp(argv[1],"--swap")))return dm_run(1,argc,argv);
     if(argc<3 || !(limit=ryzmem_mib(argv[0])))return 64;
@@ -142,6 +131,7 @@ m20_run(int argc,char **argv)
     }
     inspect=!strcmp(argv[1],"--inspect");
     if(inspect || !strcmp(argv[1],"--link")){argc--;argv++;}
+    if(argc>=3 && !strcmp(argv[1],"--objc")){objc=1;argc--;argv++;}
     while(argc>2){
         if(argc<4 || files==M20Files || strcmp(argv[1],"--dylib") || !*argv[2])return 64;
         paths[files++]=argv[2];
@@ -153,6 +143,7 @@ m20_run(int argc,char **argv)
     if(!g)return 65;
     memset(g,0,sizeof *g);
     g->files=files;
+    g->objc=objc;
     for(i=0;i<files;i++)g->file[i].fd=-1;
     memset(&pool,0,sizeof pool);
     pool.limit=limit*(RyzMemMiB/PgSize);
@@ -160,8 +151,14 @@ m20_run(int argc,char **argv)
     if(m20_plan(g,paths,inspect)){
         if(inspect)status=CW_OK;
         else if(swapmib && !pg_swap_open(&store,&pool,swapmib))g->error="swap-open";
-        else if(pg_start(&space,&pool,g->image.loads,g->image.count,g,m20_fill,0)){
-            status=m20_execute(g,&space,&steps,&code);
+        else if(pg_start(&space,&pool,g->image.loads,g->image.count,g,m20_fill,
+                         objc?Mac21Storage:0)){
+            if(!m21_prepare(g,&space)){
+                if(!g->error)g->error="objc-metadata";
+            }else if(g->page==16384)
+                status=mac21_arm(&g->io,CW_TRACE_MAX_STEPS,&steps,&code);
+            else status=m20_execute(g,&space,&steps,&code);
+            free(g->io.objc);
             pg_drop(&space);
             if(status && !g->error)g->error="execution";
         }else g->error="pager";

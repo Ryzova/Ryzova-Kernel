@@ -22,7 +22,11 @@ m20_dependencies(M20Graph *g,int inspect)
             for(k=0;k<j;k++)
                 if(!strcmp(d->key,f->need[k].key))reason="duplicate-edge";
             if(!strcmp(d->key,"/usr/lib/libSystem.B.dylib"))kind="system";
-            else if(m20_private(d->key)){
+            else if(!i && g->objc && !strcmp(d->key,"/usr/lib/libobjc.A.dylib")){
+                kind="objc";
+                d->provider=M20Files;
+                g->runtime=1;
+            }else if(m20_private(d->key)){
                 for(k=1;k<g->files;k++)if(!strcmp(g->file[k].id,d->key))break;
                 if(k==g->files)kind=reason="missing-library";
                 else if(g->file[k].version<d->minimum)kind=reason="version";
@@ -52,15 +56,42 @@ m20_dependencies(M20Graph *g,int inspect)
         if(reach[i]&(1U<<i))reason="cycle";
         if(!reason && !(reach[0]&(1U<<i)))reason="unused-library";
     }
+    if(!reason && g->objc && !g->runtime)reason="missing-objc";
     if(reason)g->error=reason;
     return !reason;
 }
 
+/* Only declared runtime imports can reach the interpreter. Slot zero
+ * is reserved for libSystem puts. The cache data token is never callable. */
+static const char *m21_names[]={
+    "_objc_msgSend", "_objc_msgSendSuper2", "_sel_registerName", "_sel_getUid",
+    "_sel_getName", "_sel_isEqual", "_objc_getClass", "_objc_lookUpClass",
+    "_objc_getMetaClass", "_object_getClass", "_objc_allocateClassPair",
+    "_objc_registerClassPair", "_class_createInstance", "_object_dispose",
+    "_class_getName", "_class_getSuperclass", "_class_isMetaClass",
+    "_class_getInstanceSize", "_class_addMethod", "_class_replaceMethod",
+    "_class_getInstanceMethod", "_class_getClassMethod", "_class_respondsToSelector",
+    "_class_getMethodImplementation", "_method_exchangeImplementations",
+    "_method_getImplementation", "_method_getName", "_method_getTypeEncoding",
+    "_method_setImplementation"
+};
+#define M21_NAMES (sizeof m21_names/sizeof m21_names[0])
+
 static uint64_t
 m20_symbol(M20Graph *g,unsigned provider,const char *name)
 {
-    M20File *f=&g->file[provider];
+    M20File *f;
     unsigned i;
+    if(provider==M20Files){
+        if(!strcmp(name,"__objc_empty_cache"))return MAC21_SERVICE+4096;
+        for(i=0;i<M21_NAMES;i++){
+            if(strcmp(name,m21_names[i]))continue;
+            g->symbols|=1U<<i;
+            return MAC21_SERVICE+16*(i+1);
+        }
+        return 0;
+    }
+    f=&g->file[provider];
     if(!provider){
         if(strcmp(name,"_puts"))return 0;
         g->puts=1;
@@ -237,16 +268,16 @@ m20_chains(M20Graph *g,M20File *f)
         size=dm32(q);
         pages=dm16(q+20);
         format=dm16(q+6);
-        if(size<22+pages*2 || size>imports-starts-offset || dm16(q+4)!=PgSize ||
+        if(size<22+pages*2 || size>imports-starts-offset || dm16(q+4)!=g->page ||
            (format!=6 && format!=2) || dm64(q+8)!=r->address-f->base || dm32(q+16) ||
-           pages>(r->memory_bytes+PgSize-1)/PgSize)return 0;
+           pages>(r->memory_bytes+g->page-1)/g->page)return 0;
         prev=starts+offset+size;
         for(j=0;j<pages;j++){
             pos=dm16(q+22+j*2);
             if(pos==65535)continue;
             for(;;){
-                at=(uint64_t)j*PgSize+pos;
-                if(pos>PgSize-8 || !m20_slot(r,at))return 0;
+                at=(uint64_t)j*g->page+pos;
+                if(pos>g->page-8 || !m20_slot(r,at))return 0;
                 tag=r->file_offset+at;
                 if(!m20_meta(g,f,tag%M20_STRIDE,word,8))return 0;
                 value=dm64(word);
@@ -283,7 +314,7 @@ m20_plan(M20Graph *g,char **path,int inspect)
     for(i=0;i<g->files;i++){
         f=&g->file[i];
         if(!m20_open(f,path[i])){g->error="open";return 0;}
-        if(i)f->base=g->file[i-1].end+PgSize;
+        if(i)f->base=((g->file[i-1].end+g->page-1)/g->page+1)*g->page;
         g->filebytes+=f->length;
         if(!m20_layout(g,i)){g->error="layout";return 0;}
     }

@@ -97,7 +97,7 @@ def fields(report):
             re.findall(r'(\w+)=([\w-]+)', report.decode('ascii'))}
 
 
-class Demand(unittest.TestCase):
+class DemandFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         temp = tempfile.TemporaryDirectory()
@@ -106,7 +106,7 @@ class Demand(unittest.TestCase):
         root = dy.m1.ROOT/'ryzova/compat'
         subprocess.run(['cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-pedantic',
                         '-fsanitize=undefined', '-fno-sanitize-recover=all',
-                        root/'macos/m20_runner.c',
+                        *(root/'macos'/(s+'.c') for s in 'm20_runner m8_image m8_start m8_fma m8_heap'.split()),
                         *(root/'windows'/(s+'.c') for s in 'cpu loader api crt sync_objects files'.split()),
                         '-o', cls.runner], check=True)
 
@@ -115,11 +115,13 @@ class Demand(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
-    def launch(self, app, *libraries, want=0, output=b'', reason='ok', inspect=False, swap=None):
+    def launch(self, app, *libraries, want=0, output=b'', reason='ok', inspect=False, swap=None, objc=False):
         args = [self.runner, '--demand', '1']
         if swap is not None:
             args.extend(['--swap', str(swap)])
         args.append('--inspect' if inspect else '--link')
+        if objc:
+            args.append('--objc')
         for i, data in enumerate(libraries):
             p = self.root/f'library {i}'
             p.write_bytes(data)
@@ -133,10 +135,12 @@ class Demand(unittest.TestCase):
         stats = fields(run.stderr)
         self.assertEqual((stats['reason'], stats['remaining']), (reason, 0), run.stderr)
         self.assertLessEqual(stats['charged'], 256)
-        if inspect or reason not in ('ok', 'execution', 'lazy-symbol'):
+        if inspect or reason not in ('ok', 'execution', 'lazy-symbol', 'memory', 'objc-service', 'objc-metadata'):
             self.assertEqual((stats['steps'], stats['faults'], stats['fetched']), (0, 0, 0))
         return stats, run.stderr
 
+
+class Demand(DemandFixture):
     def test_k11_dense_pressure_and_quota_cleanup(self):
         app, libs = pressure(pages=768, dense=True)
         for inspect in (False, True):
