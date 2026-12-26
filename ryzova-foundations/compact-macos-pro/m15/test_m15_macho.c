@@ -30,7 +30,7 @@ typedef struct m15_opts {
 } m15_opts_t;
 
 static int build_fcp_shaped_macho(const char *path, const m15_opts_t *opts) {
-    int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+    int fd = open(path, O_RDWR | O_CREAT | O_EXCL, 0600);
     assert(fd >= 0);
 
     const uint64_t file_total = 320ULL * 1024ULL * 1024ULL; /* Sparse 320 MiB image */
@@ -64,6 +64,8 @@ static int build_fcp_shaped_macho(const char *path, const m15_opts_t *opts) {
     wr_u32(buf + pos + 60, opts->text_prot);
     wr_u32(buf + pos + 64, 1);
     memcpy(buf + pos + 72, "__objc_methname", 15);
+    wr_u64(buf + pos + 72 + 32, text_vm + 8192);
+    wr_u32(buf + pos + 72 + 48, 8192);
     wr_u64(buf + pos + 72 + 40, 256);
     pos += 72 + 80; ncmds++;
 
@@ -79,6 +81,10 @@ static int build_fcp_shaped_macho(const char *path, const m15_opts_t *opts) {
     wr_u32(buf + pos + 56, RYZ_VM_PROT_READ | RYZ_VM_PROT_WRITE);
     wr_u32(buf + pos + 60, RYZ_VM_PROT_READ | RYZ_VM_PROT_WRITE);
     wr_u32(buf + pos + 64, 3);
+    for (unsigned j=0; j<3; j++) {
+        wr_u64(buf + pos + 72 + 80*j + 32, data_vm + j*128);
+        wr_u32(buf + pos + 72 + 80*j + 48, 16384 + j*128);
+    }
     /* Section 0: __objc_classlist (4 classes = 32 bytes) */
     memcpy(buf + pos + 72, "__objc_classlist", 16);
     wr_u64(buf + pos + 72 + 40, 32);
@@ -109,6 +115,7 @@ static int build_fcp_shaped_macho(const char *path, const m15_opts_t *opts) {
     /* 5. LC_MAIN, LC_DYLD_CHAINED_FIXUPS, LC_CODE_SIGNATURE */
     wr_u32(buf + pos, RYZ_LC_MAIN);
     wr_u32(buf + pos + 4, 24);
+    wr_u64(buf + pos + 8, 4096);
     pos += 24; ncmds++;
 
     wr_u32(buf + pos, RYZ_LC_DYLD_CHAINED_FIX);
@@ -126,6 +133,7 @@ static int build_fcp_shaped_macho(const char *path, const m15_opts_t *opts) {
     /* Mach-O64 Header (ARM64, 16 KiB pages) */
     wr_u32(buf + 0, RYZ_MH_MAGIC_64);
     wr_u32(buf + 4, RYZ_CPU_TYPE_ARM64);
+    wr_u32(buf + 12, 2); /* MH_EXECUTE */
     wr_u32(buf + 16, ncmds);
     wr_u32(buf + 20, pos - 32);
 
@@ -135,7 +143,7 @@ static int build_fcp_shaped_macho(const char *path, const m15_opts_t *opts) {
 }
 
 int main(void) {
-    const char *tmp = "/tmp/ryz_m15_test.macho";
+    const char *tmp = "ryz_m15_test.macho";
     ryz_m15_report_t rep;
 
     /* Test 1: 320 MiB ARM64 FCP-shaped Mach-O64 with 50 dylibs */
@@ -153,6 +161,7 @@ int main(void) {
     assert(rep.metadata_bytes_read < 16384U); /* Streaming: <16 KiB read from 320 MiB file! */
     assert(rep.fcp_app_qualified == 0);
     close(fd);
+    assert(unlink(tmp) == 0);
 
     /* Test 2: W+X segment denied */
     m15_opts_t wx = { .text_prot = RYZ_VM_PROT_READ | RYZ_VM_PROT_WRITE | RYZ_VM_PROT_EXECUTE };
@@ -160,6 +169,7 @@ int main(void) {
     assert(fstat(fd, &st) == 0);
     assert(ryz_m15_inspect_fd(fd, (uint64_t)st.st_size, &rep) == RYZ_M15_ERR_WX_SEGMENT);
     close(fd);
+    assert(unlink(tmp) == 0);
 
     /* Test 3: Overlapping segments denied */
     m15_opts_t ov = { .text_prot = RYZ_VM_PROT_READ | RYZ_VM_PROT_EXECUTE, .data_vmaddr = 0x100000000ULL };
@@ -167,6 +177,7 @@ int main(void) {
     assert(fstat(fd, &st) == 0);
     assert(ryz_m15_inspect_fd(fd, (uint64_t)st.st_size, &rep) == RYZ_M15_ERR_SEGMENT_OVERLAP);
     close(fd);
+    assert(unlink(tmp) == 0);
 
     /* Test 4: ARM64 4 KiB unaligned segment denied (must be 16 KiB) */
     m15_opts_t al = { .text_prot = RYZ_VM_PROT_READ | RYZ_VM_PROT_EXECUTE, .seg_align_override = 4096ULL };
@@ -174,6 +185,7 @@ int main(void) {
     assert(fstat(fd, &st) == 0);
     assert(ryz_m15_inspect_fd(fd, (uint64_t)st.st_size, &rep) == RYZ_M15_ERR_BAD_ALIGNMENT);
     close(fd);
+    assert(unlink(tmp) == 0);
 
     /* Test 5: Dylib DAG cycle detection (acyclic PASS, cyclic ERR_CYCLE) */
     uint8_t dag_ok[16] = {0};
@@ -187,7 +199,7 @@ int main(void) {
     assert(fstat(fd, &st) == 0);
     assert(ryz_m15_inspect_fd(fd, (uint64_t)st.st_size, &rep) == RYZ_M15_OK);
     close(fd);
-    unlink(tmp);
+    if (!getenv("RYZ_K10_KEEP_FIXTURES")) unlink(tmp);
 
     printf("{\n"
            "  \"schema\": \"ryzova-compact-macos-m15/v1\",\n"

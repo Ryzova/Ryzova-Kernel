@@ -42,9 +42,9 @@ cc -std=c11 -Wall -Wextra -Werror -pedantic -O2 \
 
 Linux AMD64, GCC 14.2, Python 3.12.16, Expat 2.9.0. From the repository
 root in Bash, use the M8 x86_64 and arm64 artifacts of
-[run 50444093676](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/50444093676)
+[run 50444093676](https://github.com/RyzovaTech/Ryzova-Kernel/actions/runs/50444093676)
 under `../refs/macos-m8-jq-{x86_64,arm64}/` and the M5 reference of
-[run 50320390318](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/50320390318)
+[run 50320390318](https://github.com/RyzovaTech/Ryzova-Kernel/actions/runs/50320390318)
 under `../refs/m5/`. Without `MAC_M8_REFERENCES`, 15 bundle tests run
 and the pinned jq test skips.
 

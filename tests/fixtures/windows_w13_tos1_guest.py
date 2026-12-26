@@ -39,7 +39,7 @@ def validate(log, runtime):
               if re.fullmatch(IMAGE[1].encode()+rb'\s+Code.exe', line)]
     if len(hashes) != 2:
         raise ValueError('guest image digest mismatch')
-    expected = []
+    expected = [b'K10_VSCODE_METADATA_OK']
     for tag, (_, diagnostic) in CASES.items():
         expected.extend([diagnostic.encode(), b'W13_'+tag.encode()])
     expected.append(b'W13_RECOVERED')
@@ -54,7 +54,10 @@ def check(image, out, url, runtime):
             shutil.copyfileobj(source, target)
     link_images(out)
     (out/'ok.exe').write_bytes(pe(bytes.fromhex('31c0 c3')))
-    script = ['. /rc/lib/ryz-env', 'ryz env windows', 'sha1sum -2 256 Code.exe']
+    script = ['. /rc/lib/ryz-env', 'ryz env windows', 'sha1sum -2 256 Code.exe',
+              'ryz inspect --large ./Code.exe >inventory && '
+              "grep -s 'target=windows cpu=amd64 image_bytes=240087040 sections=15 gui=1 imports=537 delay=735 ' inventory && "
+              "grep -s 'check=metadata execution=off signature=unverified' inventory && echo K10_VSCODE_METADATA_OK"]
     for tag, (command, _) in CASES.items():
         script.append(f'{command} || echo W13_{tag}')
     script += ['ryz open --demand 1 --dll bridge.dll --dll leaf.dll client.exe >[2]receipt && '
@@ -69,6 +72,7 @@ def check(image, out, url, runtime):
     ]
     log = session(image, commands, out, 'vscode', 1500, {3: 'W13_DONE'})
     validate(log, runtime)
+    print('K10_VSCODE_METADATA_OK image_bytes=240087040 imports=537 delay=735 execution=off')
     print(f'W13 passed {len(CASES)} expected refusals and two controls. Code.exe did not execute.')
 
 

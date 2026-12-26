@@ -15,7 +15,7 @@ Review the existing admission, memory, process, dependency, filesystem, endpoint
 
 - PR head: `9781be545d136c048755bd95a20af208cd272166`.
 - Actual tested checkout (source-provenance.txt): `c37a99f66040599c0c6270c26eac7b812195a811` (PR test merge, not the eventual main commit).
-- [Native build and reference workflow](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/46905273905): all ten jobs successful, including the rerun macOS reference jobs.
+- [Native build and reference workflow](https://github.com/RyzovaTech/Ryzova-Kernel/actions/runs/46905273905): all ten jobs successful, including the rerun macOS reference jobs.
 - Compiled, installed and independently extracted kernel SHA-256: `4b8569bc84ba51567f6baeda24550c95223c23cb00e2077c95cde1fd5f319aef`.
 - Downloaded evidence ZIPs matched the six published artifact SHA-256 digests.
 

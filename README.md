@@ -2,7 +2,7 @@
 
 **A New Life for a Forgotten Vision**
 
-[![Status: experimental](https://img.shields.io/badge/status-experimental-orange)](docs/RELEASE-NOTES-DRAFT.md) [![9front-derived](https://img.shields.io/badge/base-9front%20%2F%20Plan%209-blue)](https://9front.org/) [![S-Series: complete](https://img.shields.io/badge/S--Series-complete-green)](https://github.com/Ryzova/Ryzova-Kernel/pull/189) [![Q-Series: in progress](https://img.shields.io/badge/Q--Series-in%20progress-blue)](docs/Q0-QUALIFICATION.md) [![Ryzova code policy: GPLv3](https://img.shields.io/badge/Ryzova%20code%20policy-GPLv3--only-blue)](LICENSE.md)
+[![Status: experimental](https://img.shields.io/badge/status-experimental-orange)](docs/RELEASE-NOTES-DRAFT.md) [![9front-derived](https://img.shields.io/badge/base-9front%20%2F%20Plan%209-blue)](https://9front.org/) [![S-Series: complete](https://img.shields.io/badge/S--Series-complete-green)](https://github.com/RyzovaTech/Ryzova-Kernel/pull/189) [![Q-Series: in progress](https://img.shields.io/badge/Q--Series-in%20progress-blue)](docs/Q0-QUALIFICATION.md) [![Ryzova code policy: GPLv3](https://img.shields.io/badge/Ryzova%20code%20policy-GPLv3--only-blue)](LICENSE.md)
 
 Ryzova Kernel is an **experimental, terminal-first operating system and developer platform derived from 9front/Plan 9**, developed in Sri Lanka. It explores a single computing workspace across operating system environments, using Plan 9 namespaces, 9P and Ryzova's own bounded Compact application runtimes.
 
@@ -24,6 +24,9 @@ freestanding PE and Mach-O profiles and the measured workload limits.
 and sizes the startup index for fixed images.
 [K9](docs/TOS1-K9.md) supports explicit private DLLs in fixed-base AMD64 console
 programs with `ryz open --demand 1 --dll answer.dll linked.exe`.
+
+[K10](docs/TOS1-K10.md) adds `ryz inspect --large FILE` for read-only PE32+
+and Mach-O dependency counts. It does not grant permission to run the image.
 
 Use `ryz plan --memory 32 ./app` to preview a launch with a 32 MiB guest
 memory cap. [K2 guest memory](docs/TOS1-K2.md) describes what each runtime counts.
@@ -50,13 +53,13 @@ The project began with the difficulty of developing across Windows, Linux and ma
 | Milestone | Status | Evidence |
 | --- | --- | --- |
 | H / U / T | Experimental hardware, universal environment and terminal foundations | [T8 terminal demonstration](docs/terminal/T8-demo.md) |
-| C0–C10 | Compact architecture qualification complete within named profiles | [C10](docs/compact-c10.md) · [PR #183](https://github.com/Ryzova/Ryzova-Kernel/pull/183) |
-| S0–S12 | Integrated terminal, developer tools, services and recovery milestones merged | [PR #189](https://github.com/Ryzova/Ryzova-Kernel/pull/189) · 34/34 triggered workflows passed |
-| Q0–Q5 | Qualification roadmap, fresh terminal, application and developer-profile changes merged | [Q0](docs/Q0-QUALIFICATION.md) · [Q1](https://github.com/Ryzova/Ryzova-Kernel/pull/191) · [Q2](https://github.com/Ryzova/Ryzova-Kernel/pull/192) · [Q3–Q5](docs/Q3-Q5-EVIDENCE.md) |
-| Q6 | Service/resource qualification in progress | [Draft PR #195](https://github.com/Ryzova/Ryzova-Kernel/pull/195) |
+| C0–C10 | Compact architecture qualification complete within named profiles | [C10](docs/compact-c10.md) · [PR #183](https://github.com/RyzovaTech/Ryzova-Kernel/pull/183) |
+| S0–S12 | Integrated terminal, developer tools, services and recovery milestones merged | [PR #189](https://github.com/RyzovaTech/Ryzova-Kernel/pull/189) · 34/34 triggered workflows passed |
+| Q0–Q5 | Qualification roadmap, fresh terminal, application and developer-profile changes merged | [Q0](docs/Q0-QUALIFICATION.md) · [Q1](https://github.com/RyzovaTech/Ryzova-Kernel/pull/191) · [Q2](https://github.com/RyzovaTech/Ryzova-Kernel/pull/192) · [Q3–Q5](docs/Q3-Q5-EVIDENCE.md) |
+| Q6 | Service/resource qualification in progress | [Draft PR #195](https://github.com/RyzovaTech/Ryzova-Kernel/pull/195) |
 | Q7–Q12 | Remaining security, recovery, measurement, stability, reproducibility and final RC qualification | [Roadmap](docs/Q0-QUALIFICATION.md) |
 
-The merged Q5 source reference is [`b70153f`](https://github.com/Ryzova/Ryzova-Kernel/commit/b70153f9ca5b536dd2005914d4c90636d266f7fd). Its PR #194 passed 29/29 triggered workflows. Workflow counts vary with triggers; a passing PR is not a claim that every repository workflow ran. Final candidate-wide replay remains open.
+The merged Q5 source reference is [`b70153f`](https://github.com/RyzovaTech/Ryzova-Kernel/commit/b70153f9ca5b536dd2005914d4c90636d266f7fd). Its PR #194 passed 29/29 triggered workflows. Workflow counts vary with triggers; a passing PR is not a claim that every repository workflow ran. Final candidate-wide replay remains open.
 
 ## What works today
 
@@ -73,10 +76,10 @@ The merged Q5 source reference is [`b70153f`](https://github.com/Ryzova/Ryzova-K
 
 ### Application compatibility examples
 
-- **Linux:** pinned jq and selected BusyBox shell/file workloads, including persistence checks across reboot. [Q2](https://github.com/Ryzova/Ryzova-Kernel/pull/192)
+- **Linux:** pinned jq and selected BusyBox shell/file workloads, including persistence checks across reboot. [Q2](https://github.com/RyzovaTech/Ryzova-Kernel/pull/192)
 - **Windows:** pinned jq 1.8.1 PE, valid/invalid input and stream/exit comparisons against Windows references. [Q3–Q5 evidence](docs/Q3-Q5-EVIDENCE.md)
 - **macOS:** pinned Mach-O jq and selected SQLite 3.54.1 in-memory SQL, with recorded reference provenance. [Q3–Q5 evidence](docs/Q3-Q5-EVIDENCE.md)
-- **Build diagnostics:** missing native SDK headers and wrong-architecture installed PE are distinguished while preserving an existing usable build/package. [Q5](https://github.com/Ryzova/Ryzova-Kernel/pull/194)
+- **Build diagnostics:** missing native SDK headers and wrong-architecture installed PE are distinguished while preserving an existing usable build/package. [Q5](https://github.com/RyzovaTech/Ryzova-Kernel/pull/194)
 
 These are specific binary, input, architecture, grant and launcher profiles. They are not promises of full Linux, Windows or macOS compatibility.
 
@@ -86,7 +89,7 @@ The S12 native guest test clones a local Git project, introduces a failing test,
 
 S11 boots separate rescue media and restores a signed kernel and terminal dispatcher after an interrupted operation. It verifies both component hashes and a user-file canary after reboot, and rejects unauthorized rollback attempts. This is a paired-disk QEMU recovery profile with intact bootloader and filesystems, not arbitrary whole-disk repair.
 
-[Integrated native QEMU run](https://github.com/Ryzova/Ryzova-Kernel/actions/runs/47121144121) · [S11/S12 test harness](scripts/s11_s12.py)
+[Integrated native QEMU run](https://github.com/RyzovaTech/Ryzova-Kernel/actions/runs/47121144121) · [S11/S12 test harness](scripts/s11_s12.py)
 
 ## Try the terminal workflow
 
@@ -190,7 +193,7 @@ Read [build evidence](docs/BUILD.md), [native 9P/TLS security limits](docs/PHASE
 - **Native AMD64 build:** on a supported 9front environment with the required native toolchain, follow [`docs/BUILD.md`](docs/BUILD.md) and `sys/src/9/pc64/mkfile`; the native build uses `mk`, **not GNU Make**.
 - **Reproducible QEMU evidence:** inspect [`.github/workflows/phase3-native-build.yml`](.github/workflows/phase3-native-build.yml) and [`scripts/phase3-native-build.py`](scripts/phase3-native-build.py). Additional selected Windows/macOS and Linux checks use their own workflows and test harnesses.
 - **Compatibility acceptance:** start with the environment-specific docs, exact pinned reference binaries, native logs, negative tests and recorded PR-head workflow results; do not substitute a local host success for native evidence.
-- **CI:** [GitHub Actions](https://github.com/Ryzova/Ryzova-Kernel/actions). See the milestone-specific PRs and qualification reports above. The Q12 release candidate must account for applicable, executed, skipped and failed jobs and preserve reproducible raw evidence.
+- **CI:** [GitHub Actions](https://github.com/RyzovaTech/Ryzova-Kernel/actions). See the milestone-specific PRs and qualification reports above. The Q12 release candidate must account for applicable, executed, skipped and failed jobs and preserve reproducible raw evidence.
 
 ## Source provenance and branches
 
@@ -198,7 +201,7 @@ Read [build evidence](docs/BUILD.md), [native 9P/TLS security limits](docs/PHASE
 - **`upstream/front`** retains a historical 9front source reference. **Automatic upstream synchronization is disabled**; no automatic upstream source or driver merge is configured.
 - **`integration/*`** branches may be used for reviewed integrations and independent upstream evaluations.
 
-The original 9front history was imported at `a0806493926c04ce90d4e4a46961dec30a1054dd` through [PR #1](https://github.com/Ryzova/Ryzova-Kernel/pull/1). Upstream: [9front.org](https://9front.org/) · [9front source](https://git.9front.org/) · [GitHub mirror](https://github.com/9front/9front).
+The original 9front history was imported at `a0806493926c04ce90d4e4a46961dec30a1054dd` through [PR #1](https://github.com/RyzovaTech/Ryzova-Kernel/pull/1). Upstream: [9front.org](https://9front.org/) · [9front source](https://git.9front.org/) · [GitHub mirror](https://github.com/9front/9front).
 
 For the frozen earlier AMD64 development reference and recovery protocol, see [Phase 4.0 baseline](docs/PHASE4-0.md) and [`ryzova/baselines/amd64-phase4.0.json`](ryzova/baselines/amd64-phase4.0.json). Historical phase documents remain useful for reproducing *their own* snapshots; the old Phase 4.1 status is no longer the project's complete roadmap.
 
@@ -231,7 +234,7 @@ Ryzova Kernel welcomes systems developers, researchers and independent testers w
 - Native development tools, security, reproducible tests and recovery.
 - Documentation and independent reproduction of reported results.
 
-Start with the [contribution guide](CONTRIBUTING.md), the [qualification roadmap](docs/Q0-QUALIFICATION.md) and the [issue tracker](https://github.com/Ryzova/Ryzova-Kernel/issues). Report the exact revision, environment and observed behavior when sharing results. For security-sensitive issues, follow [SECURITY.md](SECURITY.md).
+Start with the [contribution guide](CONTRIBUTING.md), the [qualification roadmap](docs/Q0-QUALIFICATION.md) and the [issue tracker](https://github.com/RyzovaTech/Ryzova-Kernel/issues). Report the exact revision, environment and observed behavior when sharing results. For security-sensitive issues, follow [SECURITY.md](SECURITY.md).
 
 ### Support the research
 

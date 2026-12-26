@@ -249,6 +249,7 @@ openimage(WorkImage *w, char *path)
 }
 
 #include "launch.h"
+#include "large.h"
 #ifdef RYZ_PLAN9
 #include "process9.h"
 #endif
@@ -262,6 +263,14 @@ command(int argc, char **argv)
 	if(argc < 2)
 		return "expected ryzwork command";
 	op = argv[1];
+	if(argc == 4 && !strcmp(op, "inspect") && !strcmp(argv[2], "--large")){
+		err = openimage(&w, argv[3]);
+		if(err)
+			return err;
+		err = k10inspect(&w);
+		close(w.fd);
+		return err;
+	}
 	if(!strcmp(op, "proc")){
 #ifdef RYZ_PLAN9
 		k4command(argc-2, argv+2);
