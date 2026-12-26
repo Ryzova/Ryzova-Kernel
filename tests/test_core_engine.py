@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""K5 execution parity. Run directly with --bench for paired host timings."""
+"""Scalar, K5 and K12 execution parity. Run directly with --bench for paired host timings."""
 import hashlib
 import os
+import platform
 from pathlib import Path
 import statistics
 import subprocess
@@ -20,6 +21,8 @@ SOURCES = {
     'macos': 'm8_image m8_start m8_fma m8_heap',
 }
 BUDGET = 16777216
+VARIANTS = {'scalar': ['-DRYZ_K5_SCALAR'], 'k5': ['-DRYZ_K12_OFF'], 'k12': []}
+HOST_JIT = sys.platform == 'linux' and platform.machine() == 'x86_64'
 
 
 def build(folder, rounds, sanitize):
@@ -32,8 +35,7 @@ def build(folder, rounds, sanitize):
         subprocess.run([*cc, '-c', *(base/target/(s+'.c') for s in names.split())],
                        cwd=folder, check=True)
     common = sorted(folder.glob('*.o'))
-    for variant in ('scalar', 'k5'):
-        flags = ['-DRYZ_K5_SCALAR'] if variant == 'scalar' else []
+    for variant, flags in VARIANTS.items():
         objects = []
         for arch in ('linux', 'windows'):
             obj = folder/f'{arch}-{variant}.o'
@@ -44,6 +46,11 @@ def build(folder, rounds, sanitize):
                                 ('demand', ROOT/'tests/fixtures/core_demand.c')]:
             subprocess.run([*cc, *flags, source, *common, *objects, '-o',
                             folder/f'{program}-{variant}'], check=True)
+
+        if sanitize and variant == 'k12' and HOST_JIT:
+            subprocess.run([*cc, '-D_DEFAULT_SOURCE', '-DK12_HOST_CHECK',
+                            ROOT/'tests/fixtures/core_engine.c', *common, *objects,
+                            '-o', folder/'engine-native'], check=True)
 
 
 def run(folder, variant, program, *args):
@@ -72,12 +79,30 @@ class EngineTests(unittest.TestCase):
         build(cls.d, 4096, True)
 
     def test_registers_flags_faults_and_budget_boundaries(self):
-        self.assertEqual(run(self.d, 'k5', 'engine'), (0, b'', b''))
+        for variant in ('k5', 'k12'):
+            self.assertEqual(run(self.d, variant, 'engine'), (0, b'', b''))
+
+    @unittest.skipUnless(HOST_JIT, 'host emitter requires Linux AMD64')
+    def test_native_loop_iterations_against_single_step(self):
+        self.assertEqual(run(self.d, 'native', 'engine'), (0, b'', b''))
+
+    def test_carry_loop_on_demand_pages(self):
+        for args in [('jobs', '--demand', '1', 'k12-elf'),
+                     ('demand', 'pe', '1', 'k12-pe'),
+                     ('demand', 'mach', '1', 'k12-mach')]:
+            with self.subTest(image=args[-1]):
+                result = run(self.d, 'k12', *args)
+                self.assertEqual(result, run(self.d, 'scalar', *args))
+                self.assertEqual(result[0], 0, result)
+                self.assertIn(b'steps=1551' if args[0]=='jobs' else b'steps=1549 code=0',
+                              result[2])
+                self.assertIn(b'remaining=0', result[2])
 
     def test_loaders_and_pagers(self):
         for name, args in workloads().items():
             with self.subTest(name=name):
-                fast = run(self.d, 'k5', *args)
+                fast = run(self.d, 'k12', *args)
+                self.assertEqual(fast, run(self.d, 'k5', *args))
                 self.assertEqual(fast, run(self.d, 'scalar', *args))
                 self.assertEqual(fast[0], 0, fast)
                 if name in ('PE', 'Mach-O'):
@@ -94,7 +119,8 @@ class EngineTests(unittest.TestCase):
             for budget in (1, 2, 3, 7, 63, 64, 65, 128, 177, end-1, end):
                 case = [budget if item == BUDGET else item for item in args]
                 with self.subTest(name=name, budget=budget):
-                    fast = run(self.d, 'k5', *case)
+                    fast = run(self.d, 'k12', *case)
+                    self.assertEqual(fast, run(self.d, 'k5', *case))
                     self.assertEqual(fast, run(self.d, 'scalar', *case))
                     self.assertEqual(fast[0] == 0, budget == end, fast)
 
@@ -119,7 +145,7 @@ def reference_apps(folder):
         data = (refs/'macos-m8-jq-x86_64'/'jq-macos-amd64').read_bytes()
         (folder/'jq').write_bytes(verified_image('x86_64', data))
         mac = ROOT/'ryzova/compat/macos'
-        for variant in ('scalar', 'k5'):
+        for variant in VARIANTS:
             names = [*SOURCES['macos'].split(), *SOURCES['windows'].split(), 'windows-'+variant]
             subprocess.run(['cc', '-O2', '-std=c11', mac/'bundle.c', mac/'bundle_runner.c',
                             *(folder/(name+'.o') for name in names), '-lexpat',
@@ -133,21 +159,22 @@ def benchmark(folder):
     rounds = 500000
     build(folder, rounds, False)
     print(f'{rounds} loop rounds, 7 paired runs, median host wall time (ms)')
+    print('Workload       Scalar       K5      K12    K5/K12')
     for name, args in {**workloads(), **reference_apps(folder)}.items():
-        times = {'scalar': [], 'k5': []}
+        times = {variant: [] for variant in VARIANTS}
         reference = run(folder, 'scalar', *args)
-        if reference[0] or run(folder, 'k5', *args) != reference:
+        if reference[0] or any(run(folder, v, *args) != reference for v in ('k5', 'k12')):
             raise ValueError((name, reference))
         for i in range(7):
-            for variant in (('k5', 'scalar') if i%2 else ('scalar', 'k5')):
+            for variant in (reversed(VARIANTS) if i%2 else VARIANTS):
                 start = time.perf_counter_ns()
                 result = run(folder, variant, *args)
                 elapsed = time.perf_counter_ns()-start
                 if result != reference:
                     raise ValueError((name, variant, result, reference))
                 times[variant].append(elapsed/1e6)
-        old, new = (statistics.median(times[k]) for k in ('scalar', 'k5'))
-        print(f'{name:12s} {old:8.2f} {new:8.2f} {old/new:.2f}x', flush=True)
+        scalar, old, new = (statistics.median(times[k]) for k in VARIANTS)
+        print(f'{name:12s} {scalar:8.2f} {old:8.2f} {new:8.2f} {old/new:.2f}x', flush=True)
 
 
 if __name__ == '__main__':

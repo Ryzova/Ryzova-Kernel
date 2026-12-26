@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Original K5 AMD64 programs used for comparison and native qualification."""
+"""Original K5 and K12 AMD64 programs used for comparison and native qualification."""
 from pathlib import Path
 import struct
 import subprocess
@@ -16,14 +16,17 @@ def images(folder, rounds=4096):
     for i in range(rounds, 0, -1):
         a = ((a + i) & 0xffffffff) ^ b
         b = (b + a - 3) & 0xffffffff
-    cc = ['cc', f'-DROUNDS={rounds}', f'-DCHECK={a}']
-    subprocess.run([*cc, '-DELF_EXIT', '-nostdlib', '-static', '-no-pie',
-                    '-Wl,--build-id=none', SOURCE, '-o', folder/'k5-elf'], check=True)
-    with tempfile.TemporaryDirectory() as tmp:
-        obj, raw = Path(tmp)/'loop.o', Path(tmp)/'loop'
-        subprocess.run([*cc, '-c', SOURCE, '-o', obj], check=True)
-        subprocess.run(['objcopy', '-O', 'binary', '-j', '.text', obj, raw], check=True)
-        code = raw.read_bytes()
+    code = program(folder/'k5-elf', rounds, a)
+    mask = (1 << 64) - 1
+    a, b = 11, 0x9e3779b9
+    for _ in range(257):
+        carry, a = divmod(a + (1 << 64) - 17, 1 << 64)
+        b = (b + a + carry) & mask
+        a ^= b
+        b = (b - 3) & mask
+    loop = program(folder/'k12-elf', 257, b & 0xffffffff, '-DK12_CARRY')
+    (folder/'k12-pe').write_bytes(windows(loop))
+    (folder/'k12-mach').write_bytes(macos(loop))
     (folder/'k5-pe').write_bytes(windows(code))
     (folder/'k5-mach').write_bytes(macos(code))
     (folder/'k5-win').write_bytes(pe(code))
@@ -31,6 +34,17 @@ def images(folder, rounds=4096):
     # Same classic dyld layout and libSystem import as the M1 fixture.
     bind = bytes.fromhex('11 40 5f 70 75 74 73 00 51 72 00 90 00')
     (folder/'k5-mac').write_bytes(amd64_image(code, bind))
+
+
+def program(path, rounds, check, *options):
+    cc = ['cc', f'-DROUNDS={rounds}', f'-DCHECK={check}', *options]
+    subprocess.run([*cc, '-DELF_EXIT', '-nostdlib', '-static', '-no-pie',
+                    '-Wl,--build-id=none', SOURCE, '-o', path], check=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        obj, raw = Path(tmp)/'loop.o', Path(tmp)/'loop'
+        subprocess.run([*cc, '-c', SOURCE, '-o', obj], check=True)
+        subprocess.run(['objcopy', '-O', 'binary', '-j', '.text', obj, raw], check=True)
+        return raw.read_bytes()
 
 
 def amd64_image(code, bind):

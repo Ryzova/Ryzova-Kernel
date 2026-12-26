@@ -6,6 +6,8 @@ grants, demand paging and guest command lines keep their syntax. This
 applies to Linux ELF, Windows PE and Intel Mach-O. ARM64 and other
 interpreter profiles keep their previous paths.
 
+[K12](TOS1-K12.md) adds translation of short register loops inside these groups.
+
 ## Execution contract
 
 - The shared decoder in `sys/include/ryzexec.h` handles full-width register
@@ -45,7 +47,7 @@ python3 tests/test_core_engine.py --bench
 
 The first suite compares 4,096 deterministic register sequences with the
 single-step interfaces, checks faults, page boundaries, revoked execution,
-code replacement, saturated clocks and instruction limits, and runs both
+code replacement, saturated clocks and instruction limits, and runs all three
 builds through all six ordinary and demand-paged loader paths. It checks
 the exact step at which each loader can return successfully. The K3 suite
 also checks that inspecting code cannot fault ahead or read from data pages.
@@ -56,10 +58,9 @@ opcode and run a clean Windows program.
 
 ## Measuring performance
 
-The benchmark compares a scalar build with the default build on the same
-host. Each program checks an independently computed result. Timings include
+The benchmark now compares scalar, K5 and K12 builds on the same host. Each program checks an independently computed result. Timings include
 host process startup, image loading, guest execution and teardown. Each
-row uses seven alternating pairs after a warm-up and compares return codes,
+row uses seven runs per build after a warm-up and compares return codes,
 stdout and stderr. CI requires behavioral parity. Timings depend on the
 host and are reported separately.
 

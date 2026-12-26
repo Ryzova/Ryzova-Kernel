@@ -9,6 +9,66 @@
 enum { K5Window = 64, K5Ticks = 64 };
 
 #ifndef RYZ_K5_SCALAR
+#ifndef RYZ_K12_OFF
+#include "ryzloop.h"
+
+static void
+k12body(K5_CPU *cpu, const K12Loop *loop)
+{
+    const K12Op *u;
+    unsigned i;
+    uint64_t a,b,v,carry;
+
+    for(i=0;i<loop->count;i++){
+        u=loop->ops+i;
+        a=cpu->r[u->dst];
+        b=u->src==K12Imm?(uint64_t)(int64_t)u->imm:cpu->r[u->src];
+        switch(u->kind){
+        case K12Mov: v=b; break;
+        case K12AddFast: v=a+b; break;
+        case K12SubFast: v=a-b; break;
+        case K12XorFast: v=a^b; break;
+        case K12OrFast: v=a|b; break;
+        case K12AndFast: v=a&b; break;
+        case K12Inc: case K12Dec:
+            carry=cpu->flags&1;
+            v=K5_ALU(cpu,u->kind==K12Inc?0:5,a,1,u->width);
+            cpu->flags=(cpu->flags&~UINT64_C(1))|carry;
+            break;
+        case K12Test:
+            K5_ALU(cpu,4,a,b,u->width);
+            continue;
+        default:
+            v=K5_ALU(cpu,u->kind,a,b,u->width);
+            if(u->kind==7)continue;
+            break;
+        }
+        cpu->r[u->dst]=u->width==4?(uint32_t)v:v;
+    }
+}
+
+/* Enter only after K5 retired the branch. Every complete iteration ends
+ * at that same last PC. On a partial tail K5 resumes at the loop head. */
+static unsigned
+k12repeat(K5_CPU *cpu, const unsigned char *code, unsigned size,
+          unsigned branch, unsigned left, uint64_t *next)
+{
+    K12Loop loop;
+    unsigned done=0;
+
+    if(!k12translate(&loop,code,size) || left<loop.ticks)return 0;
+    do{
+        k12body(cpu,&loop);
+        done+=loop.ticks;
+        if(branch!=0xeb && !condition(cpu,branch&15)){
+            *next+=size+2;
+            break;
+        }
+    }while(left-done>=loop.ticks);
+    return done;
+}
+#endif
+
 static unsigned
 k5execute(K5_CPU *cpu, const unsigned char *code, unsigned span,
           unsigned budget, uint64_t *last)
@@ -32,7 +92,14 @@ k5execute(K5_CPU *cpu, const unsigned char *code, unsigned span,
         if(!rex && ((op>=0x70 && op<=0x7f) || op==0xeb)){
             if(next>=span)break;
             b=(uint64_t)(int64_t)(int8_t)code[next++];
-            if(op==0xeb || condition(cpu,op&15))next+=b;
+            if(op==0xeb || condition(cpu,op&15)){
+                next+=b;
+#ifndef RYZ_K12_OFF
+                if(next<pos && budget-done>16)
+                    done+=k12repeat(cpu,code+next,(unsigned)(pos-next),op,
+                                    budget-done-1,&next);
+#endif
+            }
         }else if(op>=0xb8 && op<=0xbf && width==4){
             if(span-next<4)break;
             dst=(op&7)+((rex&1)<<3);
