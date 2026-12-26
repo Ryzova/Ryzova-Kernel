@@ -27,7 +27,9 @@ are unchanged.
 
 ## What runs
 
-- The W14 reader uses the same K10 PE import reader as Core. The W15 pager
+- The generated include embeds the current Core K10 PE reader used by W14.
+  This keeps Windows-only guest archives self-contained. The source
+  equality test checks both K10 headers on regeneration. The W15 pager
   brings file-backed code and data into 64 frames of 4 KiB. The W16 TEB
   and PEB prefix are supplemented by process parameters, the Windows
   command line and one static TLS template. Up to eight validated process

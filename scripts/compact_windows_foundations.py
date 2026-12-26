@@ -30,6 +30,16 @@ def portable():
 /* Generated from ryzova-foundations/compact-win-scale for the isolated pc64 build.
  * Regenerate with python3 scripts/compact_windows_foundations.py --generate.
  * Platform declarations and guest bindings are supplied by scale.c. */''']
+    # W6, W7 and the terminal developer loop ship only the Windows
+    # directory. Inline the exact K10 dependency of W14 here too. The
+    # generated-source equality check detects drift in either Core header.
+    headers = ROOT/'sys/src/cmd/ryzwork'
+    reader = (headers/'k10read.h').read_text(encoding='utf-8')
+    imports = (headers/'k10pe.h').read_text(encoding='utf-8')
+    dependency = '#include "k10read.h"'
+    if imports.count(dependency) != 1:
+        raise ValueError('review K10 PE dependency layout')
+    output.extend(['/* Shared K10 PE reader */', imports.replace(dependency, reader.rstrip()).strip()])
     for n in range(14, 19):
         h, c = module(n,'h'), module(n,'c')
         h = h.split('#ifdef __cplusplus\nextern "C" {\n#endif\n')[1].split('#ifdef __cplusplus')[0]

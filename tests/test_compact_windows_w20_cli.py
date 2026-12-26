@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Offline regression vectors for the opt-in paged Windows CLI."""
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
@@ -10,7 +11,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'scripts'))
 from compact_windows_w2 import pe, PREFERRED
 from compact_windows_w15_link import image, patch, Program
-from compact_windows_w20_rg import build, compare
+from compact_windows_w20_rg import ROOT, build, compare
 
 
 def client(c, names, payload=b'', dll='KERNEL32.DLL'):
@@ -39,7 +40,12 @@ class PagedCLI(unittest.TestCase):
         cls.addClassCleanup(tmp.cleanup)
         cls.work = Path(tmp.name).resolve()
         cls.runtime = cls.work/'scale'
-        build(cls.runtime)
+        # W6 and W7 package Windows sources and system headers without
+        # the ryzwork source directory. Mirror that boundary here.
+        cls.sources = cls.work/'ryzova/compat/windows'
+        shutil.copytree(ROOT/'ryzova/compat/windows',cls.sources)
+        shutil.copytree(ROOT/'sys/include',cls.work/'sys/include')
+        build(cls.runtime,cls.sources)
 
     def run_pe(self, blob, *options, args=(), data=b'', cli=True, expected=0):
         exe = self.work/'app.exe'
@@ -51,6 +57,11 @@ class PagedCLI(unittest.TestCase):
         if not expected and '-stdio' not in cmd:
             self.assertIn(b'status=ok ', p.stderr)
         return p
+
+    def test_isolated_guest_build_has_its_import_reader(self):
+        for file in ('mkfile','scale.c','scale_foundations.h'):
+            self.assertNotIn('sys/src/cmd/ryzwork', (self.sources/file).read_text())
+        self.assertIn('k10imports(', (self.sources/'scale_foundations.h').read_text())
 
     def test_virtual_cpuid_is_opt_in(self):
         blob = pe(bytes.fromhex('31c0 0fa2 c3'))

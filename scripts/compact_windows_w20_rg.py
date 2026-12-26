@@ -55,8 +55,7 @@ def extract(archive, target):
         out.write(data)
 
 
-def build(target):
-    w = ROOT/'ryzova/compat/windows'
+def build(target, w=ROOT/'ryzova/compat/windows'):
     sources = [w/(name+'.c') for name in ('scale','api','cpu','loader','crt','files','sync_objects')]
     subprocess.run([os.environ.get('CC','cc'),'-std=c11','-Wall','-Wextra','-Werror','-O2',
                     *sources,'-o',target], check=True)

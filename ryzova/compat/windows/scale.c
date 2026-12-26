@@ -16,11 +16,6 @@ typedef long ssize_t;
 typedef long long off_t;
 #endif
 #include "api.h"
-#ifdef CW_PLAN9
-#include "k10pe.h"
-#else
-#include "../../../sys/src/cmd/ryzwork/k10pe.h"
-#endif
 #include "scale_foundations.h"
 
 typedef char ScaleSparseSize[sizeof(ryz_w15_sparse_rec_t)==24?1:-1];
