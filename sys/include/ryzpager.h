@@ -23,9 +23,27 @@ pg_packed_page(PgPacked *p)
 {
     return p->location-p->location%PgSize;
 }
+/* K11 uses offsets outside the K8 window range (0..4088). Each
+ * extended record keeps its valid prefix length in data[4..7]. Disk
+ * pages are immutable until all fork references have been released. */
+enum { PgRepeat=PgSize-2, PgDisk=PgSize-1, PgBlock=256 };
+typedef struct PgBacking PgBacking;
+typedef struct PgSwap PgSwap;
+struct PgBacking {
+    unsigned refs,check; /* check holds next free ID when refs is zero */
+};
+struct PgSwap {
+    void *context;
+    int (*io)(void *,int,uint64_t,unsigned char *);
+    PgBacking **blocks;
+    unsigned limit,allocated,head,used,peak,writes,reads,reuses,denied;
+    unsigned repeats,broken;
+};
+
 struct PgPool {
     unsigned limit,live,peak,faults,copies,evictions;
     unsigned demand,packed,packs,restores,peak_charged;
+    PgSwap *swap;
 };
 struct PgFrame {
     unsigned refs,dirty;
@@ -120,23 +138,120 @@ pg_remove(PgSpace *s,PgSlot **link)
     free(slot);
 }
 
+/* Slot zero is the free-list terminator. IDs, never file offsets, are
+ * stored in the eight-byte K8 payload. Extend the index one MiB at a time. */
+static PgBacking *
+pg_backing(PgSwap *sw,unsigned id)
+{
+    return &sw->blocks[(id-1)/PgBlock][(id-1)%PgBlock];
+}
+
+static unsigned
+pg_record32(unsigned char *p)
+{
+    unsigned x;
+    memmove(&x,p,4);
+    return x;
+}
+
+/* Accidental corruption detection only. The index stays off disk. */
+static unsigned
+pg_checksum(unsigned char *data)
+{
+    unsigned i,v=2166136261U;
+    for(i=0;i<PgSize;i++)v=(v^data[i])*16777619U;
+    return v;
+}
+
+static int
+pg_spill(PgSwap *sw,PgPacked *p,unsigned char *data)
+{
+    unsigned id;
+    PgBacking *b;
+    if(sw->broken)return 0;
+    if(sw->head)id=sw->head;
+    else{
+        if(sw->allocated>=sw->limit){sw->denied++;return 0;}
+        id=sw->allocated+1;
+        if(!(sw->allocated%PgBlock)){
+            b=malloc(PgBlock*sizeof *b);
+            if(!b)return 0;
+            sw->blocks[sw->allocated/PgBlock]=b;
+        }
+        sw->allocated=id;
+        sw->head=id;
+        b=pg_backing(sw,id);
+        b->refs=b->check=0;
+    }
+    b=pg_backing(sw,id);
+    if(!sw->io(sw->context,1,(uint64_t)(id-1)*PgSize,data)){
+        sw->broken=1;
+        return 0;
+    }
+    sw->head=b->check;
+    b->refs=1;
+    b->check=pg_checksum(data);
+    memmove(p->data,&id,4);
+    if(++sw->used>sw->peak)sw->peak=sw->used;
+    if(++sw->writes>sw->allocated)sw->reuses++;
+    return 1;
+}
+
 static void
+pg_release_record(PgPool *pool,PgPacked *p)
+{
+    PgSwap *sw=pool->swap;
+    PgBacking *b;
+    unsigned id;
+    if(p->location%PgSize==PgDisk){
+        id=pg_record32(p->data);
+        b=pg_backing(sw,id);
+        if(!--b->refs){
+            b->check=sw->head;
+            sw->head=id;
+            sw->used--;
+        }
+    }
+    free(p);
+    pool->packed--;
+}
+
+/* A failed read leaves the record in place. Never substitute image or
+ * zero bytes for a dirty page whose backing is no longer trustworthy. */
+static int
 pg_forget(PgSpace *s,uint64_t page,PgFrame *restore)
 {
     PgPacked **q,*p;
-    if(!s->packed)return;
+    PgSwap *sw=s->pool->swap;
+    unsigned kind,id,keep,i;
+    if(!s->packed)return 1;
     q=&s->packed[pg_bucket(s,page,s->packed_buckets)];
     while(*q && pg_packed_page(*q)!=page)q=&(*q)->next;
-    if(!*q)return;
+    if(!*q)return 1;
     p=*q;
     if(restore){
-        memcpy(restore->data+(size_t)(p->location-page),p->data,sizeof p->data);
+        kind=(unsigned)(p->location-page);
+        if(kind==PgDisk || kind==PgRepeat){
+            keep=pg_record32(p->data+4);
+            if(kind==PgDisk){
+                id=pg_record32(p->data);
+                if(sw->broken || !sw->io(sw->context,0,(uint64_t)(id-1)*PgSize,restore->data) ||
+                   pg_checksum(restore->data)!=pg_backing(sw,id)->check){
+                    sw->broken=1;
+                    return 0;
+                }
+                sw->reads++;
+            }else{
+                for(i=0;i<keep;i++)restore->data[i]=p->data[i%4];
+            }
+            memset(restore->data+keep,0,PgSize-keep);
+        }else memcpy(restore->data+kind,p->data,sizeof p->data);
         restore->dirty=1;
         s->pool->restores++;
     }
     *q=p->next;
-    free(p);
-    s->pool->packed--;
+    pg_release_record(s->pool,p);
+    return 1;
 }
 
 static void
@@ -151,8 +266,7 @@ pg_drop(PgSpace *s)
         for(i=0;i<s->packed_buckets;i++)
             for(p=s->packed[i];p;p=next){
                 next=p->next;
-                free(p);
-                s->pool->packed--;
+                pg_release_record(s->pool,p);
             }
         free(s->packed);
         s->packed=NULL;
@@ -173,7 +287,8 @@ static int
 pg_pack(PgSpace *s,PgSlot *slot)
 {
     static unsigned char zero[PgSize];
-    unsigned i,end,bucket;
+    unsigned i,end,bucket,keep=PgSize;
+    PgSwap *sw=s->pool->swap;
     PgPacked *p;
     unsigned char *data=slot->frame->data;
     /* Keep the live call stack resident once written. It is already
@@ -188,7 +303,10 @@ pg_pack(PgSpace *s,PgSlot *slot)
         ;
     if(i>PgSize-sizeof p->data)i=PgSize-sizeof p->data;
     end=i+sizeof p->data;
-    if(end<PgSize && memcmp(data+end,zero,PgSize-end))return 0;
+    if(end<PgSize && memcmp(data+end,zero,PgSize-end)){
+        if(!sw)return 0;
+        i=!memcmp(data,data+4,PgSize-4)?PgRepeat:PgDisk;
+    }
     if(!s->packed){
         /* A later fork scans packed_buckets even after a failed pack. */
         unsigned count=s->buckets<4096?s->buckets*16:65536;
@@ -200,7 +318,15 @@ pg_pack(PgSpace *s,PgSlot *slot)
     p=malloc(sizeof *p);
     if(!p)return 0;
     p->location=slot->address+i;
-    memcpy(p->data,data+i,sizeof p->data);
+    if(i==PgDisk || i==PgRepeat){
+        memmove(p->data+4,&keep,4);
+        if(i==PgDisk){
+            if(!pg_spill(sw,p,data)){free(p);return 0;}
+        }else{
+            memmove(p->data,data,4);
+            sw->repeats++;
+        }
+    }else memcpy(p->data,data+i,sizeof p->data);
     bucket=pg_bucket(s,slot->address,s->packed_buckets);
     p->next=s->packed[bucket];
     s->packed[bucket]=p;
@@ -254,7 +380,7 @@ pg_fault(PgSpace *s,PgSegment *r,uint64_t page,int writing,uint64_t lo,uint64_t 
         memset(f,0,sizeof *f);
         slot=malloc(sizeof *slot);
         if(!slot){free(f);return NULL;}
-        pg_forget(s,page,f);
+        if(!pg_forget(s,page,f)){free(slot);free(f);return NULL;}
         start=page<r->address?r->address:page;
         end=r->address+r->file_bytes;
         if(end>page+PgSize)end=page+PgSize;

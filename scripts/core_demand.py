@@ -13,11 +13,11 @@ DATA = PREFERRED + 8192
 SIZE = 2 << 30
 
 
-def entry(stride, from_file=False):
+def entry(stride, from_file=False, *, swap=False):
     with tempfile.TemporaryDirectory() as folder:
         obj = Path(folder) / 'entry.o'
         code = Path(folder) / 'code'
-        subprocess.run(['cc', '-c', f'-DSTRIDE={stride}', *(['-DFROM_FILE'] if from_file else []),
+        subprocess.run(['cc', '-c', *(['-DK11_SWAP'] if swap else []), f'-DSTRIDE={stride}', *(['-DFROM_FILE'] if from_file else []),
                         ROOT / 'tests/fixtures/core_demand.S', '-o', obj], check=True)
         subprocess.run(['objcopy', '-O', 'binary', '-j', '.text', obj, code], check=True)
         return code.read_bytes()
@@ -50,3 +50,12 @@ def guest_images(files):
     (files/'k3-pe').write_bytes(windows(code))
     (files/'k3-mach').write_bytes(macos(code))
     build_elf(files/'k3-elf', 4096, 2 << 20)
+
+
+def swap_images(files):
+    # Two distant words on each of 512 pages defeat both K8 packing and
+    # repeated-word compression. Walk the entire virtual span in reverse.
+    code = entry(4 << 20, swap=True)
+    (files/'k11-pe').write_bytes(windows(code))
+    (files/'k11-mach').write_bytes(macos(code))
+    build_elf(files/'k11-elf', 4096, 8 << 20, swap=True)

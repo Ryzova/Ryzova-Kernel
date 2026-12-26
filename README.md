@@ -28,6 +28,10 @@ programs with `ryz open --demand 1 --dll answer.dll linked.exe`.
 [K10](docs/TOS1-K10.md) adds `ryz inspect --large FILE` for read-only PE32+
 and Mach-O dependency counts. It does not grant permission to run the image.
 
+[K11](docs/TOS1-K11.md) adds optional file-backed swap for supported
+demand launches. Use `ryz open --demand 32 --swap 512 ./tags` for a
+32 MiB guest payload and up to 512 MiB of temporary backing.
+
 Use `ryz plan --memory 32 ./app` to preview a launch with a 32 MiB guest
 memory cap. [K2 guest memory](docs/TOS1-K2.md) describes what each runtime counts.
 

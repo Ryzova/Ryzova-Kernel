@@ -3,7 +3,10 @@
 #define RYZ_PAGED_RUNNER_H
 #include "paged_tasks.h"
 #include "demand_tasks.h"
-#ifndef RYZ_PLAN9
+#ifdef RYZ_PLAN9
+#include <ryzswap.h>
+#else
+#include "../../../sys/include/ryzswap.h"
 #include <errno.h>
 #endif
 
@@ -101,6 +104,8 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
 {
     DmGroup group;
     PgPool pool;
+    PgStore store;
+    int first=3,swapmib=0;
     PgTask *root;
     RyzPagedInput stream;
     PgSnapshot *snapshot=NULL;
@@ -126,15 +131,19 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
         if(mib>4112)return 64;
     }
     if(!mib)return 64;
+    if(!strcmp(argv[3],"--swap")){
+        if(strcmp(argv[1],"--demand") || argc<6 || !(swapmib=ryzmem_mib(argv[4])))return 64;
+        first=5;
+    }
 #ifdef RYZ_PLAN9
-    fd=open(argv[3],OREAD);
+    fd=open(argv[first],OREAD);
     if(fd<0)return 66;
     d=dirfstat(fd);
     if(!d || (d->mode&DMDIR) || d->length<64){free(d);close(fd);return 66;}
     src.length=d->length;
     free(d);
 #else
-    fd=open(argv[3],O_RDONLY);
+    fd=open(argv[first],O_RDONLY);
     if(fd<0)return 66;
     if(fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_size<64){close(fd);return 66;}
     src.length=(uint64_t)st.st_size;
@@ -146,6 +155,7 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
     memset(&pool,0,sizeof pool);
     pool.limit=mib*(1048576/RYZ_PAGE);
     pool.demand=!strcmp(argv[1],"--demand");
+    if(swapmib && !pg_swap_open(&store,&pool,swapmib)){close(fd);return 66;}
     memset(&result,0,sizeof result);
     result.instruction_limit=16777216;
     root=malloc(sizeof *root);
@@ -160,7 +170,7 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
         root->memory.paged_input=input;
         root->memory.transfer=pg_transfer;
         root->memory.code_window=pg_code;
-        sp=pg_stack(&root->space,argc-3,argv+3,header,&plan);
+        sp=pg_stack(&root->space,argc-first,argv+first,header,&plan);
         if(sp && !input && !strcmp(argv[1],"--paged-stdin")){
             snapshot=pg_capture();
             if(!snapshot)sp=0;
@@ -236,6 +246,7 @@ paged_run_input(int argc,char **argv,RyzLinuxWrite out,const RyzPagedInput *inpu
             group.sched_changes,group.boosted,group.pi_locks,group.pi_waits,group.handoffs,
             group.batches,group.parallel_steps,group.moves,group.resizes,group.populated);
     }
+    if(!pg_swap_close(&pool))return 65;
     if(group.live || group.pins || group.objects || pool.live || pool.packed || status!=RYZ_VM_OK || !result.exited)return 65;
     return result.exit_status;
 }

@@ -45,6 +45,7 @@ class ProcessTest(unittest.TestCase):
                       '--stdin', 'arg with spaces', '', 'echo hidden'],
                      ['--memory', '32', '--env', 'NAME', 'private', 'plain-pe', '--stream'],
                      ['--paged', '1', 'app', 'one', 'two'],
+                     ['--demand', '1', '--swap', '4', 'k3-elf', 'one', 'two'],
                      ['--demand', '1', '--dll', 'bridge.dll', '--dll', 'leaf.dll', 'client.exe'],
                      *[['--demand', '1', 'k3-'+kind] for kind in ('elf', 'pe', 'mach')]):
             expected = self.invoke('core_launch', 'auto', *opts).stdout
@@ -83,6 +84,21 @@ class ProcessTest(unittest.TestCase):
         self.assertEqual(rows[1::2], [b'linux 0 1', b'windows 1 1', b'macos 1 1'])
         for group, actual in zip(groups, rows[2::2]):
             self.assertEqual(actual, self.invoke('core_launch', 'auto', *group).stdout)
+
+    def test_k11_swap_reservations_and_backfill(self):
+        a = ['--swap', '2', '--demand', '1', 'k3-elf']
+        b = ['--demand', '1', '--swap', '2', 'k3-pe']
+        c = ['--demand', '1', '--swap', '1', 'k3-mach']
+        rows = self.batch('--swap-budget', '2', *a, '::', *b)
+        self.assertEqual(rows[0], b'2 1 1 0 0')
+        self.assertEqual(rows[2], self.invoke('core_launch', 'auto', *a).stdout)
+        rows = self.batch('--adaptive', '--budget', '2', '--swap-budget', '3',
+                          *a, '::', *b, '::', *c)
+        self.assertEqual(rows[0], b'2 2 2 0 0')
+        self.assertEqual(rows[1::2], [b'1 0 linux 0 1', b'3 1 windows 0 1', b'2 0 macos 1 1'])
+        for opts in [['--swap-budget', '1'], ['--swap-budget', '4113'],
+                     ['--swap-budget', '0'], ['--swap-budget', '3']*2]:
+            self.batch(*opts, *a, '::', *b, status=1)
 
     def test_k6_fifo_stays_inside_the_group_budget(self):
         rows = self.batch('--budget', '17', '--memory', '16', 'app', '::',

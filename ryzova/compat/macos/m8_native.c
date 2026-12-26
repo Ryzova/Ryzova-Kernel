@@ -78,7 +78,7 @@ main(int argc, char **argv)
     char *database_dir = nil;
 
     if(argc>=2 && !strcmp(argv[1],"--demand")){
-        if(argc!=4)sysfatal("expected --demand MIB IMAGE");
+        if(argc!=4 && argc!=6)sysfatal("expected --demand MIB [--swap MIB] IMAGE");
         if(dm_run(1,argc-2,argv+2))exits("demand");
         exits(nil);
     }

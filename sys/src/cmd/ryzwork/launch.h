@@ -9,8 +9,8 @@ struct CorePlan {
 	int input, stream;
 	int ndll;
 	char *dll[K9Libraries];
-	char *memory, *scope;
-	int memory_mib, page_mib;
+	char *memory, *scope, *swap;
+	int memory_mib, page_mib, swap_mib;
 	char arena_bytes[16];
 	int argc;
 	char **argv;
@@ -127,6 +127,10 @@ coreparse(CorePlan *p, int argc, char **argv)
 			if(p->memory || ++i >= argc || !(p->memory_mib = ryzmem_mib(argv[i])))
 				return "expected one --memory MIB (1-4112)";
 			p->memory = argv[i];
+		}else if(!strcmp(s, "--swap")){
+			if(p->swap || ++i >= argc || !(p->swap_mib = ryzmem_mib(argv[i])))
+				return "expected one --swap MIB (1-4112)";
+			p->swap = argv[i];
 		}else if(!strcmp(s, "--demand")){
 			if(p->pages || ++i >= argc || !(p->page_mib = ryzmem_mib(argv[i])))
 				return "expected one --demand MIB (1-4112)";
@@ -149,6 +153,8 @@ coreparse(CorePlan *p, int argc, char **argv)
 	}
 	if(i == argc || !*argv[i] || strlen(argv[i]) >= WorkPath)
 		return "missing or oversized application path";
+	if(p->swap && !p->image.demand)
+		return "--swap requires --demand";
 	/* Relative paths cannot be mistaken for interpreter options. */
 	strcpy(p->path, *argv[i] == '/' ? "" : "./");
 	strcat(p->path, argv[i]);
@@ -329,6 +335,10 @@ corevector(CorePlan *p, char ***result)
 		         "/amd64/bin/compact-macos-m8";
 		v[n++] = "--demand";
 		v[n++] = p->pages;
+		if(p->swap){
+			v[n++] = "--swap";
+			v[n++] = p->swap;
+		}
 		for(i=0; i<p->ndll; i++){
 			v[n++] = "--dll";
 			v[n++] = p->dll[i];
@@ -470,13 +480,14 @@ corelaunch(int argc, char **argv, int preview)
 		return err;
 	if(preview){
 		/* Only fixed tokens, validated numbers and counts. No paths or argv. */
-		workprint("core=1 target=%s format=%s cpu=%s mode=%s display=%s read=%s libs=%d env=%d paged_mib=%s%s%s%s%s%s args=%d check=%s\n",
+		workprint("core=1 target=%s format=%s cpu=%s mode=%s display=%s read=%s libs=%d env=%d paged_mib=%s%s%s%s%s%s%s%s args=%d check=%s\n",
 			p.image.target, p.image.format, p.image.cpu, p.image.mode,
 			p.display ? p.display : "off", p.dir ? "dir" : p.file ? "file" : "none",
 			p.objects ? (int)p.objects->n : p.ndll, p.key != 0, p.pages ? p.pages : "0",
 			p.stream ? " stream=1048576" : p.input ? " stdin=65536" : "",
 			p.memory ? " memory_mib=" : "", p.memory ? p.memory : "",
-			p.memory ? " scope=" : "", p.memory ? p.scope : "", p.argc, p.ndll ? "imports" : "header");
+			p.memory ? " scope=" : "", p.memory ? p.scope : "",
+			p.swap ? " swap_mib=" : "", p.swap ? p.swap : "", p.argc, p.ndll ? "imports" : "header");
 		free(v);
 		return 0;
 	}

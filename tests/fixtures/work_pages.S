@@ -14,6 +14,9 @@ _start:
     mov %ecx,%edx
 1:
     mov %ecx,(%rsi)
+#ifdef K11_SWAP
+    mov %ecx,4092(%rsi)
+#endif
     add $STRIDE,%rsi
     dec %ecx
     jnz 1b
@@ -22,6 +25,10 @@ _start:
     inc %ecx
     cmp %ecx,(%rsi)
     jne 3f
+#ifdef K11_SWAP
+    cmp %ecx,4092(%rsi)
+    jne 3f
+#endif
     cmp %ecx,%edx
     jne 2b
     mov $1,%eax

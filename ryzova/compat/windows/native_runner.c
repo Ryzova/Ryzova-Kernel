@@ -46,7 +46,7 @@ void main(int argc,char **argv) {
     char *names[CW_ENV_COUNT],*values[CW_ENV_COUNT],*p;
     unsigned int envc=0,j;
     if(argc>=2 && !strcmp(argv[1],"--demand")){
-        if(argc<4)sysfatal("expected --demand MIB [--dll PATH ...] IMAGE");
+        if(argc<4)sysfatal("expected --demand MIB [--swap MIB] [--dll PATH ...] IMAGE");
         if(dm_run(0,argc-2,argv+2))exits("demand");
         exits(nil);
     }

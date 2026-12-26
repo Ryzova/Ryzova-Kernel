@@ -368,6 +368,8 @@ dm_snapshot(DmTask *parent,PgSpace *dst)
             record=malloc(sizeof *record);
             if(!record)goto fail;
             *record=*p;
+            if(record->location%PgSize==PgDisk)
+                pg_backing(pool->swap,pg_record32(record->data))->refs++;
             record->next=dst->packed[i];
             dst->packed[i]=record;
             pool->packed++;
