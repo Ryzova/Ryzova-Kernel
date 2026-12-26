@@ -645,7 +645,9 @@ static int step(Cpu *c,unsigned *counted)
             bytes=c->m->code_window(c->m->pager,c->ip,copy,sizeof copy);
         if(bytes>RYZ_X11_BASE-c->ip)bytes=(unsigned)(RYZ_X11_BASE-c->ip);
         if(bytes && bytes<=K5Window){
-            if(span && !c->m->pager && c->m->world && c->m->world->large_jobs>=RYZ_APP_PROFILE)
+            /* Quiet jobs on every contiguous profile use the same checked
+             * stack and memory operations. Pager workers stay register-only. */
+            if(span && !c->m->pager && c->m->world)
                 done=app_execute(c,code,bytes,*counted);
             else done=k5execute(c,code,bytes,*counted,&c->result->last_rip);
             if(done){

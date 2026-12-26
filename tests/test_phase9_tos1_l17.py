@@ -23,9 +23,13 @@ class CowApps(unittest.TestCase):
         cls.dir = Path(tmp.name).resolve()
         cls.runner = cls.dir / 'runner'
         cls.job = cls.dir / 'cow'
-        sources = 'elf64 namespace syscall subset_vm memory process cpu jobs jobs_probe'.split()
-        sp.run(['cc', *SAN, *(CORE / (name+'.c') for name in sources),
-                '-o', cls.runner], check=True)
+        sources = 'elf64 namespace syscall subset_vm memory process jobs jobs_probe'.split()
+        sp.run(['cc', *SAN, '-c', *(CORE / (name+'.c') for name in sources)],
+               cwd=cls.dir, check=True)
+        objects = [cls.dir / (name+'.o') for name in sources]
+        cls.scalar = cls.dir / 'scalar'
+        for exe, flags in ((cls.runner, []), (cls.scalar, ['-DRYZ_K5_SCALAR'])):
+            sp.run(['cc', *SAN, *flags, CORE/'cpu.c', *objects, '-o', exe], check=True)
         sp.run(['cc', *FLAGS, *WARN, FIX/'compact_process_start.S', FIX/'tos1_l17_vm.c',
                 '-o', cls.job], check=True)
 
@@ -37,6 +41,79 @@ class CowApps(unittest.TestCase):
         if not rc:
             self.assertIn(b'status=0 exited=1 exit=0 ', run.stderr)
         return run
+
+    def test_legacy_memory_batches_match_scalar_decoder(self):
+        # Force rel32 encodings in both directions, including an untaken
+        # branch, a call across a window, and a backward branch in a loop.
+        assembly = """
+.global _start
+.text
+_start:
+    mov $13,%ecx
+    xor %edi,%edi
+    lea -16(%rsp),%rsi
+again:
+    mov %rcx,(%rsi)
+    mov (%rsi),%rax
+    push %rax
+    pop %r8
+    cmp %rcx,%r8
+    .byte 0x0f,0x85
+    .long fail - . - 4
+    dec %ecx
+    .byte 0x0f,0x85
+    .long again - . - 4
+    call helper
+    mov $0xffff8001,%eax
+    mov %eax,(%rsi)
+    movzbl %ah,%ebx
+    cmp $128,%ebx
+    jne fail
+    movsbl %ah,%edi
+    cmp $-128,%edi
+    jne fail
+    xor %edi,%edi
+    movswq (%rsi),%r8
+    cmp $-32767,%r8
+    jne fail
+    movzwl (%rsi),%r8d
+    cmp $32769,%r8d
+    jne fail
+    movslq (%rsi),%r9
+    cmp $-32767,%r9
+    jne fail
+    movzbl %r9b,%eax
+    cmp $1,%eax
+    .byte 0x0f,0x84
+    .long finish - . - 4
+fail:
+    mov $1,%edi
+finish:
+    mov $60,%eax
+    syscall
+    .balign 128
+helper:
+    .byte 0xf3,0x0f,0x1e,0xfa
+    mov $42,%eax
+    ret
+"""
+        job = self.dir/'batch'
+        for fault in (False, True):
+            code = assembly.replace('lea -16(%rsp),%rsi', 'xor %esi,%esi') if fault else assembly
+            sp.run(['cc', *FLAGS, '-x', 'assembler', '-', '-o', job], input=code.encode(), check=True)
+            for limit in (1, 3, 4, 5, 10, 11, 63, 64, 65, 106, 108, 109, 117, 128, 160):
+                with self.subTest(fault=fault, limit=limit):
+                    results = []
+                    for runner in (self.scalar, self.runner):
+                        run = sp.run([runner, '-r', '-b', str(limit), job],
+                                     capture_output=True, timeout=10)
+                        self.assertIn(run.returncode, (0, 2), run.stderr)
+                        self.assertNotIn(b'Sanitizer', run.stderr)
+                        results.append((run.returncode, run.stdout, run.stderr))
+                    self.assertEqual(*results)
+                    if limit == 160:
+                        self.assertIn(b'status=2 ' if fault else b'status=0 exited=1 exit=0 ',
+                                      results[0][2])
 
     def test_borrowed_reads_and_first_write(self):
         result = self.launch(*VM, self.job, 's')
