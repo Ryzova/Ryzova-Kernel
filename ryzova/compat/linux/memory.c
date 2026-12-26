@@ -3,8 +3,8 @@
 #ifndef RYZ_PLAN9
 #include <stdlib.h>
 #endif
-#include "memory_files.h"
 #include "app_pages.h"
+#include "memory_files.h"
 
 int ryz_memory_access(RyzLinuxMemory *m, uint64_t address, uint64_t size, unsigned int flags)
 {
@@ -20,13 +20,18 @@ int ryz_memory_access(RyzLinuxMemory *m, uint64_t address, uint64_t size, unsign
        Mapped files still require refresh, write tracking and bus faults. */
     if(start == end && !m->file_count){
         if((VM_PAGES(m)[start] & (RYZ_MAP | access)) != (RYZ_MAP | access))return 0;
-        return !m->vm || (m->vm->state[start]&RYZ_READY) || app_fault(m,(size_t)start);
+        if(!m->vm)return 1;
+        if(!(m->vm->state[start]&RYZ_READY))return app_fault(m,(size_t)start);
+        if(m->vm->cow_bytes)cow_local(m->vm,(size_t)start,access&RYZ_WRITE);
+        return 1;
     }
     for (i = start; i <= end; ++i)
         if ((VM_PAGES(m)[i] & (RYZ_MAP | access)) != (RYZ_MAP | access))
             return 0;
-    if(m->vm)for(i=start;i<=end;i++)
+    if(m->vm)for(i=start;i<=end;i++){
         if(!app_fault(m,(size_t)i))return 0;
+        if(m->vm->cow_bytes)cow_local(m->vm,(size_t)i,access&RYZ_WRITE);
+    }
     return file_access(m,address,size,flags);
 }
 int ryz_memory_read(void *m, uint64_t address, uint64_t size)
@@ -98,7 +103,7 @@ static int64_t dynamic_memory(RyzLinuxMemory *m,const RyzLinuxRegs *r)
     }
     if(!r->rsi)return -22;
     if(r->rsi>m->size){
-        if(r->rax==9 && m->world && m->world->large_jobs==RYZ_FORK_PROFILE)return -12;
+        if(r->rax==9 && m->world && m->world->large_jobs>=RYZ_FORK_PROFILE)return -12;
         return -22;
     }
     size=alignpage(r->rsi);

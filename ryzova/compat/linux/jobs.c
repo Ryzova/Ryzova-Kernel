@@ -94,7 +94,7 @@ static unsigned char *arena_alloc(Jobs *jobs,size_t size)
     RyzMemBudget next=jobs->arenas;
     unsigned char *p;
     if(!ryzmem_charge(&next,size))return NULL;
-    if(jobs->world.large_jobs==RYZ_FORK_PROFILE){
+    if(jobs->world.large_jobs>=RYZ_FORK_PROFILE){
 #ifdef RYZ_PLAN9
         p=mallocalign(size,RYZ_PAGE,0,0);
 #else
@@ -119,16 +119,20 @@ static void mm_release(Jobs *jobs,Task *task)
     if(--slot->refs==0){
         RyzAppSpace *vm=slot->memory.vm;
         RyzVmResult *result=task->cpu.result;
+        ryz_memory_drop(&slot->memory);
         if(vm){
             /* Counters belong to an address space, not to each thread. */
             result->vm_faults+=vm->faults;result->vm_elf+=vm->elf_faults;
             result->vm_grants+=vm->grant_faults;result->vm_reads+=vm->read_bytes;
             result->vm_discarded+=vm->discarded;
+            result->vm_shared+=vm->shared;
+            result->vm_write_copies+=vm->write_copies;
+            result->vm_read_copies+=vm->read_copies;
+            result->vm_handoffs+=vm->handoffs;
             if(vm->peak>result->vm_peak)result->vm_peak=vm->peak;
             free(vm);
             slot->memory.vm=NULL;
         }
-        ryz_memory_drop(&slot->memory);
         jobs->world.memory_barriers[task->mm]=0;
         if(slot->owned)arena_free(jobs,slot->memory.bytes,(size_t)slot->memory.size);
         else ryzmem_release(&jobs->arenas,jobs->capacity);
@@ -251,7 +255,7 @@ static int64_t fork_task(Jobs *jobs,Task *parent,int vfork)
             arena_free(jobs,bytes,size);
             return -12;
         }
-        if(next->vm)parent->cpu.result->vm_copied+=next->vm->live;
+        if(next->vm)parent->cpu.result->vm_copied+=next->vm->live-next->vm->shared;
     }
     child=&jobs->tasks[i];memset(child,0,sizeof(*child));child->vfork_parent=-1;
     child->process=parent->process;
@@ -433,7 +437,7 @@ size_t ryz_job_span(const RyzJobConfig *config)
 {
     uint64_t share;
     if(config->large>=RYZ_VM_PROFILE){
-        size_t span=config->large==RYZ_FORK_PROFILE?RYZ_FORK_SPAN:RYZ_VM_SPAN;
+        size_t span=RYZ_PROFILE_SPAN(config->large);
         share=config->arena_bytes_max;
         if(!share || share>span)return span;
         return (size_t)share&~(size_t)(RYZ_PAGE-1);
@@ -443,6 +447,17 @@ size_t ryz_job_span(const RyzJobConfig *config)
     share=(config->arena_bytes_max/3)&~UINT64_C(4095);
     if(share<RYZ_PROCESS_MAX_SPAN)return RYZ_PROCESS_MAX_SPAN;
     return share<RYZ_APP_SPAN?(size_t)share:RYZ_APP_SPAN;
+}
+
+int ryz_job_profile(const char *option)
+{
+    if(!strcmp(option,"-b"))return 0;
+    if(!strcmp(option,"--large"))return 1;
+    if(!strcmp(option,"--app"))return RYZ_APP_PROFILE;
+    if(!strcmp(option,"--vm"))return RYZ_VM_PROFILE;
+    if(!strcmp(option,"--vm-fork"))return RYZ_FORK_PROFILE;
+    if(!strcmp(option,"--vm-cow"))return RYZ_COW_PROFILE;
+    return -1;
 }
 
 static uint32_t job_limit(unsigned int profile)
@@ -458,7 +473,7 @@ int ryz_job_arena(RyzJobConfig *config,const char *text)
     if(!config || !text || config->arena_bytes_max)return 0;
     while(*text){
         unsigned int digit=(unsigned int)(*text++-'0');
-        if(digit>9 || n>(RYZ_FORK_SPAN-digit)/10)return 0;
+        if(digit>9 || n>(RYZ_COW_SPAN-digit)/10)return 0;
         n=n*10+digit;
     }
     if(!n)return 0;
@@ -469,7 +484,7 @@ int ryz_job_arena(RyzJobConfig *config,const char *text)
 int ryz_job_budget(RyzJobConfig *config,const char *text,unsigned int large)
 {
     uint32_t n=0,limit=job_limit(large);
-    if(!config || config->max_steps || !text || large>RYZ_FORK_PROFILE)return 0;
+    if(!config || config->max_steps || !text || large>RYZ_COW_PROFILE)return 0;
     while(*text){
         unsigned int digit=(unsigned int)(*text++-'0');
         if(digit>9 || n>(limit-digit)/10)return 0;
@@ -496,7 +511,7 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
            files->output_capacity==0 || files->output_capacity>RYZ_LINUX_FILE_MAX)return RYZ_VM_BAD_INPUT;
         files->output_size=0;memset(files->output,0,files->output_capacity);
     }
-    if(!result || !config || config->root_tree>1 || config->large>RYZ_FORK_PROFILE || (config->large && !config->max_steps) ||
+    if(!result || !config || config->root_tree>1 || config->large>RYZ_COW_PROFILE || (config->large && !config->max_steps) ||
        config->max_steps>job_limit(config->large) ||
        config->exec_count>RYZ_PROCESS_ARGS || (config->exec_count && !config->execs))return RYZ_VM_BAD_INPUT;
     if(config->terminal && (!config->terminal->next || !config->terminal->rows ||
@@ -524,11 +539,11 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
     if(capacity<jobs->capacity)jobs->capacity=capacity;
     jobs->capacity &= ~(size_t)(RYZ_PAGE-1);
     limit=config->large==RYZ_VM_PROFILE?RYZ_VM_SPAN:9U*(uint64_t)RYZ_PROCESS_MAX_SPAN;
-    if(config->large==RYZ_FORK_PROFILE){
+    if(config->large>=RYZ_FORK_PROFILE){
         /* One span for the parent, a second for a child, a third for atomic
          * exec staging. A fork may also consume the staging slot. */
-        if(config->arena_bytes_max>RYZ_FORK_SPAN){free(jobs);return RYZ_VM_BAD_INPUT;}
-        limit=(uint64_t)jobs->capacity*3;
+        if(config->arena_bytes_max>RYZ_PROFILE_SPAN(config->large)){free(jobs);return RYZ_VM_BAD_INPUT;}
+        limit=(uint64_t)jobs->capacity*RYZ_COW_SLOTS;
         ryzmem_init(&jobs->arenas,limit);
     }else ryzmem_init(&jobs->arenas,config->arena_bytes_max?config->arena_bytes_max:limit);
     if(jobs->arenas.limit>limit ||

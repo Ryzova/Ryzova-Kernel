@@ -17,11 +17,27 @@ typedef struct Operand {
 } Operand;
 /* 6c emits a call for the width mask in the instruction loop. */
 #define mask(width) ((width)==8 ? UINT64_MAX : (UINT64_C(1)<<((width)*8))-1)
+/* A read-only operand may borrow its owner's page for this instruction.
+ * No pointer is retained across a guest store, syscall or scheduling point. */
+static const unsigned char *read_operand(Cpu *c,uint64_t at,unsigned int size,unsigned int flags)
+{
+    RyzLinuxMemory *m=c->m;
+    uint64_t off=at-m->base;
+    if(m->vm && off<m->size && size<=RYZ_PAGE-(off%RYZ_PAGE)){
+        size_t page=(size_t)(off/RYZ_PAGE);
+        unsigned int tag=m->vm->state[page];
+        if(tag>RYZ_READY && (m->vm->pages[page]&(RYZ_MAP|flags))==(RYZ_MAP|flags))
+            return m->vm->peer[tag-RYZ_READY-1]->cow_bytes+(size_t)off;
+    }
+    if(!ryz_memory_access(m,at,size,flags))return NULL;
+    return m->bytes+(size_t)off;
+}
 static uint64_t load(Cpu *c,uint64_t at,unsigned int size,unsigned int flags)
 {
     uint64_t v=0;
     unsigned int i;
-    if(!ryz_memory_access(c->m,at,size,flags)){
+    const unsigned char *b=read_operand(c,at,size,flags);
+    if(!b){
         unsigned char buf[8];
         if(!c->m->pager || size>8 || !c->m->transfer(c->m->pager,at,buf,size,flags)){
             c->fault=1;
@@ -32,7 +48,6 @@ static uint64_t load(Cpu *c,uint64_t at,unsigned int size,unsigned int flags)
     }
     /* Decode common widths without a per-byte loop or unaligned casts. */
     if(size==1 || size==2 || size==4 || size==8){
-        unsigned char *b=c->m->bytes+(size_t)(at-c->m->base);
         if(size==1)return b[0];
         v=b[0]|((uint64_t)b[1]<<8);
         if(size==2)return v;
@@ -41,7 +56,7 @@ static uint64_t load(Cpu *c,uint64_t at,unsigned int size,unsigned int flags)
         return v|((uint64_t)b[4]<<32)|((uint64_t)b[5]<<40)|
                ((uint64_t)b[6]<<48)|((uint64_t)b[7]<<56);
     }
-    for(i=0;i<size;i++) v|=(uint64_t)c->m->bytes[(size_t)(at-c->m->base)+i]<<(i*8);
+    for(i=0;i<size;i++) v|=(uint64_t)b[i]<<(i*8);
     return v;
 }
 static void store(Cpu *c,uint64_t at,unsigned int size,uint64_t v)
@@ -170,8 +185,9 @@ static void vector_move(Cpu *c,Operand operand,unsigned int reg,int to_operand)
             if(c->m->pager){
                 if(!c->m->transfer(c->m->pager,at,temporary,16,RYZ_READ)){c->fault=1;return;}
             }else{
-                if(!ryz_memory_access(c->m,at,16,RYZ_READ)){c->fault=1;return;}
-                memcpy(temporary,c->m->bytes+(size_t)(at-c->m->base),16);
+                const unsigned char *p=read_operand(c,at,16,RYZ_READ);
+                if(!p){c->fault=1;return;}
+                memcpy(temporary,p,16);
             }
         }
         for(i=0;i<16;i++)c->xmm[reg][i]=temporary[i];
@@ -192,8 +208,11 @@ static int vector_read(Cpu *c,Operand o,unsigned char *data,int aligned)
             if((aligned && (at&15)) || !c->m->transfer(c->m->pager,at,data,16,RYZ_READ)){c->fault=1;return 0;}
             return 1;
         }
-        if((aligned && (at&15)) || !ryz_memory_access(c->m,at,16,RYZ_READ)){c->fault=1;return 0;}
-        memcpy(data,c->m->bytes+(size_t)(at-c->m->base),16);
+        {
+            const unsigned char *p=(aligned && (at&15))?NULL:read_operand(c,at,16,RYZ_READ);
+            if(!p){c->fault=1;return 0;}
+            memcpy(data,p,16);
+        }
     }
     return 1;
 }
@@ -609,7 +628,7 @@ static int step(Cpu *c,unsigned *counted)
     off=c->ip-c->m->base;
     span=0;
     if(!c->m->file_count && c->ip>=c->m->base && off<c->m->size &&
-       (!c->m->vm || (c->m->vm->state[off/RYZ_PAGE]&RYZ_READY)) &&
+       (!c->m->vm || c->m->vm->state[off/RYZ_PAGE]==RYZ_READY) &&
        (VM_PAGES(c->m)[off/RYZ_PAGE]&(RYZ_MAP|RYZ_EXEC))==(RYZ_MAP|RYZ_EXEC)){
         span=RYZ_PAGE-off%RYZ_PAGE;
         if(span>c->m->size-off)span=c->m->size-off;

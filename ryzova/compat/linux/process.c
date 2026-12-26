@@ -195,11 +195,12 @@ int ryz_prepare_vm(const unsigned char *image,size_t length,unsigned char *arena
         if(k)for(j=0;j<plans[0].load_count;j++)if(s->map_start<plans[0].loads[j].map_end && plans[0].loads[j].map_start<s->map_end)return RYZ_VM_MAP_ERROR;
     }
     cap=large==RYZ_APP_PROFILE?RYZ_APP_SPAN:RYZ_PROCESS_MAX_SPAN;
-    if(vm)cap=large==RYZ_FORK_PROFILE?RYZ_FORK_SPAN:RYZ_VM_SPAN;
+    if(vm)cap=RYZ_PROFILE_SPAN(large);
     cap=(capacity<cap?capacity:cap)&~UINT64_C(4095);
     if(cap<stack_bytes+2*RYZ_PAGE || high-low>cap-stack_bytes-RYZ_PAGE || low>UINT64_C(0x0000800000000000)-cap)return RYZ_VM_MAP_ERROR;
     memset(m,0,sizeof(*m));
     m->vm=vm;
+    if(vm && large==RYZ_COW_PROFILE)vm->cow_bytes=arena;
     if(!vm)memset(arena,0,(size_t)cap);
     else for(k=0;k<count;k++){
         vm->images[k]=images[k];

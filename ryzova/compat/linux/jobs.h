@@ -35,6 +35,7 @@ typedef struct RyzJobConfig {
 } RyzJobConfig;
 size_t ryz_job_span(const RyzJobConfig *);
 int ryz_job_arena(RyzJobConfig *,const char *);
+int ryz_job_profile(const char *);
 int ryz_job_budget(RyzJobConfig *,const char *,unsigned int);
 int ryz_vm_run_jobs_elf(const unsigned char *,size_t,unsigned char *,size_t,
     RyzLinuxFiles *,const RyzProcessArgs *,const RyzJobConfig *,RyzLinuxWrite,void *,RyzVmResult *);

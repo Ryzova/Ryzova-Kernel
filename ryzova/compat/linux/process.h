@@ -33,9 +33,9 @@ typedef struct RyzPagedInput {
     void *context;
     int finite; /* Source was already checked for EOF at or below the limit. */
 } RyzPagedInput;
-/* Only --vm and --vm-fork allocate this table. A page belongs to a load segment,
+/* Only the demand-paged jobs profiles allocate this table. A page belongs to a load segment,
  * a buffered executable grant or an anonymous mapping. */
-#define RYZ_VM_PAGES (RYZ_FORK_SPAN/RYZ_PAGE)
+#define RYZ_VM_PAGES (RYZ_COW_SPAN/RYZ_PAGE)
 #define RYZ_READY 128U
 #define RYZ_GRANT 64U
 typedef struct RyzAppSpace {
@@ -45,6 +45,12 @@ typedef struct RyzAppSpace {
     unsigned char pages[RYZ_VM_PAGES],region[RYZ_VM_PAGES],state[RYZ_VM_PAGES];
     uint16_t offset[RYZ_VM_PAGES];
     unsigned int live,peak;
+    /* A loan always names the arena holding the original bytes, never
+     * a chain. Slot numbers are private to a family of fork snapshots. */
+    struct RyzAppSpace *peer[RYZ_COW_SLOTS];
+    unsigned char *cow_bytes;
+    unsigned int slot;
+    uint64_t shared,write_copies,read_copies,handoffs;
     uint64_t faults,elf_faults,grant_faults,discarded,read_bytes;
     void (*release)(unsigned char *,size_t);
 } RyzAppSpace;

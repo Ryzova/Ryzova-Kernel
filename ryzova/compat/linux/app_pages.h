@@ -1,6 +1,44 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* The contiguous address reservation keeps checked syscall buffers usable.
  * Permission checks precede faults. Publish a page only after a full read. */
+/* State RYZ_READY means local bytes. Larger values identify a peer
+ * whose page at the same offset is immutable until ownership transfers.
+ * The cooperative scheduler serializes all access to the peer table. */
+#define COW_TAG(slot) (RYZ_READY+1U+(slot))
+static int
+cow_preserve(RyzAppSpace *vm,size_t page)
+{
+    RyzAppSpace *next=NULL,*p;
+    unsigned int i;
+    for(i=0;i<RYZ_COW_SLOTS;i++){
+        p=vm->peer[i];
+        if(!p || p->state[page]!=COW_TAG(vm->slot))continue;
+        if(!next){
+            next=p;
+            memcpy(next->cow_bytes+page*RYZ_PAGE,vm->cow_bytes+page*RYZ_PAGE,RYZ_PAGE);
+            next->state[page]=RYZ_READY;
+        }else p->state[page]=(unsigned char)COW_TAG(next->slot);
+    }
+    return next!=NULL;
+}
+
+/* Checked syscall buffers must remain contiguous in the caller's arena.
+ * Only materialize a borrowed page when a local pointer is required.
+ * CPU single-page reads can use the original bytes directly. */
+static void
+cow_local(RyzAppSpace *vm,size_t page,int write)
+{
+    unsigned int tag=vm->state[page];
+    if(tag>RYZ_READY){
+        RyzAppSpace *owner=vm->peer[tag-COW_TAG(0)];
+        memcpy(vm->cow_bytes+page*RYZ_PAGE,owner->cow_bytes+page*RYZ_PAGE,RYZ_PAGE);
+        vm->state[page]=RYZ_READY;
+        if(write)vm->write_copies++;
+        else vm->read_copies++;
+    }else if(write && tag==RYZ_READY && cow_preserve(vm,page))
+        vm->write_copies++;
+}
+
 static int
 app_fault(RyzLinuxMemory *m,size_t page)
 {
@@ -55,6 +93,21 @@ app_retire(RyzLinuxMemory *m,size_t start,size_t count,size_t dest,int moving)
 {
     RyzAppSpace *vm=m->vm;
     size_t i=0,first,n;
+    /* Preserve other processes before dropping or relocating our bytes.
+     * A borrower dropping its mapping owes no physical discard. */
+    if(vm->cow_bytes)for(i=start;i<start+count;i++){
+        if(vm->state[i]==RYZ_READY){
+            if(cow_preserve(vm,i))vm->handoffs++;
+        }else if(vm->state[i]>RYZ_READY){
+            if(moving)cow_local(vm,i,0);
+            else{
+                vm->state[i]=0;
+                vm->live--;
+                vm->discarded++;
+            }
+        }
+    }
+    i=0;
     while(i<count){
         if(!(vm->state[start+i]&RYZ_READY)){
             vm->state[start+i++]=0;
