@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-#include "../windows/demand.h"
+#include "m20_demand.h"
 #include "m8_start.h"
 #include "m8_stdin.h"
 #include "grant.h"
@@ -78,8 +78,7 @@ main(int argc, char **argv)
     char *database_dir = nil;
 
     if(argc>=2 && !strcmp(argv[1],"--demand")){
-        if(argc!=4)sysfatal("expected --demand MIB IMAGE");
-        if(dm_run(1,argc-2,argv+2))exits("demand");
+        if(m20_run(argc-2,argv+2))exits("demand");
         exits(nil);
     }
     if(argc>2 && !strcmp(argv[1],"-G")){cw_present=ryzdisplay;argc--;argv++;}

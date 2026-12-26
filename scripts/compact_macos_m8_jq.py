@@ -13,6 +13,7 @@ from urllib.request import urlopen
 
 import compact_macos_m14_dyld as dyld
 import compact_macos_m15_objc as objc
+import compact_macos_m20_check as m20
 
 from compact_c1_jq_contract import INPUT, INPUT_NAME, QUERY_ARGS, QUERY_STDOUT, RELEASE, VERSION_STDOUT
 TARGETS = {
@@ -186,6 +187,7 @@ def capture(arch, out):
               sha256=digest, input_sha256=sha256(INPUT), cases=cases, inventory_sha256=hashes,
               stdin_cases=streams, stream_cases=live,
               dyld_probe=dyld.capture(arch, out),
+              demand_probe=m20.capture(out) if arch=="x86_64" else None,
               objc_probe=objc.capture(arch, out),
               **{key: capture_probe(arch, out, key) for key in PROBES},
               **plist_hashes))
@@ -200,6 +202,8 @@ def audit(references, runner, out, limits):
         verified_image(arch, binary.read_bytes())
         receipt = json.loads((directory/'reference.json').read_text())
         dyld.verify(arch, directory, receipt['dyld_probe'])
+        if arch=="x86_64" and "demand_probe" in receipt:
+            m20.verify(directory, receipt["demand_probe"])
         objc.verify(arch, directory, receipt["objc_probe"])
         for key, (probe_name, _, _, _) in PROBES.items():
             verify_probe(arch, key, (directory/probe_name).read_bytes(), receipt[key])

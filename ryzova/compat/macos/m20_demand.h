@@ -1,0 +1,166 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Opt-in frontend over the shared pager, batch CPU and return protocol. */
+#include "m20_link.h"
+
+static int
+m20_fill(void *ctx,uint64_t tag,unsigned char *buf,size_t bytes)
+{
+    M20Graph *g=ctx;
+    unsigned module=(unsigned)(tag/M20_STRIDE),i,j;
+    M20Patch *p;
+    M20File *f;
+    uint64_t off=tag%M20_STRIDE;
+    if(module>=g->files || bytes>PgSize)return 0;
+    f=&g->file[module];
+    if(off>f->length || bytes>f->length-off || !dm_read(&f->fd,off,buf,bytes)){
+        g->error="page-read";
+        return 0;
+    }
+    g->fetched+=bytes;
+    g->fills++;
+    /* Patches never straddle a page. A packed dirty frame bypasses
+     * this reader, so restoring one cannot overwrite guest writes. */
+    for(i=m20_lower(g,tag);i<g->patches;i++){
+        p=&g->patch[i];
+        if(p->tag>=tag+bytes)break;
+        if(p->tag+8>tag+bytes)return 0;
+        if(p->lazy && !p->target){
+            p->target=m20_symbol(g,p->provider,g->deferred[p->lazy-1]);
+            if(!p->target){g->error="lazy-symbol";return 0;}
+            g->resolved++;
+        }
+        for(j=0;j<8;j++)buf[p->tag-tag+j]=(unsigned char)(p->target>>(8*j));
+        g->applied++;
+    }
+    return 1;
+}
+
+/* A single, explicitly imported terminal service. The interpreter never
+ * jumps to host code. Validate the string and caller before any output. */
+static int
+m20_puts(M20Graph *g,CwMachine *m,PgSpace *s)
+{
+    unsigned n=0;
+    unsigned char *p=g->scratch;
+    uint64_t ret,sp=m->r[4],at=m->r[7];
+    if(!g->puts || sp<m->stack_base || sp>=m->initial_sp ||
+       !pg_transfer(s,sp,(unsigned char *)&ret,8,PgR) || !pg_range(s,ret,1,PgX))return CW_ABI;
+    do{
+        if(n>=M20Output-g->written || !pg_transfer(s,at++,p+n,1,PgR))return CW_API;
+    }while(p[n++]);
+    p[n-1]='\n';
+    if(write(1,p,n)!=(long)n)return CW_API;
+    g->written+=n;
+    m->r[0]=0;
+    m->r[4]=sp+8;
+    m->ip=ret;
+    return CW_OK;
+}
+
+static int
+m20_execute(M20Graph *g,PgSpace *s,unsigned *steps,unsigned *code)
+{
+    CwMachine *m=malloc(sizeof *m);
+    CwPageIO io;
+    uint64_t token=UINT64_MAX;
+    int status=CW_MEMORY;
+    unsigned count;
+    if(!m)return status;
+    memset(m,0,sizeof *m);
+    io.context=s;
+    io.transfer=dm_transfer;
+    io.code_window=pg_code;
+    m->ip=g->image.entry;
+    m->stack_base=RYZ_STACK_TOP-CW_STACK;
+    m->initial_sp=m->r[4]=RYZ_STACK_TOP-8;
+    m->flags=2;
+    m->x87_control=0x037f;
+    m->x87_tag=0xffff;
+    m->mxcsr=0x1f80;
+    if(pg_transfer(s,m->initial_sp,(unsigned char *)&token,8,PgW)){
+        while(*steps<CW_TRACE_MAX_STEPS){
+            if(m->ip==M20_PUTS){
+                count=1;
+                status=m20_puts(g,m,s);
+            }else{
+                count=CW_TRACE_MAX_STEPS-*steps;
+                status=cw_cpu_batch(m,&io,&count);
+            }
+            *steps+=count;
+            if(status || m->exited)break;
+        }
+        if(!status && !m->exited)status=CW_BUDGET;
+        *code=m->exit_code;
+    }
+    free(m);
+    return status;
+}
+
+static void
+m20_report(M20Graph *g,PgPool *pool,int status,unsigned steps,unsigned code)
+{
+#ifdef CW_PLAN9
+    fprint(2,"M20_LINK libs=%ud edges=%ud frameworks=%ud binds=%ud rebases=%ud lazy=%ud resolved=%ud applied=%ud reason=%s\n",
+#else
+    fprintf(stderr,"M20_LINK libs=%u edges=%u frameworks=%u binds=%u rebases=%u lazy=%u resolved=%u applied=%u reason=%s\n",
+#endif
+            g->files-1,g->edges,g->frameworks,g->binds,g->rebases,g->lazy,g->resolved,
+            g->applied,g->error?g->error:"ok");
+#ifdef CW_PLAN9
+    fprint(2,"M20_IO files=%llud mapped=%llud metadata=%ud fetched=%llud fills=%ud\n",
+#else
+    fprintf(stderr,"M20_IO files=%llu mapped=%llu metadata=%u fetched=%llu fills=%u\n",
+#endif
+            (unsigned long long)g->filebytes,(unsigned long long)g->mapped,g->metadata,
+            (unsigned long long)g->fetched,g->fills);
+#ifdef CW_PLAN9
+    fprint(2,"M20_PAGES status=%d peak=%ud charged=%ud faults=%ud evicted=%ud packed=%ud restored=%ud remaining=%ud steps=%ud code=%ud\n",
+#else
+    fprintf(stderr,"M20_PAGES status=%d peak=%u charged=%u faults=%u evicted=%u packed=%u restored=%u remaining=%u steps=%u code=%u\n",
+#endif
+            status,pool->peak,pool->peak_charged,pool->faults,pool->evictions,
+            pool->packs,pool->restores,pool->live+pool->packed,steps,code);
+}
+
+static int
+m20_run(int argc,char **argv)
+{
+    char *paths[M20Files];
+    unsigned files=1,steps=0,code=0,i;
+    M20Graph *g;
+    PgPool pool;
+    PgSpace space;
+    int limit,status=CW_HEADER,inspect;
+    if(argc==2)return dm_run(1,argc,argv);
+    if(argc<3 || !(limit=ryzmem_mib(argv[0])))return 64;
+    inspect=!strcmp(argv[1],"--inspect");
+    if(inspect || !strcmp(argv[1],"--link")){argc--;argv++;}
+    while(argc>2){
+        if(argc<4 || files==M20Files || strcmp(argv[1],"--dylib") || !*argv[2])return 64;
+        paths[files++]=argv[2];
+        argc-=2;
+        argv+=2;
+    }
+    paths[0]=argv[1];
+    g=malloc(sizeof *g);
+    if(!g)return 65;
+    memset(g,0,sizeof *g);
+    g->files=files;
+    for(i=0;i<files;i++)g->file[i].fd=-1;
+    memset(&pool,0,sizeof pool);
+    pool.limit=limit*(RyzMemMiB/PgSize);
+    pool.demand=1;
+    if(m20_plan(g,paths,inspect)){
+        if(inspect)status=CW_OK;
+        else if(pg_start(&space,&pool,g->image.loads,g->image.count,g,m20_fill,0)){
+            status=m20_execute(g,&space,&steps,&code);
+            pg_drop(&space);
+            if(status && !g->error)g->error="execution";
+        }else g->error="pager";
+    }
+    for(i=0;i<files;i++)if(g->file[i].fd>=0)close(g->file[i].fd);
+    m20_report(g,&pool,status,steps,code);
+    free(g);
+    if(status || pool.live || pool.packed)return 65;
+    return code>255?1:(int)code;
+}
