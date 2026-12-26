@@ -16,6 +16,7 @@ typedef long ssize_t;
 typedef long long off_t;
 #endif
 #include "api.h"
+#include "files.h"
 #include "scale_foundations.h"
 
 typedef char ScaleSparseSize[sizeof(ryz_w15_sparse_rec_t)==24?1:-1];
@@ -732,6 +733,8 @@ launchscale(Scale *s,int argc,char **argv)
 {
     int i,inspect=0,rc;
     char *path=NULL;
+    CwInputFile inputs[CW_INPUT_FILES];
+    unsigned files=0;
     uint64_t length;
     s->masks[0]=CW_LEGACY_APIS;
     s->budget=CW_MAX_STEPS;
@@ -740,6 +743,10 @@ launchscale(Scale *s,int argc,char **argv)
         if(!strcmp(argv[i],"-cli") && !i){
             s->cli=calloc(1,sizeof *s->cli);
             if(!s->cli)return CW_MEMORY;
+        }
+        else if(!strcmp(argv[i],"-input-file") && s->cli && i+2<argc && files<CW_INPUT_FILES){
+            inputs[files].name=argv[++i];
+            inputs[files++].source=argv[++i];
         }
         else if(!strcmp(argv[i],"-stdin") && s->cli && !s->cli->input)s->cli->input=1;
         else if(!strcmp(argv[i],"-stdio"))s->stdio=1;
@@ -779,6 +786,7 @@ launchscale(Scale *s,int argc,char **argv)
     if(rc)return rc;
     rc=admit(s);
     if(rc)return rc;
+    if(files && (rc=cli_attach_files(s,inputs,files))!=CW_OK)return rc;
     if(path && (s->swap=scratch(path))<0)return CW_API;
     return execute(s);
 }
@@ -801,6 +809,15 @@ cw_scale(int argc,char **argv)
     stat=ryz_w15_get_stats(s->pager);
     if(s->cli && (!s->stdio || rc)){
         Cli *c=s->cli;
+        CliInputs *fs=c->files;
+        if(fs && fs->count){
+#ifdef CW_PLAN9
+            fprint(2,"CW_FILES inputs=%ud opened=%ud reads=%ud bytes=%ud listed=%ud\n",
+#else
+            fprintf(stderr,"CW_FILES inputs=%u opened=%u reads=%u bytes=%u listed=%u\n",
+#endif
+                fs->count,fs->serial,fs->reads,fs->bytes,fs->listed);
+        }
 #ifdef CW_PLAN9
         fprint(2,"CW_CLI callbacks=%ud heap_peak=%ud stdin=%ud stdout=%ud stderr=%ud\n",
 #else

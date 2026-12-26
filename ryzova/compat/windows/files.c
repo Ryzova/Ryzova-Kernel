@@ -273,11 +273,6 @@ static int reference(const char *s) {
 }
 /* Capture selected, small regular files once. Only the validated, canonical
    guest names and immutable contents survive the admission step. */
-typedef struct InputCopy {
-    char path[CW_PATH_LIMIT+1];
-    uint32_t size;
-    unsigned char data[CW_FILE_LIMIT];
-} InputCopy;
 typedef struct InputOpen {
     InputCopy *file;
     uint32_t access,share;
@@ -400,12 +395,36 @@ static int name_conflict(const char *a,const char *b) {
     return (!*a && (!*b || *b=='/')) || (!*b && *a=='/');
 }
 
-const char *cw_attach_inputs(CwMachine *m,const CwInputFile *inputs,uint32_t count) {
-    InputSet *set;
-    CwDirectoryGrant grant;
+const char *cw_capture_inputs(const CwInputFile *inputs,uint32_t count,InputCopy **out) {
+    InputCopy *files;
     uint16_t name[CW_PATH_LIMIT+1];
     uint32_t drive,i,j;
     const char *error=NULL;
+    if(!out || !inputs || !count || count>CW_INPUT_FILES)return "invalid input file attachment";
+    *out=NULL;
+    files=malloc(count*sizeof(InputCopy));
+    if(!files)return "input file allocation failed";
+    for(i=0;i<count;i++){
+        InputCopy *copy=&files[i];
+        if(!inputs[i].name || !inputs[i].source || !*inputs[i].source ||
+           strchr(inputs[i].name,':') || !cw_launch_text(inputs[i].name,name,CW_PATH_LIMIT+1) ||
+           cw_file_path(name,copy->path,&drive) || drive!='C'){
+            error="invalid input file name";break;
+        }
+        for(j=0;j<i;j++)if(name_conflict(copy->path,files[j].path))break;
+        if(j<i){error="ambiguous input file name";break;}
+        copy->size=0;
+    }
+    for(i=0;i<count && !error;i++)error=capture_input(inputs[i].source,&files[i]);
+    if(error)free(files);
+    else *out=files;
+    return error;
+}
+
+const char *cw_attach_inputs(CwMachine *m,const CwInputFile *inputs,uint32_t count) {
+    InputSet *set;
+    CwDirectoryGrant grant;
+    const char *error;
     if(!m || !m->services || !m->services->standard_input ||
        !m->services->standard_input->stream_limit || m->services->files || m->instructions ||
        m->status || m->exited || cw_present || !inputs || !count || count>CW_INPUT_FILES)
@@ -413,21 +432,8 @@ const char *cw_attach_inputs(CwMachine *m,const CwInputFile *inputs,uint32_t cou
     set=malloc(sizeof(*set));
     if(!set)return "input file allocation failed";
     memset(set,0,sizeof(*set));
-    set->files=malloc(count*sizeof(InputCopy));
-    if(!set->files){free(set);return "input file allocation failed";}
+    error=cw_capture_inputs(inputs,count,&set->files);
     set->count=count;
-    for(i=0;i<count;i++){
-        InputCopy *copy=&set->files[i];
-        if(!inputs[i].name || !inputs[i].source || !*inputs[i].source ||
-           strchr(inputs[i].name,':') || !cw_launch_text(inputs[i].name,name,CW_PATH_LIMIT+1) ||
-           cw_file_path(name,copy->path,&drive) || drive!='C'){
-            error="invalid input file name";break;
-        }
-        for(j=0;j<i;j++)if(name_conflict(copy->path,set->files[j].path))break;
-        if(j<i){error="ambiguous input file name";break;}
-        copy->size=0;
-    }
-    for(i=0;i<count && !error;i++)error=capture_input(inputs[i].source,&set->files[i]);
     memset(&grant,0,sizeof(grant));
     strcpy(grant.ref,"inputs");
     grant.drive='C';

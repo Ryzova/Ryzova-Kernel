@@ -9,7 +9,9 @@ struct CliBlock {
     unsigned char *data;
     unsigned length;
 };
+typedef struct CliInputs CliInputs;
 struct Cli {
+    CliInputs *files;
     CliBlock blocks[CliBlocks];
     unsigned committed,peak,random_bytes,received,cost;
     uint16_t available[CliBlocks];
@@ -153,11 +155,14 @@ cli_transfer(Scale *s,uint64_t at,unsigned char *buf,size_t n,unsigned right)
     return 1;
 }
 
+static void cli_release_files(CliInputs *);
+
 static void
 cli_destroy(Cli *c)
 {
     unsigned i;
     if(!c)return;
+    cli_release_files(c->files);
     for(i=0;i<CliBlocks;i++)free(c->blocks[i].data);
     free(c);
 }
@@ -338,7 +343,9 @@ cli_read(Scale *s,uint64_t at,unsigned *bytes)
     return CW_OK;
 }
 
-/* Synchronous NT standard handles only. No events, APC, offsets or keys. */
+#include "scale_inputs.h"
+
+/* Synchronous NT reads and writes. No events, APC, offsets or keys. */
 static int
 cli_io(Scale *s,uint64_t *a,uint64_t *result,int writing)
 {
@@ -358,8 +365,8 @@ cli_io(Scale *s,uint64_t *a,uint64_t *result,int writing)
         }
     }else{
         int rc;
-        if(a[0]!=SStdin)return CW_API;
-        rc=cli_read(s,x[1],&n);
+        if(a[0]==SStdin)rc=cli_read(s,x[1],&n);
+        else rc=cli_file_read(s,a[0],x[1],&n);
         if(rc)return rc;
         if(!n && (uint32_t)x[2])code=0xc0000011U;
     }
@@ -409,6 +416,10 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
         }
     }
     if(strcmp(slot->module,"kernel32.dll"))return CW_UNIMPLEMENTED;
+    if(s->cli->files){
+        int rc=cli_file_call(s,f,a,result);
+        if(rc!=CW_UNIMPLEMENTED)return rc;
+    }
     *result=1;
     if(!strcmp(f,"GetSystemTimeAsFileTime") || !strcmp(f,"QueryPerformanceCounter") ||
        !strcmp(f,"QueryPerformanceFrequency")){
