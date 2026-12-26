@@ -42,9 +42,11 @@ Use a regular raw file of whole 64 KiB slabs, a zero-based first index,
 a count of 1 to 256, a thin Mach-O executable and zero to two thin private
 dylibs. This separate host tool uses four existing foundations.
 
-1. M15 streams the load commands before copying the selected files. The
-   interpreter always validates the copied images again. This inspection
-   does not authenticate signatures or grant permission to execute.
+1. The M15/K10 inspector reads executable metadata before copying. Its
+   scope is MH_EXECUTE. The M14 snapshot linker validates the private
+   dylibs and all executable bytes, including the fifth segment when a
+   partial final __LINKEDIT needs its EOF and read-only checks. Metadata
+   inspection does not authenticate signatures or grant execution.
 2. M16 reads a file-backed window using eight resident slabs and two-slab
    read-ahead. It reads the requested range without mapping the whole file.
 3. A serial M17 queue owns the cache. It prepares up to four outstanding

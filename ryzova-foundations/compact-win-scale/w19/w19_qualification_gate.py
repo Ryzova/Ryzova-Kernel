@@ -3,6 +3,7 @@
 """W19 staged app ladder & fail-closed qualification gate for Compact Windows W14-W18."""
 
 import hashlib
+import argparse
 import json
 import os
 import subprocess
@@ -22,10 +23,8 @@ C_SOURCES = [
 ]
 
 
-def load_json(name: str):
-    p = ROOT / name
-    if not p.exists():
-        return None
+def load_json(directory: Path, name: str):
+    p = directory / name
     return json.loads(p.read_text(encoding="utf-8"))
 
 
@@ -65,11 +64,17 @@ def check_repro() -> tuple[bool, int, dict]:
 
 
 def main() -> int:
-    w14 = load_json("results_w14.json") or {}
-    w15 = load_json("results_w15.json") or {}
-    w16 = load_json("results_w16.json") or {}
-    w17 = load_json("results_w17.json") or {}
-    w18 = load_json("results_w18.json") or {}
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--evidence", required=True, type=Path,
+                        help="fresh results directory from scripts/core_foundations.py")
+    directory = parser.parse_args().evidence.resolve()
+    if directory == Path(__file__).resolve().parents[2]:
+        parser.error("checked-in snapshots cannot qualify a build")
+    w14 = load_json(directory, "results_w14.json")
+    w15 = load_json(directory, "results_w15.json")
+    w16 = load_json(directory, "results_w16.json")
+    w17 = load_json(directory, "results_w17.json")
+    w18 = load_json(directory, "results_w18.json")
 
     gates = {
         "w14_streaming_pe64_delay_load": (

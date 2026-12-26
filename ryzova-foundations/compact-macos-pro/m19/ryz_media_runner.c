@@ -52,13 +52,22 @@ static int open_regular(const char *name, uint64_t *length)
 
 /* Advisory streaming inspection precedes a separate, authoritative
  * loader pass on the exact immutable bytes that will execute. */
-static int load(const char *name, unsigned char *dest, unsigned limit, Mac14Input *out)
+static int load(const char *name, unsigned char *dest, unsigned limit, Mac14Input *out,
+                int executable)
 {
     uint64_t bytes;
     int fd = open_regular(name, &bytes);
     ryz_m15_report_t report;
     if (fd < 0) return -1;
-    int ok = bytes <= limit && ryz_m15_inspect_fd(fd, bytes, &report) == RYZ_M15_OK;
+    int ok = bytes <= limit;
+    if (ok && executable) {
+        /* Core K10 inventories MH_EXECUTE only. M14 validates the dylibs
+         * and also accepts a fifth, read-only __LINKEDIT ending exactly
+         * at EOF. Defer that one alignment decision to its snapshot pass. */
+        ryz_m15_status_t status = ryz_m15_inspect_fd(fd, bytes, &report);
+        ok = status == RYZ_M15_OK ||
+             (status == RYZ_M15_ERR_BAD_ALIGNMENT && report.segment_count == 4);
+    }
     unsigned used = 0;
     while (ok && used < bytes) {
         ssize_t n = read(fd, dest + used, bytes - used);
@@ -150,7 +159,7 @@ int main(int argc, char **argv)
         goto done;
     unsigned used = 0;
     for (int i = 4; i < argc; i++) {
-        if (load(argv[i], storage + used, Mac8Limit - used, &images[i - 4])) goto done;
+        if (load(argv[i], storage + used, Mac8Limit - used, &images[i - 4], i == 4)) goto done;
         used += images[i - 4].size;
     }
     status = process(images, argc - 5, fd, bytes, first, count);

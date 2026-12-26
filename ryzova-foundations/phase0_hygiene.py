@@ -20,10 +20,10 @@ from pathlib import Path
 from typing import Dict, List
 
 ROOT = Path(__file__).resolve().parent.parent
-CANONICAL_REPO = "https://github.com/Ryzova/Ryzova-Kernel"
+CANONICAL_REPO = "https://github.com/RyzovaTech/Ryzova-Kernel"
 URL_FIXES = (
     ("https://github.com/RyzovaTech/Ryzova-Kernal", CANONICAL_REPO),
-    ("https://github.com/RyzovaTech/Ryzova-Kernel", CANONICAL_REPO),
+    ("https://github.com/Ryzova/Ryzova-Kernel", CANONICAL_REPO),
     ("https://github.com/Ryzova/Ryzova-Kernal", CANONICAL_REPO),
 )
 OLD_MD_SPDX = "<!-- SPDX-License-Identifier: AGPL-3.0-only -->"

@@ -9,31 +9,35 @@ approval) remains open.
 
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 from typing import Dict, List
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-F_DIR = ROOT / "ryzova-foundations"
 
 
-def read_json(name: str) -> Dict:
-    p = F_DIR / name
-    if not p.is_file():
-        return {}
+def read_json(directory: Path, name: str) -> Dict:
+    p = directory / name
     return json.loads(p.read_text(encoding="utf-8"))
 
 
 def main() -> int:
-    p0 = read_json("results_phase0.json")
-    p1g = read_json("results_phase1_grant.json")
-    p1j = read_json("results_phase1_jit.json")
-    p2 = read_json("results_phase2_abi.json")
-    p3 = read_json("results_phase3_cluster.json")
-    p4q8 = read_json("results_phase4_q8.json")
-    p4q9 = read_json("results_phase4_q9.json")
-    hw = read_json("results_hw.json")
-    p5r = read_json("results_phase5_repro.json")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--evidence", required=True, type=Path,
+                        help="fresh results directory from scripts/core_foundations.py")
+    directory = parser.parse_args().evidence.resolve()
+    if directory == Path(__file__).resolve().parents[1]:
+        parser.error("checked-in snapshots cannot qualify a build")
+    p0 = read_json(directory, "results_phase0.json")
+    p1g = read_json(directory, "results_phase1_grant.json")
+    p1j = read_json(directory, "results_phase1_jit.json")
+    p2 = read_json(directory, "results_phase2_abi.json")
+    p3 = read_json(directory, "results_phase3_cluster.json")
+    p4q8 = read_json(directory, "results_phase4_q8.json")
+    p4q9 = read_json(directory, "results_phase4_q9.json")
+    hw = read_json(directory, "results_hw.json")
+    p5r = read_json(directory, "results_phase5_repro.json")
 
     wf_dir = ROOT / ".github/workflows"
     workflow_count = len(list(wf_dir.glob("*.yml"))) if wf_dir.is_dir() else 0
