@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Build pc64 and verify H2 through H16 in disposable AMD64 guests."""
+"""Build pc64 and verify H2 through H17 in disposable AMD64 guests."""
 import argparse
 import functools
 import gzip
@@ -43,7 +43,8 @@ def archive(dest, paths):
     return sha(dest)
 
 
-def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=False, h10=False, h11=False, h12=False, h13=False, h14=False, h15=False, h16=False):
+def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=False, h10=False, h11=False, h12=False, h13=False, h14=False, h15=False, h16=False, h17=False):
+    h16 = h16 or h17
     h15 = h15 or h16
     h14 = h14 or h15
     h13 = h13 or h14
@@ -97,6 +98,9 @@ def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=
     if h16:
         inputs.append(LAB + "/h16/mkfile")
         inputs.extend(str(p.relative_to(ROOT)) for p in ROOT.glob(LAB + "/h16/*.[ch]"))
+    if h17:
+        inputs.append(LAB + "/h17/mkfile")
+        inputs.extend(str(p.relative_to(ROOT)) for p in ROOT.glob(LAB + "/h17/*.[ch]"))
     return kernel, archive(web / "h2.tgz", sorted(inputs))
 
 
@@ -219,7 +223,7 @@ def session(disk, output, label, stages, timeout=180, composite=None, manager=No
                     for off in range(0, len(line), 8):
                         guest.stdin.write(line[off:off + 8])
                         time.sleep(0.03)
-                    if action in ("h12-watch", "h13-watch", "h16-guard"):
+                    if action in ("h12-watch", "h13-watch", "h16-guard", "h17-guard"):
                         storage.exercise(request, qmp, wait, data, guest.stdin, start, marker)
                     elif action == "h11-motion":
                         wait(rb"^(?:H8_READY workers=1 protocol=report|" + marker + rb")\r?\n", start)
@@ -484,7 +488,8 @@ def h7tests():
         ("cat /dev/usb/ep3.1/ctl /dev/usb/ep4.1/ctl; ps | grep h[234567]", [])]
 
 
-def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=False, h10=False, h11=False, h12=False, h13=False, h14=False, h15=False, h16=False):
+def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=False, h10=False, h11=False, h12=False, h13=False, h14=False, h15=False, h16=False, h17=False):
+    h16 = h16 or h17
     h15 = h15 or h16
     h14 = h14 or h15
     h13 = h13 or h14
@@ -606,6 +611,11 @@ def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=Fa
         import supervisor
         extra.append((supervisor.BUILD + " && ! ./h16usb guard 1 2 && echo H16_NORMAL_DENIED; " + supervisor.HASHES,
                       ["H16_DENIED use guard HUB PORT [HUB PORT ...] in dedicated USB guest", "H16_NORMAL_DENIED"]))
+    if h17:
+        sys.path.insert(0, str(ROOT / LAB / "h17"))
+        import scheduling
+        extra.append((scheduling.BUILD + " && ! ./h17usb guard 1 2 2 3 && echo H17_NORMAL_DENIED; " + scheduling.HASHES,
+                      ["H17[0] DENIED use guard HUB PORT HUB PORT ... in dedicated USB guest", "H17_NORMAL_DENIED"]))
     normal = session(overlay(work / "normal.qcow2", kernel), output, "native", [
         IDENTITY, *setup,
         ("mk clean && mk check && echo H2_CHECK_OK; sha1sum -2 256 h2lab",
@@ -641,6 +651,10 @@ def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=Fa
         composite=composite, manager=manager, multi=multi)
     more = {}
     all_usb = usb
+    if h17:
+        more.update(scheduling.run(session, overlay(work/"parallel.qcow2", raw, "raw"), output, work,
+                                   [IDENTITY, *setup], registry_tests, file_hash, normal[-1], move))
+        normal = normal[:-1]
     if h16:
         more.update(supervisor.run(session, overlay(work/"guard.qcow2", raw, "raw"), output, work,
                                    [IDENTITY, *setup], registry_tests, file_hash, normal[-1], move))
@@ -767,6 +781,7 @@ def main():
     parser.add_argument("--h14", action="store_true", help="include H3–H13 and partitioned FAT16/FAT32 media")
     parser.add_argument("--h15", action="store_true", help="include H3–H14 and USB/PCI discovery")
     parser.add_argument("--h16", action="store_true", help="include H3–H15 and per-device grants and recovery")
+    parser.add_argument("--h17", action="store_true", help="include H3–H16 and independent USB port guards")
     parser.add_argument("image", type=Path, help="pinned 9front-11952.amd64.qcow2.gz")
     parser.add_argument("output", type=Path, help="fresh directory for evidence")
     args = parser.parse_args()
@@ -777,19 +792,21 @@ def main():
         work = Path(folder)
         web = work / "web"
         web.mkdir()
-        inputs = prepare(web, args.h3, args.h4, args.h5, args.h6, args.h7, args.h8, args.h9, args.h10, args.h11, args.h12, args.h13, args.h14, args.h15, args.h16)
+        inputs = prepare(web, args.h3, args.h4, args.h5, args.h6, args.h7, args.h8, args.h9, args.h10, args.h11, args.h12, args.h13, args.h14, args.h15, args.h16, args.h17)
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(web))
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
                 result = verify(args.image, args.output, work, f"http://10.0.2.2:{server.server_port}",
-                                inputs, args.h3, args.h4, args.h5, args.h6, args.h7, args.h8, args.h9, args.h10, args.h11, args.h12, args.h13, args.h14, args.h15, args.h16)
+                                inputs, args.h3, args.h4, args.h5, args.h6, args.h7, args.h8, args.h9, args.h10, args.h11, args.h12, args.h13, args.h14, args.h15, args.h16, args.h17)
             finally:
                 server.shutdown()
     summary = json.dumps(result, indent=2) + "\n"
     (args.output / "summary.json").write_text(summary)
     suites = "H2/H3/H4/H5" if args.h5 else "H2/H3/H4" if args.h4 else "H2/H3" if args.h3 else "H2"
-    if args.h16:
+    if args.h17:
+        suites = "/".join("H"+str(i) for i in range(2, 18))
+    elif args.h16:
         suites = "/".join("H"+str(i) for i in range(2, 17))
     elif args.h15:
         suites = "/".join("H"+str(i) for i in range(2, 16))

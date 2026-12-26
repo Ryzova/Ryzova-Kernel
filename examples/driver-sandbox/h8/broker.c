@@ -13,7 +13,12 @@
 #ifdef H10_RUNTIME
 #include "../h10/h10.h"
 #undef print
+#ifdef H17_RUNTIME
+#include "../h17/h17.h"
+#define print h17print
+#else
 #define print h10print
+#endif
 #endif
 
 typedef struct Route Route;
@@ -311,14 +316,14 @@ h16inspect(H11Match *match, H8Review *review)
 }
 
 /* NULL result validates a grant without starting a worker. Repeat every
- * check under a fresh registry lock at redemption. Delay publication
+ * check under the registry lock at redemption. Delay publication
  * until the caller has rechecked the pinned port and consumed the grant. */
 int
 h16sample(H8Review *review, char **args, H2Event *result)
 {
 	int ok;
 
-	if(!h4lock(&registry))
+	if(!held && !h4lock(&registry))
 		return 0;
 	memset(routes, 0, sizeof routes);
 	ok = h8snapshot(&dev) && !strcmp(dev.token, review->device) && approve(1, args);
@@ -330,7 +335,7 @@ h16sample(H8Review *review, char **args, H2Event *result)
 			*result = routes[0].result;
 	}
 	memset(routes, 0, sizeof routes);
-	return h4unlock() && ok;
+	return (held || h4unlock()) && ok;
 }
 #endif
 

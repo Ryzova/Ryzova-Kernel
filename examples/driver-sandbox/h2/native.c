@@ -3,6 +3,9 @@
 #include <u.h>
 #include <libc.h>
 #include "h2.h"
+#ifdef H17_RUNTIME
+#include "../h17/h17.h"
+#endif
 #ifdef H11_RUNTIME
 #include "../h11/h11.h"
 #ifdef H12_RUNTIME
@@ -109,8 +112,13 @@ h2readusb(int fd, uchar *buf, int size)
 	alarm(5000);
 	n = read(fd, buf, size);
 	alarm(0);
-	if(before != timeouts)
+	if(before != timeouts){
+#ifdef H17_RUNTIME
+		h17print("H2_USB_TIMEOUT\n");
+#else
 		print("H2_USB_TIMEOUT\n");
+#endif
+	}
 	return interrupted ? -1 : n;
 }
 #endif
@@ -261,6 +269,11 @@ main(int argc, char **argv)
 	for(i = 0; i < H2Slots; i++)
 		if(children[i].pid)
 			sysfatal("H3 worker left over");
+#ifdef H17_RUNTIME
+	/* The supervisor alone reports success after joining every port. */
+	if(h10slot())
+		exits(nil);
+#endif
 	print("H3 NATIVE PASS workers=0 auto-bind=no\n");
 	exits(nil);
 #else

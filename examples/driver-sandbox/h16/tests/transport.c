@@ -12,6 +12,32 @@
 #include <unistd.h>
 #include "h16.h"
 #include "fixture.h"
+#ifdef H17_RUNTIME
+#include <poll.h>
+#include "../../h17/h17.h"
+
+/* Only the Linux fixture can hold a transaction or simulate a bus event.
+ * Independent files let the test release a port after its peer replies. */
+static int
+event(char *name)
+{
+	char file[64];
+
+	snprintf(file, sizeof file, "%s.%d", name, h10slot());
+	return access(file, F_OK) == 0;
+}
+
+static void
+gate(char *name)
+{
+	int n;
+
+	for(n = 0; event(name); n++){
+		assert(n < 1000);
+		usleep(10000);
+	}
+}
+#endif
 
 extern int diskfault;
 int hidworker(unsigned);
@@ -56,13 +82,21 @@ h16switch(int n)
 void
 h9ticket(char *s, int seq)
 {
+#ifdef H17_RUNTIME
+	snprintf(s, H9Ticket, "t%d-%d", h10slot(), seq);
+#else
 	snprintf(s, H9Ticket, "t%d", seq);
+#endif
 }
 
 int
 h9find(int hub, int port)
 {
 	assert(!pinned[slot]);
+#ifdef H17_RUNTIME
+	if(event("absent"))
+		return 0;
+#endif
 	if(duplicate)
 		return -1;
 	if(hub != 1 || port < 1 || port > 4 || (gone && port == 1))
@@ -74,6 +108,10 @@ int
 h9here(int id, int hub, int port)
 {
 	assert(pinned[slot] == id && hub == 1 && port+2 == id);
+#ifdef H17_RUNTIME
+	if(event("absent"))
+		return 0;
+#endif
 	return id != 3 || (!gone && !moved);
 }
 
@@ -105,6 +143,11 @@ h11snapshot(H11Probe *p)
 		7,5,4,2,0,2,0,7,5,135,2,0,2,0};
 
 	assert(pinned[slot]);
+#ifdef H17_RUNTIME
+	if(event("probe"))
+		return 0;
+	gate("control");
+#endif
 	memset(p, 0, sizeof *p);
 	p->id = pinned[slot];
 	p->active = 1;
@@ -133,6 +176,9 @@ int
 h8descriptor(H8Interface *f, unsigned char *data)
 {
 	assert(f->report && pinned[slot]);
+#ifdef H17_RUNTIME
+	report = event("mutate");
+#endif
 	if(f->port.key.protocol == Pointer)
 		memcpy(data, motion, sizeof motion);
 	else
@@ -172,6 +218,10 @@ h8read(int fd, unsigned char *out)
 	unsigned char packet[] = {7, 0xbd, 0xff, 6, 0};
 
 	assert(fd == 30+endpoint && mode);
+#ifdef H17_RUNTIME
+	gate("input");
+	terminate = event("kill");
+#endif
 	if(terminate){
 		siginfo_t info;
 
@@ -236,7 +286,12 @@ h11send(int fd, unsigned char *data, int n)
 
 	assert(fd == 42 && phase == 2 && n == 31 && !memcmp(data, cmd, 31));
 	memcpy(tag, expected, sizeof tag);
+#ifdef H17_RUNTIME
+	h10print("TEST capacity=%d\n", pinned[slot]);
+	gate("storage");
+#else
 	printf("TEST capacity=%d\n", pinned[slot]);
+#endif
 	phase++;
 	return 1;
 }
@@ -265,6 +320,20 @@ h11read(int fd, unsigned char *out, int n)
 int
 h9input(char *buf, int size)
 {
+#ifdef H17_RUNTIME
+	struct pollfd f = {0, POLLIN, 0};
+	int status, n;
+
+	if(h10slot()){
+		assert(!endpoint && !mode && !phase);
+		assert(waitpid(-1, &status, WNOHANG) == -1 && errno == ECHILD);
+	}
+	n = poll(&f, 1, 15);
+	if(n <= 0)
+		return n == 0 ? 0 : -2;
+	n = read(0, buf, size);
+	return n > 0 ? n : n == 0 ? -1 : -2;
+#else
 	int status;
 	static int ticks;
 
@@ -314,4 +383,5 @@ h9input(char *buf, int size)
 	}else
 		assert(!strcmp(buf, "@tick\n"));
 	return 0;
+#endif
 }

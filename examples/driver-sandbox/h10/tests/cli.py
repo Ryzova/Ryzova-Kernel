@@ -86,6 +86,15 @@ class Multi(unittest.TestCase):
             self.assertIn(b"DENIED use watch", p.stdout)
             self.assertNotIn(b"START", p.stdout)
 
+    def test_failed_output_releases_registry(self):
+        with open("/dev/full", "wb") as full:
+            p = subprocess.run([BIN, "watch", "1", "2", "1", "5"], cwd=self.work,
+                               input=b"quit\n", stdout=full, stderr=subprocess.PIPE, timeout=7)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.start()
+        self.ready()
+        self.stop()
+
     def test_ordinary_boot(self):
         self.start(H9_ORDINARY="1")
         self.stop(bad=True, eof=True)

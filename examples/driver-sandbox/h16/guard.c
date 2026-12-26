@@ -10,12 +10,26 @@
 #endif
 #include "h16.h"
 
+#ifdef H17_RUNTIME
+#include "../h17/h17.h"
+#undef print
+#define print h17print
+#define Guardmain h17guard
+#define Slotbase (h10slot()-1)
+#else
+#define Guardmain h3main
+#define Slotbase 0
+#endif
+
 enum { Empty, Ready, Granted, Failed, Blocked };
 static char *states[] = {"empty", "ready", "granted", "failed", "blocked"};
 
 typedef struct Slot Slot;
 struct Slot {
 	int number, hub, port, candidate, state, restarted;
+#ifdef H17_RUNTIME
+	int attempts, delay;
+#endif
 	H11Match match;
 	H8Review review;
 	H16Driver *driver;
@@ -36,7 +50,7 @@ report(Slot *s)
 		states[s->state], s->ticket) > 0;
 }
 
-/* One sequence across all slots. A ticket names exactly one state. */
+/* One sequence per broker process. A ticket names exactly one state. */
 static int
 transition(Slot *s, int state)
 {
@@ -59,6 +73,9 @@ drop(Slot *s)
 	}
 	s->state = Empty;
 	s->candidate = s->restarted = 0;
+#ifdef H17_RUNTIME
+	s->attempts = s->delay = 0;
+#endif
 	s->ticket[0] = 0;
 	s->driver = 0;
 	memset(&s->match, 0, sizeof s->match);
@@ -99,7 +116,7 @@ observe(Slot *s)
 	H16Driver *driver;
 	int id;
 
-	h16switch(s->number-1);
+	h16switch((int)(s-slots));
 	if(s->match.id){
 		if(present(s))
 			return 1;
@@ -108,6 +125,18 @@ observe(Slot *s)
 	id = h9find(s->hub, s->port);
 	if(id < 0)
 		return 0;
+#ifdef H17_RUNTIME
+	if(id != s->candidate)
+		s->delay = s->attempts = 0;
+	if(id && id == s->candidate){
+		if(s->attempts >= H9Attempts)
+			return 1;
+		if(s->delay){
+			s->delay--;
+			return 1;
+		}
+	}
+#endif
 	if(!id)
 		s->candidate = 0;
 	if(!id || s->candidate == -id)
@@ -122,8 +151,17 @@ observe(Slot *s)
 	   !h11same(&match) || !h9here(id, s->hub, s->port)){
 		h8disconnect();
 		memset(&s->review, 0, sizeof s->review);
+#ifdef H17_RUNTIME
+		/* Device control may not yet be usable during enumeration.
+		 * Retry control review only, never a grant or data operation. */
+		s->attempts++;
+		s->delay = 4*s->attempts;
+		return print("H17_PROBE_FAILED slot=%d id=%d attempt=%d\n",
+			s->number, id, s->attempts) > 0;
+#else
 		s->candidate = -id;
 		return print("H16_UNAVAILABLE slot=%d id=%d\n", s->number, id) > 0;
+#endif
 	}
 	s->match = match;
 	s->driver = driver;
@@ -167,19 +205,34 @@ redeem(Slot *s)
 }
 
 static int
-restart(Slot *s)
+rereview(Slot *s, int state)
 {
 	H8Review review;
 
-	/* One explicit re-arm per attachment. No operation runs until a new
-	 * grant has been issued and redeemed. Never switch the reviewed HID. */
-	s->restarted = 1;
+	/* Neither a restart nor a controller review may switch the HID. */
 	memset(&review, 0, sizeof review);
 	if(!s->driver->review(&s->match, &review) ||
 	   memcmp(&review, &s->review, sizeof review) || !current(s))
 		return changed(s);
-	return transition(s, Ready);
+	return transition(s, state);
 }
+
+#ifdef H17_RUNTIME
+/* A controller review never clears a failure or a spent restart. */
+static int
+recover(Slot *s)
+{
+	if(!s->match.id){
+		s->attempts = s->delay = s->candidate = 0;
+		return report(s);
+	}
+	if(s->state == Blocked)
+		return transition(s, Blocked);
+	if(!current(s))
+		return changed(s);
+	return rereview(s, s->state == Failed ? Failed : Ready);
+}
+#endif
 
 /* A zero return stops the broker. Only quit or clean EOF report success. */
 static int
@@ -211,7 +264,14 @@ command(char *line, int *ok)
 				return 0;
 		return 1;
 	}
-	if(n < 3 || !(slot = h6address(a[1])) || slot > count)
+#ifdef H17_RUNTIME
+	if(n == 1 && !strcmp(a[0], "recover"))
+		return recover(slots);
+#endif
+	if(n < 3 || !(slot = h6address(a[1])))
+		goto denied;
+	slot -= Slotbase;
+	if(slot < 1 || slot > count)
 		goto denied;
 	s = slots+slot-1;
 	if(!s->match.id || !s->ticket[0] || strcmp(a[2], s->ticket))
@@ -225,8 +285,10 @@ command(char *line, int *ok)
 		return changed(s);
 	if(n == 3 && s->state == Granted && !strcmp(a[0], "run"))
 		return redeem(s);
-	if(n == 3 && s->state == Failed && !strcmp(a[0], "restart"))
-		return restart(s);
+	if(n == 3 && s->state == Failed && !strcmp(a[0], "restart")){
+		s->restarted = 1;
+		return rereview(s, Ready);
+	}
 	if(n >= 4 && s->state == Ready && !strcmp(a[0], "grant") &&
 	   !strcmp(a[3], s->driver->operation)){
 		if(s->driver->prepare(&s->review, &s->request, n-4, a+4)){
@@ -241,7 +303,7 @@ denied:
 }
 
 int
-h3main(int argc, char **argv)
+Guardmain(int argc, char **argv)
 {
 	Slot *s;
 	char chunk[128], line[H9Line];
@@ -253,7 +315,7 @@ h3main(int argc, char **argv)
 	count = (argc-2)/2;
 	for(i = 0; i < count; i++){
 		s = slots+i;
-		s->number = i+1;
+		s->number = Slotbase+i+1;
 		if(!(s->hub = h6address(argv[2+2*i])) || !(s->port = h6address(argv[3+2*i])))
 			goto invalid;
 		for(j = 0; j < i; j++)
@@ -279,6 +341,10 @@ h3main(int argc, char **argv)
 					print("H16_DENIED line\n");
 				else if(!command(line, &ok))
 					goto done;
+#ifdef H17_RUNTIME
+				if(!h10done())
+					goto done;
+#endif
 				bad = used = 0;
 			}else if(chunk[i] < ' ' || chunk[i] > '~' || used == H9Line-1)
 				bad = 1;

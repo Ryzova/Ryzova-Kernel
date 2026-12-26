@@ -11,6 +11,11 @@
 #define sizefmt "block=%u bytes=%llu"
 #endif
 #include "h16.h"
+#ifdef H17_RUNTIME
+#include "../h17/h17.h"
+#undef print
+#define print h17print
+#endif
 
 static int
 diskreview(H11Match *match, H8Review *review)
